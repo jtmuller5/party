@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""A stand-in for `claude -p --output-format stream-json --verbose`.
+
+Prints notices around a stream-json turn, like the real one does. The prompt decides:
+`sleep N` waits N seconds mid-turn, `fail` exits 1 with no result, `error` reports an
+is_error result. Every run is logged as one JSON line to $FAKE_CLAUDE_LOG, and two runs on
+one session at once are logged as "concurrent".
+"""
+import json
+import os
+import re
+import sys
+import time
+import uuid
+
+argv = sys.argv[1:]
+resume = argv[argv.index("--resume") + 1] if "--resume" in argv else None
+sid = resume or str(uuid.uuid4())
+
+if "--remote-control" in argv:
+    # The live session a chat is opened as (handoff.py): it says its link and stays up.
+    # What is "typed in the Claude app" the test writes into the transcript itself.
+    with open(os.environ["FAKE_CLAUDE_LOG"], "a") as f:
+        f.write(json.dumps({"argv": argv, "event": "remote", "session_id": sid, "cwd": os.getcwd()}) + "\n")
+    print("Remote Control: https://claude.ai/code/session_fake" + sid[:8].replace("-", ""), flush=True)
+    time.sleep(600)
+    sys.exit(0)
+prompt = sys.stdin.read()
+# A loop's prompt is long and says "fail" and "error" in passing: FAKE_CLAUDE_PLAIN
+# makes only `FAKE:` words count (FAKE:fail, FAKE:error, FAKE:sleep N).
+trigger = (" ".join(w[5:] for w in prompt.split() if w.startswith("FAKE:"))
+           if os.environ.get("FAKE_CLAUDE_PLAIN") else prompt)
+log = os.environ.get("FAKE_CLAUDE_LOG")
+lock_dir = os.environ.get("FAKE_CLAUDE_LOCKS", "/tmp")
+lock = os.path.join(lock_dir, f"fake-claude-{sid}.lock")
+concurrent = os.path.exists(lock)
+open(lock, "w").close()
+
+
+def out(obj):
+    print(obj if isinstance(obj, str) else json.dumps(obj), flush=True)
+
+
+def record(**kw):
+    if log:
+        with open(log, "a") as f:
+            f.write(json.dumps({"argv": argv, "prompt": prompt, "session_id": sid,
+                                "concurrent": concurrent, "cwd": os.getcwd(),
+                                "env": {k: v for k, v in os.environ.items()
+                                        if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_MAX"))},
+                                "party": {k: v for k, v in os.environ.items() if k in ("PARTY_CHAT_ID", "PARTY_PROJECT_ID", "PARTY_LOOP_ID")},
+                                **kw}) + "\n")
+
+
+try:
+    record(event="start", t=time.time())
+    out("Warning: claude.ai connectors are unavailable when an API key is set")
+    out('[claude-code:unrecognized_model] {"model": "fake", "session_id": "not-this-one"}')
+    out({"notice": "a JSON object that is not part of the stream"})
+    out({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd()})
+    out({"type": "assistant", "session_id": sid, "message": {"content": [
+        {"type": "thinking", "thinking": "Let me look around."},
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls -la"}}]}})
+    out({"type": "user", "session_id": sid, "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": "README.md"}]}})
+    m = re.search(r"sleep:?\s*([\d.]+)", trigger)
+    if m:
+        time.sleep(float(m.group(1)))
+    if "fail" in trigger:
+        print("boom: something broke", file=sys.stderr, flush=True)
+        sys.exit(1)
+    if "ask me" in prompt:
+        # Party's ask_user tool (ask_mcp.py), with the list sent as a JSON string, as the
+        # real model sometimes does.
+        out({"type": "assistant", "session_id": sid, "message": {"content": [
+            {"type": "tool_use", "id": "t2", "name": "mcp__party__ask_user", "input": {"questions": json.dumps([
+                {"question": "Which colour?", "header": "Colour", "options": [
+                    {"label": "Red", "description": "Warm"}, {"label": "Blue"}]}])}}]}})
+    reply = "" if "ask me" in prompt else f"echo: {prompt}"
+    # Like the real one, keep a transcript in <claude dir>/projects/<folder>/<id>.jsonl.
+    home = os.environ.get("FAKE_CLAUDE_HOME")
+    if home:
+        folder = os.path.join(home, "projects", re.sub(r"[^A-Za-z0-9]", "-", os.getcwd()))
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, sid + ".jsonl"), "a") as f:
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+            f.write(json.dumps({"type": "user", "timestamp": stamp, "message": {"content": prompt}}) + "\n")
+            f.write(json.dumps({"type": "assistant", "timestamp": stamp,
+                                "message": {"content": [{"type": "text", "text": reply}]}}) + "\n")
+    out({"type": "assistant", "session_id": sid, "message": {"content": [
+        {"type": "text", "text": reply}]}})
+    out({"type": "result", "subtype": "error_during_execution" if "error" in trigger else "success",
+         "is_error": "error" in trigger, "result": reply, "session_id": sid,
+         "usage": {"input_tokens": 10, "cache_creation_input_tokens": 5, "cache_read_input_tokens": 100,
+                   "output_tokens": 7}})
+    out("Notice: a line after the result")
+    record(event="end", t=time.time())
+finally:
+    if not concurrent:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass

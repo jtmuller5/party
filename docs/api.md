@@ -1,0 +1,460 @@
+# Party server API (v1)
+
+The contract between `server/` and `app/`. JSON over HTTP. Every request carries
+`Authorization: Bearer <token>` (the token is in the server's config); `/health` is the only
+open path (401 without the token). The APK download alone also accepts `?token=<token>`. Times are epoch seconds (float). Errors are
+`{"detail": "..."}` with a 4xx/5xx; `detail` is always one string, request-shape errors
+included (422).
+
+Default address: `http://<host>:8140`.
+
+## Health
+
+`GET /health` → `{"ok": true, "version": "0.1.0", "name": "<server name>"}`
+
+## Projects
+
+A project is a folder on the server's machine, named.
+
+```json
+{"id": "p_ab12", "name": "Gus", "path": "/home/me/projects/gus", "machine": "chonky",
+ "kind": "app|site|service|files|other", "color": "#22c55e", "pinned": false,
+ "archived": false, "created_at": 0, "updated_at": 0,
+ "last_active": 0,            // max(last chat message, last agent event) in this folder
+ "chats": 12,                 // chat count (not archived)
+ "level": 7, "xp": 150,       // the work done here, see Levels
+ "xp_level": 144, "xp_next": 196, // where this level starts and where the next does
+ "busy": false,               // a chat turn is running in it
+ "working": 0,                // chat turns running + sessions in it with status working (live, interactive)
+ "icon": "17f3a-11d0" | null, // its app icon's version (see Icons); null: the app draws colour and initials
+ "icon_path": "",             // the user's choice: '' the best found, 'none' the letters, or a path in the project
+ "look": {...} | null,        // no longer drawn (the app showed pixel characters until 2026-12-03)
+ "source": "manual|root:r_x", // added by hand, or found under a watched folder
+ "missing": false,           // the folder is gone (live; clears when it comes back)
+ "requests_open": 0,          // open request files in <path>/.party/requests/
+ "drops_waiting": 0,          // drops waiting in this project (see Drops)
+ "needs_you": false}          // requests_open or drops_waiting > 0, or a session in it is waiting (status needs_you)
+```
+
+**Levels.** A turn (one prompt and all Claude Code did to answer it) earns 1 XP, plus 1
+per full five minutes it ran, at most 12. Every Claude Code session in the folder counts:
+`party-hook` reports them (paid on `Stop`, or when the next prompt or `SessionEnd` shows
+the turn was cut short), and Party's own chats are paid by the server, once. XP is kept on
+the project, so archiving or deleting a chat or forgetting a session takes none away.
+Reaching level L takes `4 * (L - 1)^2` XP: level 2 is 4, level 11 is 400, level 51 is
+10,000, no cap. The first time a server runs with levels it adds, once, what Claude
+Code's transcripts on its machine already show (`claude_dir` in the config, else
+`$CLAUDE_CONFIG_DIR`, else `~/.claude`).
+
+- `POST /projects` `{path, name?, kind?, color?, create?, git?}` → Project. With
+  `create: true` the folder is made first (its parent must exist, under the home folder or
+  `allowed_paths`; 409 when it is already there with things in it), and `git` (default
+  true) starts a repository in it on `main`.
+- `GET /projects` → `[Project]` (not archived; `?archived=1` for those). Sorted pinned
+  first, then `needs_you` first, then `last_active` desc (`last_active` also counts the
+  latest request change).
+- `POST /projects` `{path, name?, kind?, color?, machine?}` → Project. 400 when the path
+  does not exist on the server. `name` defaults to the package's name (package.json,
+  pubspec.yaml), else the folder name; `kind` is detected from the folder (see Roots);
+  `color` is a stable color from the path; `machine` defaults to the server's short
+  hostname. When a watched folder already found that path, that project is adopted: it
+  becomes `source: "manual"`, is unarchived, takes the given fields, and keeps its id.
+  409 when a manual project (archived or not) already has the path.
+- `GET /projects/{id}` → `{"project": Project, "chats": [Chat], "agents": [Agent],
+  "requests": [Request], "secrets": [Card], "drops": [Drop]}`. `requests`: open ones first (oldest first),
+  then answered or dismissed ones updated in the last 7 days (newest first). `secrets`:
+  the project's open secret cards (see Agents, Cards). `drops`: waiting ones first (oldest
+  first), then those closed in the last day (newest first).
+
+## Requests (questions from agents)
+
+An agent asks its user something by writing a file into the project's own folder:
+`<project>/.party/requests/<id>.json`, one file per request, written atomically (temp file
+and rename). `<project>/.party/.gitignore` holds `*`, created by whoever makes the folder
+first (`party-ask` or the server), so the folder never lands in git. The files are the
+source of truth; the server watches every non-archived project on its own machine (polls
+every 2 s, by mtime and size) and keeps only a cache. Sessions on other machines ask in
+their chat.
+
+```json
+Request = {"version": 1, "id": "r_1796226098_a1b2c3",   // r_<unix seconds>_<6 hex>
+           "session_id": "" | "uuid", "title": "...", "intro": "markdown" | "",
+           "questions": [{"id", "label", "type": "text|long|choice|multi|yes_no|number",
+                          "options"?: [str], "placeholder"?, "default"?, "optional": bool,
+                          "help"?: str, "link"?: url}],          // 1 to 20
+           "status": "open|answered|dismissed", "answers": {"qid": value}, "note": "",
+           "created_at": 0, "updated_at": 0, "answered_at": null | 0,
+           "by": "the asking session's name",
+           "project_id": "p_ab12"}       // added by the server; not in the file
+```
+
+The agent creates a request (`open`); `party-ask revise` rewrites its questions and
+reopens it (answers cleared). The server returns questions normalised (`id` filled in as
+`q1`, `q2`… when missing, `optional` always present). A file that is not valid JSON, is
+not version 1, has an `id` that does not match its file name, or has malformed questions
+is ignored (logged once).
+
+- `POST /projects/{id}/requests/{rid}/answer` `{answers: {qid: value}, note?}` → Request.
+  Writes `status: "answered"`, `answers`, `note`, `answered_at` and `updated_at` into the
+  file. Validation: every question not `optional` needs an answer; text/long/choice take a
+  string (choice one of `options`), multi a list of `options`, yes_no a bool, number a
+  number; an optional question left blank is stored as `null`. 422 on a missing or bad
+  answer.
+- `POST /projects/{id}/requests/{rid}/dismiss` → Request (`status: "dismissed"`).
+- Both: 404 for an unknown project or request, 409 when the request is not open (or its
+  file is unreadable).
+- `PATCH /projects/{id}` `{name?, kind?, color?, pinned?, archived?, icon_path?}` → Project.
+  `icon_path` must be `''`, `'none'` or a path `GET /projects/{id}/icons` lists (400 otherwise). `path` cannot change once the project has chats (409).
+- `DELETE /projects/{id}` → 204 (409 while it has chats; archive instead)
+
+## Drops (a secret or a file from the user)
+
+A session needs something only its user has, on the server's machine: an API key, an OAuth
+client JSON, a `.p8`. It asks (`party-ask drop`); the card shows on the project's page (or,
+with no project, in the drops sheet on Units); the user pastes the text or picks a file;
+the server writes it to `dest`. Drops live in the server's memory only and are lost when it
+restarts (`GET /drops/{id}` is then a 404).
+
+```json
+Drop = {"id": "d_1a2b3c4d5e6f", "project_id": "p_ab12" | null,  // null: no project ("loose")
+        "session_id": "uuid" | "", "label": "OpenAI API key", "kind": "text|file",
+        "dest": "/home/me/.config/x/key",      // absolute, normalised
+        "note": "where to find it", "hint": "starts with sk-",  // the expected format
+        "overwrite": false, "status": "waiting|delivered|dismissed|expired",
+        "created_at": 0, "expires_at": 0, "delivered_at": null | 0, "closed_at": null | 0,
+        "size": null | 42}                      // bytes written; the value never comes back
+```
+
+- `POST /drops` `{label, kind?: "text", dest, note?, hint?, overwrite?: false, ttl?: 86400,
+  cwd?, project_id?, session_id?}` → Drop. **Only from the server's own machine** (a
+  loopback or local address; 403 otherwise), so a token on a phone cannot pick where
+  things are written. A relative `dest` is joined to `cwd`. 400 for an empty label, a bad
+  kind, a relative `dest` without `cwd`, or a `dest` that is a folder; 403 when `dest` (its
+  real path) is outside the server user's home and `allowed_paths`; 409 when `dest` exists
+  and `overwrite` is false; 404 for an unknown `project_id`. The project is `project_id`,
+  else the deepest project containing `cwd`, else null. `ttl` is clamped to 60 s..7 days.
+- `GET /drops?status=&project_id=&loose=1` → `[Drop]`, waiting first. `loose=1` keeps only
+  those with no project.
+- `GET /drops/{id}` → Drop (status only; what `party-ask wait-drop` polls). 404 when
+  unknown or lost to a restart.
+- `POST /drops/{id}/deliver` → Drop (`delivered`, with `size`; the value is not echoed).
+  Text: JSON `{value}` (trimmed; 422 when empty; at most 1 MB). File: multipart, field
+  `file` (at most 25 MB, 413 over; 422 when empty; 415 for a file drop sent as JSON). The
+  body is read in memory, never spooled to disk. `dest` is checked again, folders are made
+  (700), and the value is written to a temp file beside `dest` (600), fsynced and renamed
+  into place. An existing `dest` is a 409 unless `overwrite`; then it is first copied to
+  `<dest>.bak` (600). 404 unknown, 409 not waiting (or being delivered), 410 expired. A
+  failed delivery leaves the drop waiting.
+- `POST /drops/{id}/dismiss` → Drop (`dismissed`); 409 when not waiting.
+- A waiting drop expires at `expires_at`. Closed drops are forgotten a day after closing.
+
+## Todos
+
+A project's open todos are files in its folder, `.party/todos/<id>.json` (agents write
+them with the `todo` skill's script, or by hand: `{"text": "..."}` is enough). Party reads
+them from there; closing one deletes its file.
+
+`GET /todos[?project_id=]` → `{"enabled": true, "error": "", "todos": [todo]}`, newest first,
+the ones waiting on you across every project:
+
+```json
+{"id": "a1b2c3d4e5f6", "text": "Rotate the Stripe test key", "detail": "", "why": "",
+ "kind": "task|decision", "options": ["Yes", "No"], "recommend": "Yes",
+ "created_at": 0, "project_id": "p_ab12" | null, "project_name": "app",
+ "assignee": "joe|agent", "added_by": "joe|agent", "agent": {...}?}
+```
+
+(`joe` is the stored name for "the user", kept for compatibility.)
+
+`POST /todos` `{"project_id" | "project_path", "text", "detail"?}`: one of your own.
+`POST /projects/{id}/todos` `{text, detail?, kind?, options?, recommend?, why?}`: an
+agent's. `PATCH /todos/{id}` `{"done"?, "answer"?, "text"?, "detail"?, "why"?}`: close,
+answer (a decision: `{"done": true, "answer": "<option>"}`) or amend. `DELETE /todos/{id}`.
+`POST /todos/{id}/agent` hands one to an agent: a chat in its project does it.
+
+## Loops
+
+A project's recurring agent runs: `GET|POST /projects/{id}/loops`, `GET|PATCH|DELETE
+/loops/{id}`, `POST /loops/{id}/run`, `POST /loops/{id}/burst` `{runs, goal?}`,
+`GET /loops/{id}/timeline`, `GET /notifications`, the inbox under `/inbox`. How they work
+is [loop-engine.md](loop-engine.md); the routes are in `server/party_server/loops/`.
+
+## Roots (watched folders)
+
+A root is a folder whose project subfolders become projects on their own. The server
+scans a root when it is added, when the server starts, every `scan_interval` seconds (server config, default
+300) and on demand.
+
+```json
+Root = {"id": "r_ab12", "path": "/home/me/projects", "depth": 1, "mode": "git|any",
+        "exclude": ["archive", "*-old"], "created_at": 0, "last_scan": 0 | null,
+        "found": 12,          // project folders the last scan saw
+        "missing": false}     // the root folder itself is gone
+```
+
+- `GET /roots` → `[Root]`
+- `POST /roots` `{path, depth?: 1-3, mode?: "git", exclude?: [glob]}` → Root, after its
+  first scan. 400 for a missing folder or a bad depth/mode, 403 outside the server user's
+  home and `allowed_paths`, 409 when already watched.
+- `POST /roots/{id}/scan` → Root
+- `DELETE /roots/{id}` → 204. Its projects with chats are archived and become manual; the
+  rest are deleted.
+
+The scan rule: look `depth` levels below the root. In mode `git` a folder is a project when
+it is a git repo or has a manifest (package.json, pubspec.yaml, pyproject.toml,
+Cargo.toml, go.mod, Gemfile, *.xcodeproj, build.gradle(.kts), composer.json, deno.json);
+in mode `any` every subfolder is one. The scan never looks inside a project it found, so
+nested repos are never separate projects; a folder that is not a project is descended
+into while levels remain. Hidden folders, node_modules, build/dist/target/vendor/Pods,
+virtualenvs, `exclude` matches (folder name or root-relative path) and symlink loops are
+skipped. A path any project already has is left alone (manual wins, and an archived found
+project stays archived: archiving is how you hide one). Nothing is ever deleted by a scan.
+
+Kind detection, first match wins: `app` (pubspec.yaml, *.xcodeproj, build.gradle, or
+react-native/expo in package.json), `site` (next, astro, vite, svelte, nuxt, gatsby or
+remix in package.json, or a top-level index.html), `service` (a Dockerfile, or a server
+framework: fastapi/flask/django... in pyproject.toml or requirements.txt, gin/echo/fiber/chi
+in go.mod, axum/actix-web/rocket/warp in Cargo.toml, express/fastify/koa/hono/nestjs in
+package.json), else `files`.
+
+## Folders (the picker)
+
+`GET /fs/dirs?path=&hidden=0` → `{"path": "/home/me/projects", "parent": "/home/me" | null,
+"dirs": [{"name", "path", "is_project": bool, "is_git": bool, "registered": "p_ab12" | null}]}`.
+`path` defaults to the server user's home. Only folders under the home and the server's
+`allowed_paths` are listed (checked on the real path, so symlinks out are refused): 403
+outside, 404 for a missing folder. `parent` is null at the top of an allowed area. Hidden
+folders are left out unless `hidden=1`. At most 2000 entries, sorted by name.
+
+## Suggestions
+
+`GET /projects/suggestions` → `[{"path", "name", "kind", "is_git": bool, "sessions": 3,
+"last_seen": 0}]`, newest first: folders where Claude Code sessions on this machine ran
+in the last 14 days that no project (archived included) covers. Each is the git toplevel
+of the session's cwd, or the cwd itself outside git; the home folder is never suggested.
+Add one with `POST /projects {path}`.
+
+`POST /projects/suggestions/dismiss` `{path}` → 204: never suggest that path again.
+
+## Icons
+
+A project shows its own app icon, found in its folder: an iOS `AppIcon`, an Android
+`ic_launcher`, a web app's `apple-touch-icon` or `icon.png`, a favicon last (the list, best
+first, is `PLACES` in `server/party_server/icons.py`). The server looks in the project's
+folder and its subfolders two levels down, for PNG, WebP, JPEG and GIF only, and passes
+over the icon a new Flutter app is generated with. Nothing is uploaded or copied.
+
+- `GET /projects/{id}/icon` → the image, with the token like any other call. 404 when the
+  project has none. Fetch it again when the project's `icon` changes
+  (`/icon?v=<icon>` makes a cache key).
+- `GET /projects/{id}/icon?path=<path>` → one of the icons found, for a chooser. 404 for a
+  path the scan did not find.
+- `GET /projects/{id}/icons` → `{"icons": [{"path": "ios/Runner/.../Icon-App-1024x1024@1x.png"}],
+  "icon_path": "", "shown": "<path>" | null}`, best first. Looks again each time.
+
+## Looks (no longer drawn)
+
+Until 2026-12-03 the app drew each project as a pixel character. `look` is still stored and
+returned, and nothing draws it.
+
+
+`look` held only what the user changed:
+`{"job": "machinist|archer|knight|chemist|mage|whiteMage|squire", "skin": "#rrggbb",
+  "hair": "#rrggbb", "hair_style": "short|long|spiky|tied", "outfit": "#rrggbb",
+  "trim": "#rrggbb", "cape": true}` (any subset). Stored as JSON on the project row,
+max 4 KB.
+
+## Settings
+
+- `GET /settings` → `{"default_project": "", "chat_model": ""}`
+- `PATCH /settings` `{default_project?, chat_model?}` → the same. `chat_model` is '' for
+  Claude Code's default, a model's id (below), or any other string, passed to
+  `claude --model` as it is. 400 for a model id that does not exist.
+
+## Models
+
+What a chat can run on. Claude Code talks to anything that speaks the Anthropic Messages
+API (`POST <base_url>/v1/messages`: vLLM, SGLang, LiteLLM, OpenRouter, a gateway), so a
+model the user adds is their own server (with a `base_url`) or, without one, a name for
+`claude --model` on the plan Claude Code is logged in to.
+
+```
+Model: {"id": "m_1a2b3c4d", "label": "Local Qwen", "base_url": "http://box:8000|''",
+        "name": "qwen3-coder", "has_key": false, "context": 120000|null,
+        "max_output": 8000|null, "builtin": false}
+```
+
+**An LLM gateway (optional).** With `gateway` set in the server's config (`PARTY_GATEWAY`),
+the gateway's local models are listed too, after the built-in ones, as `builtin: true,
+gateway: true` with ids `gw:<the gateway's id>`; a turn on one runs through the gateway
+(`<gateway>/anthropic/party/<id>`), and a turn on the plan or on a server added here is
+reported to it when it ends (`POST <gateway>/usage/report`). With the gateway down they are
+not listed, and a chat set to one fails its turn. See `server/party_server/gateway.py`.
+
+- `GET /models` → `{"models": [Model]}`: the built-in ones first (`builtin: true`, ids
+  `''`, `opus`, `sonnet`, `haiku`), then the user's, oldest first.
+- `POST /models` `{label, name, base_url?, api_key?, context?, max_output?}` → Model.
+  A trailing `/v1` or `/v1/messages` on `base_url` is dropped.
+- `PATCH /models/{id}` any of those → Model. `api_key` not sent keeps the key, `''`
+  removes it. `context` / `max_output` sent as null go back to Claude Code's own.
+- `DELETE /models/{id}` → 204. A `chat_model` setting on it goes back to `''`. A chat
+  still set to it fails its next turn with an error saying so: it never falls back to
+  the plan.
+- `POST /models/test` `{base_url, name, api_key?}` or `{id}` (fields not given come from
+  the saved model, key included) → `{"ok": true, "detail": "qwen3-coder answered"}`. One
+  tiny message to the server; a server that refuses is `ok: false` with its words, still
+  200.
+
+The key is write-only: no route returns it. A turn on a model with a `base_url` runs with
+`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (the key, or `none`) and `ANTHROPIC_MODEL`
+set, and `CLAUDE_CODE_MAX_CONTEXT_TOKENS` / `CLAUDE_CODE_MAX_OUTPUT_TOKENS` when given;
+every other turn has those removed, whatever the server's own environment holds.
+
+## Chats
+
+A chat IS a Claude Code session: `claude -p --output-format stream-json --verbose
+--resume <session_id>` run in the project's folder on the server's machine. The prompt goes
+in on stdin, never argv. ONE worker per chat; messages sent during a turn queue and are
+answered in order.
+
+```json
+Chat = {"id": "c_x", "project_id": "p_ab12", "title": "...", "session_id": "uuid|null",
+        "model": "", "busy": false, "archived": false, "created_at": 0, "updated_at": 0,
+        "last_text": "one line of the last reply", "error": ""}
+Message = {"id": 1, "chat_id": "c_x", "role": "user|assistant", "text": "...",
+           "pending": false,   // a user message still queued or being answered
+           "created_at": 0}
+Step = {"id": 1, "chat_id": "c_x", "turn": 3, "kind": "tool|thinking|text|error",
+        "name": "Bash", "summary": "ls -la", "created_at": 0}
+```
+
+- `GET /chats?project_id=&archived=0` → `[Chat]` sorted `updated_at` desc
+- `POST /chats` `{project_id, text?, model?}` → Chat. With `text`, the first turn starts.
+  `model` as `chat_model` above; `''` follows the setting.
+- `GET /chats/{id}` → `{"chat": Chat, "messages": [Message], "steps": [Step]}`;
+  `?after=<message id>` returns only newer messages and steps of the running turn (none
+  when no turn is running). A turn that fails leaves no assistant message: `chat.error`
+  says why and the turn ends with an `error` step. A stopped turn ends with an `error`
+  step `Stopped`.
+- `POST /chats/{id}/messages` `{text}` → Message (202 semantics: queued)
+- `POST /chats/{id}/stop` → Chat (kills the running turn; queued messages stay)
+- `PATCH /chats/{id}` `{title?, archived?, model?, effort?}` → Chat. `model` and `effort`
+  apply from the next turn.
+
+**Open in the Claude app.** A chat is headless `claude -p` turns, which the Claude app does
+not list. `POST /chats/{id}/open-in-claude` resumes the chat's session as a live
+`claude --resume <id> --remote-control` in tmux, in the project's folder, and answers
+`{"chat": Chat, "url": "https://claude.ai/code/session_…", "tmux": "party-chat-…",
+"attach": "tmux attach -t …", "already": false}`. While it is open (`claude_open: true`,
+`claude_url` on the Chat) Party runs nothing on it and a message is refused with 409.
+`POST /chats/{id}/close-claude` ends that session and copies what was said there into the
+chat (`imported`: how many messages); a `/clear` typed there moves the chat to the new
+session. A session that ended by itself (`/exit`, a restart) is brought back the next time
+the chat is read. 409 while a turn runs or before the first one.
+
+**Questions.** `claude -p` has AskUserQuestion switched off, so every turn gets Party's own
+`ask_user` tool (`party_server/ask_mcp.py`, passed with `--mcp-config` and allowed with
+`--allowedTools`). Calling it ends the turn. The reply (an assistant Message) then carries
+`"questions": [{question, header?, options: [{label, description?}], multiSelect?}]`, and
+its `text` may be empty. To answer, `POST /chats/{id}/messages` with `answer_to: <that
+message's id>` and `answers: {"<question>": "<answer>"}` (several answers joined with ", ")
+besides the `text` to send; the reply then carries `"answers"` too. 404 for a message that
+asked nothing, 409 when it is already answered.
+
+**Thinking.** A chat's `effort` is how hard Claude Code thinks: `low`, `medium`, `high`,
+`xhigh`, `max`, or `''` for Claude Code's own default. It is passed as `claude --effort`.
+`POST /chats` takes it too.
+
+**Pictures and files.** Upload each first, then name the uploads in the message:
+
+- `POST /uploads` multipart, the field `file` (25 MB at most) →
+  `{"id": "u_…", "name": "shot.png", "mime": "image/png", "size": 1234, "kind": "image|file"}`.
+  A file with no extension is named by what its bytes are (PNG, JPEG, GIF, WebP, PDF).
+- `GET /uploads/{id}` → the file, with the token.
+- `POST /chats` and `POST /chats/{id}/messages` take `attachments: ["u_…"]` (10 at most).
+  With any, `text` may be empty. A Message carries `"attachments": [Upload]`.
+
+The file is kept beside the server's database, and the turn's prompt ends with its path,
+so Claude Code opens it with its own Read tool. An upload no message names is removed a
+day later; a chat's uploads go when the chat is deleted.
+- `DELETE /chats/{id}` → 204
+
+## Agents
+
+Every Claude Code session on the user's machines, registered by `party-hook` (Claude Code
+hooks: SessionStart, UserPromptSubmit, Stop, Notification, SessionEnd). The app shows them
+on each project's page (`GET /projects/{id}` → `agents`); `GET /agents` stays for
+compatibility.
+
+```json
+Agent = {"session_id": "uuid", "machine": "chonky", "cwd": "/home/me/projects/gus",
+         "project_id": "p_ab12|null",   // deepest project whose path contains cwd
+         "branch": "main", "title": "...", "status": "working|idle|needs_you|ended",
+         "status_text": "one line", "links": [{"url", "label"}],
+         "url": "https://claude.ai/code/session_…|''",   // Remote Control link
+         "name": "Claude Code's own name for it", "entrypoint": "cli|sdk-cli|...",
+         "started_at": 0, "seen_at": 0, "ended_at": null, "cards": [Card]}
+Card = {"id": 7, "session_id": "uuid", "project_id": "p_ab12", "kind": "secret",
+        "title": "...", "body": {"names": [str], "note": "", "expires_at": 0},
+        "status": "open|done|dismissed", "reply": {},
+        "created_at": 0, "updated_at": 0, "done_at": null}
+```
+
+- `POST /agents/hook` (from party-hook) `{session_id, hook_event_name, cwd, machine,
+  branch?, message?, notification_type?, last_text?, links?, name?, name_source?,
+  attended?, bridge?, entrypoint?}` → Agent. `title` is the session's own title, else
+  `name`, else the folder. A `derived` name never replaces a `user` or `ai` one.
+- `GET /agents` → `{"agents": [Agent]}`: not ended, or with open cards; sessions with an
+  open card first, then status `needs_you`, then `seen_at` desc. `?project_id=` filters.
+  Also left out unless they have a card open: headless `claude -p` runs (Party's own chats
+  among them: `entrypoint` sdk-… and no Remote Control link) and sessions not heard from
+  in 3 days. `?all=1` lists everything.
+- `PATCH /agents/{session_id}` `{title?, links?}` → Agent (`party-ask title` / `links`;
+  links are added, not replaced)
+- `DELETE /agents/{session_id}` → 204 (forget it and its cards)
+- Cards. Only `secret` cards remain (questions are request files, above):
+  - `POST /cards` `{kind: "secret", title, body, ttl?, cwd | project_id, session_id?, machine?}`
+    → Card. The card belongs to `project_id`, else to the deepest project containing
+    `cwd` on `machine` (default the server's); 400 when no project contains `cwd`, 404
+    for an unknown `project_id`. `kind: "ask"` is a 400 ("use a request file: party-ask
+    ask"). With no `session_id` the card goes to a stand-in agent `<machine>:<cwd>`.
+    Body: `{"values": {"Name": "value"}, "note"?}` (1 to 10 values). Secret values are
+    held in memory only, never written to the database, and dropped on done/dismiss, after
+    `ttl` (default 3600 s, 60 s to 7 days; top level or in the body) or when the server
+    restarts (the card is then closed as done). The card's `body` as returned is
+    `{"names": [str], "note", "expires_at"}`.
+  - `GET /cards/{id}` → Card (secret values are never returned here)
+  - `GET /cards/{id}/secret` → `{"values": {...}}` (the app's Reveal / Copy); 410 once
+    the card is closed or expired
+  - `POST /cards/{id}/done` → Card; `POST /cards/{id}/dismiss` → Card (409 when already
+    closed)
+  - Ask cards created before 2026-12-02 were dismissed when the server upgraded.
+
+## App releases (self-update)
+
+The server hosts the app's own Android builds, so every Party server updates its own
+users. Builds are stored in `releases/android/` beside the database (default
+`~/.local/share/party/releases/android/`); the last 3 are kept.
+
+```json
+Release = {"build": 1796226098, "version": "0.1.0", "size": 52428800,
+           "sha256": "hex", "notes": "", "published_at": 0}
+```
+
+- `GET /releases/android/latest` → Release; 404 when none has been published. The app
+  offers an update when `build` is greater than its own versionCode.
+- `GET /releases/android/{build}.apk` → the APK (`application/vnd.android.package-archive`,
+  with Content-Length); 404 for an unknown or pruned build. Auth: the bearer header OR
+  `?token=<token>` (this path only; the token is redacted from the access log). Download
+  by build number and check the file against `sha256` before installing.
+- `POST /releases/android`, multipart: `file` (the APK), `build` (int, greater than the
+  latest), `version`, `notes?`, `sha256?` → Release. The server computes the sha256 itself
+  and refuses a mismatch with the given one (400). 400 for a file that is not a zip/APK
+  or is empty, 409 when `build` is not greater than the latest, 413 over 512 MB. The APK
+  is written to a temp file and renamed into place before `latest.json` is swapped in, so
+  `latest` never names a build whose file is incomplete.
+
+From the command line: `party-server publish app-release.apk --version 0.1.0 [--build N]
+[--notes TEXT] [--url URL --token TOKEN]`. It reads the server's own config for the URL
+and token. Pass `--build` equal to the APK's versionCode; it defaults to the current Unix
+time.

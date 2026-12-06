@@ -1,0 +1,38 @@
+import 'dart:convert';
+import 'dart:math';
+import 'package:partyref/unit_sprite.dart';
+import 'package:partyref/color.dart';
+
+String hex8(Color? c) => c == null ? '' : c.value.toRadixString(16).padLeft(8, '0');
+
+void main() {
+  final cases = [
+    ['p_ab12', 'app', '#22c55e', null],
+    ['gus', 'service', '', null],
+    ['party', 'site', '#3b6fc4', null],
+    ['notes', 'files', '', null],
+    ['music', 'files', 'bad', null],
+    ['vault', 'files', '#8a5bb8', null],
+    ['zzz', 'other', '', null],
+    ['p_edit', 'app', '', {'job': 'whiteMage', 'hair_style': 'spiky', 'cape': true, 'hair': '#dcdcdc', 'outfit': '#b8432f', 'bogus': 1}],
+    ['p_mage', 'other', '', {'job': 'mage'}],
+    ['p_knight', 'other', '#d0508a', {'job': 'knight', 'hair_style': 'long', 'cape': true}],
+  ];
+  final out = [];
+  for (final c in cases) {
+    final l = UnitLook.of(id: c[0] as String, kind: c[1] as String, color: c[2] as String, edit: c[3] as Map<String, dynamic>?);
+    final px = drawPixels(l);
+    out.add({
+      'id': c[0], 'kind': c[1], 'color': c[2], 'edit': c[3],
+      'look': l.toEdit(),
+      'grid': [for (final row in px) [for (final p in row) hex8(p)].join(',')],
+    });
+  }
+  // Every job and hair style, for coverage of the jobs a seed rarely picks.
+  final rnd = <String, dynamic>{};
+  for (final seed in [0, 1, 7, 12345, 0x7fffffff]) {
+    final r = Random(seed);
+    rnd['$seed'] = [r.nextInt(3), r.nextInt(5), r.nextInt(8), r.nextInt(4), r.nextInt(4), r.nextInt(16), r.nextDouble(), r.nextInt(1000000)];
+  }
+  print(jsonEncode({'cases': out, 'random': rnd}));
+}

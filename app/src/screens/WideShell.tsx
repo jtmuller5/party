@@ -1,0 +1,293 @@
+import React, {useMemo, useState} from 'react';
+import {Pressable, Text, View} from 'react-native';
+import {useSafeAreaInsets} from '../safeArea';
+import {FolderPlus, Inbox, LayoutGrid, LucideIcon, MessagesSquare, Plus, Settings as Gear, SlidersHorizontal} from 'lucide-react-native';
+
+import {api, errorText} from '../api/client';
+import type {Chat, Project} from '../api/types';
+import {NewProjectSheet} from '../components/NewProjectSheet';
+import {Sheet, SheetRow} from '../components/Sheet';
+import {toast} from '../components/Toast';
+import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
+import {useDeepLinks} from '../deepLinks';
+import {ForYou, useForYou, viewActive} from '../foryou/ForYou';
+import {Navigator} from '../nav';
+import {usePref} from '../prefs';
+import {useSeen} from '../seen';
+import {partyData, refresh, usePartyData} from '../store';
+import {useTheme} from '../theme';
+import {FilterSheet, IconSheet, UnitMenuSheet} from '../units/sheets';
+import {applyFilter, cleanFilter, DEFAULT_FILTER, filterActive, needsYou, UnitFilter} from '../units/stats';
+import {UnitsGrid} from '../units/UnitsGrid';
+import {PaneContext} from '../wide';
+import LoopScreen from '../loops/LoopScreen';
+import ChatScreen from './ChatScreen';
+import {RecentChats} from './PartyScreen';
+import ProjectScreen from './ProjectScreen';
+import SettingsScreen from './SettingsScreen';
+
+type Dest = 'projects' | 'chats' | 'foryou' | 'settings';
+/** The chat the page pane shows: one that exists, or a new one in a project. */
+type Sel =
+  | {kind: 'chat'; id: string; projectId: string; projectName: string; title: string}
+  | {kind: 'new'; projectId: string; projectName: string}
+  | {kind: 'loop'; id: string; name: string}
+  | null;
+
+const RAIL = 76;
+const LIST = 340;
+
+/**
+ * THE WIDE LAYOUT (the Fold open, a tablet). 2026-12-04: a list of projects beside a
+ * grid of the same projects said everything twice. So: a rail of destinations on the left
+ * (a + for a new chat, Projects, Chats, For you, Settings), and under Projects
+ *
+ *   - nothing chosen: the projects as a grid, the whole width;
+ *   - a project chosen: its page as the list (what waits on you, its sessions and chats,
+ *     a back arrow to the grid), and the chat on the right: the one tapped, else its
+ *     newest, else a new one.
+ *
+ * Chats lists the recent chats of every project instead. The chat's header folds the list
+ * away and back. Folded, the phone shows the one-page layout.
+ */
+export default function WideShell() {
+  const t = useTheme();
+  const d = usePartyData();
+  const insets = useSafeAreaInsets();
+  const [stored, setDest] = usePref<Dest>('wide.dest', 'projects');
+  // A place since removed (Projects & folders, 2026-12-06) opens the grid.
+  const dest: Dest = (['projects', 'chats', 'foryou', 'settings'] as Dest[]).includes(stored) ? stored : 'projects';
+  const [listOpen, setListOpen] = usePref<boolean>('wide.listOpen', true);
+  const forYou = useForYou();
+  const [projectId, setProjectId] = useState<string | null>(null);
+  const [sel, setSel] = useState<Sel>(null);
+  const [newChat, setNewChat] = useState(false);
+
+  const project = (id: string) => partyData().projects.find(p => p.id === id);
+  const openChat = (p: Project, chat?: Chat) =>
+    setSel(chat ? {kind: 'chat', id: chat.id, projectId: p.id, projectName: p.name, title: chat.title} : {kind: 'new', projectId: p.id, projectName: p.name});
+
+  /** A project from the grid: its page as the list, and its newest chat beside it. */
+  const openProject = async (p: Project) => {
+    setDest('projects');
+    setProjectId(p.id);
+    setListOpen(true);
+    setSel(null);
+    try {
+      const chats = (await api.chats(p.id)).filter(c => !c.archived);
+      const newest = [...chats].sort((a, b) => b.updated_at - a.updated_at)[0];
+      openChat(p, newest);
+    } catch {
+      openChat(p);
+    }
+  };
+
+  const go = (to: Dest) => {
+    setDest(to);
+    if (to === 'projects') {
+      // The rail's Projects always leads back to the grid.
+      setProjectId(null);
+      setSel(null);
+    }
+  };
+
+  useDeepLinks(async target => {
+    try {
+      if (target.kind === 'project') {
+        const p = project(target.id) ?? (await api.project(target.id)).project;
+        await openProject(p);
+        return;
+      }
+      const {chat} = await api.chat(target.id);
+      const p = project(chat.project_id) ?? (await api.project(chat.project_id)).project;
+      setDest('projects');
+      setProjectId(p.id);
+      setListOpen(true);
+      openChat(p, chat);
+    } catch (e) {
+      toast(`Could not open it: ${errorText(e)}`);
+    }
+  });
+
+  const startChat = () => {
+    const p = project((dest === 'projects' && projectId) || d.settings.default_project);
+    if (p) {
+      if (dest !== 'projects' && dest !== 'chats') setDest('projects');
+      if (dest !== 'chats') setProjectId(p.id);
+      openChat(p);
+    } else setNewChat(true);
+  };
+
+  const grid = dest === 'projects' && !projectId;
+  const list = (dest === 'projects' && !!projectId) || dest === 'chats' || dest === 'foryou';
+  const selKey = sel ? `${sel.kind}-${sel.kind === 'new' ? sel.projectId : sel.id}` : `none-${dest}`;
+  const page =
+    dest === 'settings' ? (
+      <SettingsScreen />
+    ) : sel?.kind === 'chat' ? (
+      <ChatScreen chatId={sel.id} projectId={sel.projectId} projectName={sel.projectName} title={sel.title} />
+    ) : sel?.kind === 'loop' ? (
+      <LoopScreen id={sel.id} name={sel.name} />
+    ) : sel?.kind === 'new' ? (
+      <ChatScreen projectId={sel.projectId} projectName={sel.projectName} />
+    ) : dest === 'chats' || dest === 'foryou' ? (
+      <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24}}>
+        <Text style={{color: t.muted, textAlign: 'center'}}>
+          {dest === 'chats' ? 'Pick a chat, or start one with the +.' : 'Pick a notification to open its run.'}
+        </Text>
+      </View>
+    ) : (
+      <Loading />
+    );
+
+  return (
+    <View style={{flex: 1, flexDirection: 'row', backgroundColor: t.bg}}>
+      <View style={{width: RAIL, alignItems: 'center', paddingTop: insets.top + 10, paddingBottom: 12 + insets.bottom, backgroundColor: t.bg}}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="New chat"
+          onPress={startChat}
+          style={({pressed}) => ({width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.accentSoft : t.surfaceHigh, marginBottom: 18})}>
+          <Plus color={t.text} size={24} strokeWidth={2.25} />
+        </Pressable>
+        <RailItem icon={LayoutGrid} label="Projects" active={dest === 'projects'} badge={d.projects.filter(needsYou).length} onPress={() => go('projects')} />
+        <RailItem icon={MessagesSquare} label="Chats" active={dest === 'chats'} onPress={() => go('chats')} />
+        <RailItem icon={Inbox} label="For you" active={dest === 'foryou'} badge={forYou.count} onPress={() => go('foryou')} />
+        <View style={{flex: 1}} />
+        <RailItem icon={Gear} label="Settings" active={dest === 'settings'} onPress={() => go('settings')} />
+      </View>
+      {grid ? (
+        <View style={{flex: 1, borderLeftWidth: 1, borderColor: t.line}}>
+          <ProjectsGrid onOpen={openProject} onNewChat={p => (setProjectId(p.id), openChat(p))} />
+        </View>
+      ) : (
+        <>
+          {list && listOpen && (
+            <View style={{width: LIST, borderLeftWidth: 1, borderRightWidth: 1, borderColor: t.line, backgroundColor: t.surface}}>
+              {dest === 'projects' && projectId ? (
+                <ProjectScreen
+                  key={projectId}
+                  projectId={projectId}
+                  onOpenChat={openChat}
+                  onOpenLoop={l => setSel({kind: 'loop', id: l.id, name: l.name})}
+                  selectedChat={sel?.kind === 'chat' ? sel.id : undefined}
+                  onBack={() => go('projects')}
+                />
+              ) : dest === 'foryou' ? (
+                <View style={{flex: 1, paddingBottom: insets.bottom}}>
+                  <Header
+                    title="For you"
+                    actions={
+                      <IconAction
+                        icon={SlidersHorizontal}
+                        label="Sort and group"
+                        badge={viewActive(forYou.view)}
+                        onPress={() => forYou.setSorting(true)}
+                      />
+                    }
+                  />
+                  <ForYou
+                    data={forYou}
+                    active
+                    onOpenChat={openChat}
+                    onOpenProject={openProject}
+                    onOpenLoop={(id, name) => setSel({kind: 'loop', id, name})}
+                  />
+                </View>
+              ) : (
+                // The recent chats keep their button clear of the navigation bar here: in the
+                // one-page layout the screen around them does it.
+                <View style={{flex: 1, paddingBottom: insets.bottom}}>
+                  <Header title="Chats" />
+                  <RecentChats
+                    projects={d.projects}
+                    defaultProject={d.settings.default_project}
+                    onOpen={openChat}
+                    selected={sel?.kind === 'chat' ? sel.id : undefined}
+                  />
+                </View>
+              )}
+            </View>
+          )}
+          <View style={{flex: 1}}>
+            <PaneContext.Provider value={list ? {listOpen, toggleList: () => setListOpen(!listOpen)} : null}>
+              {/* Its own stack, so a page opened from the chat comes back to it. */}
+              <Navigator key={selKey} root={page} />
+            </PaneContext.Provider>
+          </View>
+        </>
+      )}
+      <Sheet open={newChat} onClose={() => setNewChat(false)} title="New chat in…">
+        {d.projects.map(p => (
+          <SheetRow
+            key={p.id}
+            label={p.name}
+            onPress={() => {
+              setNewChat(false);
+              setDest('projects');
+              setProjectId(p.id);
+              openChat(p);
+            }}
+          />
+        ))}
+      </Sheet>
+    </View>
+  );
+}
+
+function RailItem({icon: Icon, label, active, badge, onPress}: {icon: LucideIcon; label: string; active: boolean; badge?: number; onPress: () => void}) {
+  const t = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{selected: active}}
+      onPress={onPress}
+      style={({pressed}) => ({width: 60, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', marginVertical: 4, backgroundColor: active ? t.accentSoft : pressed ? t.surfaceHigh : 'transparent'})}>
+      <Icon color={active ? t.accent : t.muted} size={24} strokeWidth={2} />
+      {!!badge && (
+        <View style={{position: 'absolute', top: 6, right: 10, minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 3, alignItems: 'center', justifyContent: 'center', backgroundColor: '#f08a24'}}>
+          <Text style={{color: '#fff', fontSize: 10, fontWeight: '800'}}>{badge}</Text>
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+/** Every project as an icon, the whole width: where the wide layout starts. */
+function ProjectsGrid({onOpen, onNewChat}: {onOpen: (p: Project) => void; onNewChat: (p: Project) => void}) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const d = usePartyData();
+  const seen = useSeen();
+  const [stored, setFilter] = usePref<UnitFilter>('party.unitFilter', DEFAULT_FILTER);
+  const filter = cleanFilter(stored as UnitFilter & Record<string, unknown>);
+  const shown = useMemo(() => applyFilter(filter, d.projects), [filter, d.projects]);
+  const [filtering, setFiltering] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [menuFor, setMenuFor] = useState<Project | null>(null);
+  const [editing, setEditing] = useState<Project | null>(null);
+  if (!d.loaded) return d.error ? <ErrorNote text={d.error} onRetry={refresh} /> : <Loading />;
+  return (
+    <View style={{flex: 1}}>
+      <Header
+        title="Projects"
+        subtitle={filterActive(filter) ? `${shown.length} of ${d.projects.length} shown` : `${d.projects.length} projects`}
+        actions={<IconAction icon={SlidersHorizontal} label="Filter and sort" badge={filterActive(filter)} onPress={() => setFiltering(true)} />}
+      />
+      <UnitsGrid projects={shown} defaultProjectId={d.settings.default_project} seen={seen} onOpen={onOpen} onMenu={setMenuFor} onRefresh={refresh} />
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="New project"
+        onPress={() => setCreating(true)}
+        style={{position: 'absolute', right: 16, bottom: 16 + insets.bottom, flexDirection: 'row', alignItems: 'center', backgroundColor: t.accent, borderRadius: 16, paddingHorizontal: 18, paddingVertical: 14, elevation: 4}}>
+        <FolderPlus color={t.onAccent} size={20} />
+        <Text numberOfLines={1} style={{color: t.onAccent, fontWeight: '700', marginLeft: 8, fontSize: 15}}>New project</Text>
+      </Pressable>
+      <FilterSheet open={filtering} onClose={() => setFiltering(false)} filter={filter} onChange={setFilter} />
+      <NewProjectSheet open={creating} onClose={() => setCreating(false)} projects={d.projects} onCreated={onOpen} />
+      <UnitMenuSheet project={menuFor} isDefault={menuFor?.id === d.settings.default_project} onClose={() => setMenuFor(null)} onNewChat={onNewChat} onEdit={p => setEditing(p)} />
+      <IconSheet project={editing} onClose={() => setEditing(null)} />
+    </View>
+  );
+}

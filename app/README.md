@@ -1,0 +1,50 @@
+# Party app
+
+React Native 0.83 (no Expo), Android first. Your projects as a party of pixel
+characters, the Claude Code sessions working in them, the cards they wait on you for, and
+chats with Claude Code in a project. It talks to one Party server (`../server`, contract
+in `../docs/api.md`).
+
+```bash
+npm ci
+npx jest && npx tsc --noEmit                                         # tests and types
+cd android && ./gradlew assembleRelease -PbuildNumber=$(date +%s)    # arm64 release APK
+# -> android/app/build/outputs/apk/release/app-release.apk
+npm run icon                                                         # redraw the launcher icons
+```
+
+The release build is signed with the debug keystore, so it installs over itself.
+
+**Updates.** `./ship.sh [--notes "..."]` builds the APK with the Unix time as its build
+number (versionCode) and publishes it to the server in `PARTY_URL`/`PARTY_TOKEN` or
+`~/.config/party/client.toml` (`POST /releases/android`; `--dry-run` only builds). The app
+checks `GET /releases/android/latest` on launch and on resume (at most every ten
+minutes), offers a newer build in a bar above the tabs, downloads it with progress,
+checks its sha256 and hands it to the package installer (`src/selfUpdate.ts`,
+`android/.../SelfUpdate.kt`). Settings shows the installed build and Check for updates.
+
+**Demo mode** (Settings, or "Try the demo" on the first screen) answers every call from an
+in-memory party (`src/api/mock.ts`): no server needed, and it is what the tests and the
+screenshots run on.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/units/` | the characters: `look.ts` and `pixels.ts` (a pure port of Gus's `unit_sprite.dart`, output pinned by `__tests__/sprites.test.ts`), `random.ts` (Dart's `Random`, bit for bit), `Sprite.tsx` (SVG, one rect per run), `UnitsGrid.tsx`, `sheets.tsx` (filter, unit menu, character editor), `stats.ts` (Lv, HP, MP, CT, filter and sort) |
+| `src/screens/` | Party (units or recent chats), Agents, a project, a chat, Settings, Projects & folders, the first run |
+| `src/agents/` | an agent's tile and its cards: the ask form, secrets |
+| `src/api/` | the client (bearer token, stored on the device), the types, the demo server |
+| `src/store.ts` | projects, agents and settings, polled and shared by every tab |
+| `src/selfUpdate.ts` | the in-app updater |
+| `tool/` | the launcher icon, drawn from the sprite code |
+
+## Checking a screen at 340 px and 1.3x text
+
+`__tests__/narrow.test.tsx` renders every screen at 340 px with the font scaled and fails
+on any text in a row that is not told how to end. On a phone, the real look:
+
+```bash
+adb shell wm density 508 && adb shell settings put system font_scale 1.3   # ~340 dp wide
+adb shell wm density reset && adb shell settings put system font_scale 1.0
+```

@@ -1,0 +1,158 @@
+"""The Android app, served by your own Party server so the app can update itself.
+
+A build is published with `party-server publish APP.apk --version V` (or `POST
+/releases/android`). The app asks `GET /releases/android/latest` whether a newer build
+exists, downloads `GET /releases/android/{build}.apk`, checks the sha256 and installs it.
+
+PUBLISHING IS ORDERED SO A CLIENT NEVER SEES A BUILD BEFORE ITS FILE IS COMPLETE: the APK
+is streamed to a temp file (hashing as it goes), fsynced and renamed into place, and only
+then is `latest.json` written to a temp file and renamed over the old one. The last
+`KEEP` builds stay on disk, so a phone mid-download of the previous build still gets it.
+
+Builds live in `<data dir>/releases/android/` (the folder holding the database). They are
+read from disk on every request, so publishing needs no restart.
+
+THE MAC APP (2026-12-06) updates through Sparkle from `GET /releases/mac/appcast.xml`,
+which names `GET /releases/mac/Party-{build}.dmg`. `app/ship-mac.sh` writes both into
+`<data dir>/releases/mac/` on this machine, the disk image first and the feed last. Both
+are open (auth.MAC_OPEN): Sparkle sends no token.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Optional
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+
+from .state import Party, party
+
+router = APIRouter()
+
+KEEP = 3
+SIZE_MAX = 512 * 1024 * 1024
+CHUNK = 1024 * 1024
+APK_NAME = re.compile(r"^party-(\d+)\.apk$")
+_lock = threading.Lock()
+
+
+def releases_dir(app: Party) -> Path:
+    return Path(app.config.db).expanduser().resolve().parent / "releases" / "android"
+
+
+def latest(app: Party) -> Optional[dict]:
+    try:
+        d = json.loads((releases_dir(app) / "latest.json").read_text())
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+@router.get("/releases/android/latest")
+def get_latest(app: Party = Depends(party)):
+    d = latest(app)
+    if d is None:
+        raise HTTPException(404, "no Android build has been published")
+    return d
+
+
+# By build number, never "the latest": a build published mid-download cannot hand the
+# phone a file that does not match the sha256 it was just given.
+@router.get("/releases/android/{build}.apk")
+def get_apk(build: int, app: Party = Depends(party)):
+    path = releases_dir(app) / f"party-{build}.apk"
+    if build <= 0 or not path.is_file():
+        raise HTTPException(404, f"no build {build}")
+    return FileResponse(path, media_type="application/vnd.android.package-archive",
+                        filename=path.name, headers={"Cache-Control": "no-store"})
+
+
+def mac_dir(app: Party) -> Path:
+    return releases_dir(app).parent / "mac"
+
+
+@router.get("/releases/mac/appcast.xml")
+def mac_appcast(app: Party = Depends(party)):
+    path = mac_dir(app) / "appcast.xml"
+    if not path.is_file():
+        raise HTTPException(404, "no Mac build has been published")
+    return FileResponse(path, media_type="application/rss+xml", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/releases/mac/Party-{build}.dmg")
+def mac_dmg(build: int, app: Party = Depends(party)):
+    path = mac_dir(app) / f"Party-{build}.dmg"
+    if build <= 0 or not path.is_file():
+        raise HTTPException(404, f"no Mac build {build}")
+    return FileResponse(path, media_type="application/x-apple-diskimage", filename=path.name)
+
+
+def _prune(folder: Path, keep_build: int) -> None:
+    builds = sorted((int(m.group(1)) for m in (APK_NAME.match(p.name) for p in folder.iterdir()) if m),
+                    reverse=True)
+    for b in builds[KEEP:]:
+        if b != keep_build:
+            try:
+                (folder / f"party-{b}.apk").unlink()
+            except OSError:
+                pass
+
+
+@router.post("/releases/android")
+def publish(file: UploadFile = File(...), build: int = Form(...), version: str = Form(...),
+            notes: str = Form(""), sha256: str = Form(""), app: Party = Depends(party)):
+    version = version.strip()
+    if not version or len(version) > 40:
+        raise HTTPException(400, "version: 1 to 40 characters")
+    if build <= 0:
+        raise HTTPException(400, "build must be a positive integer")
+    folder = releases_dir(app)
+    folder.mkdir(parents=True, exist_ok=True)
+    with _lock:
+        current = latest(app)
+        if current and build <= int(current.get("build", 0)):
+            raise HTTPException(409, f"build must be greater than the latest ({current['build']})")
+        digest = hashlib.sha256()
+        size = 0
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".upload-", suffix=".apk")
+        try:
+            with os.fdopen(fd, "wb") as out:
+                while True:
+                    chunk = file.file.read(CHUNK)
+                    if not chunk:
+                        break
+                    if size == 0 and not chunk.startswith(b"PK\x03\x04"):
+                        raise HTTPException(400, "that is not an APK (not a zip file)")
+                    size += len(chunk)
+                    if size > SIZE_MAX:
+                        raise HTTPException(413, "the APK is over 512 MB")
+                    digest.update(chunk)
+                    out.write(chunk)
+                out.flush()
+                os.fsync(out.fileno())
+            if size == 0:
+                raise HTTPException(400, "the file is empty")
+            sha = digest.hexdigest()
+            if sha256.strip() and sha256.strip().lower() != sha:
+                raise HTTPException(400, f"sha256 mismatch: the server computed {sha}")
+            os.replace(tmp, folder / f"party-{build}.apk")
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        release = {"build": build, "version": version, "size": size, "sha256": sha,
+                   "notes": notes.strip()[:5000], "published_at": time.time()}
+        fd, tmp = tempfile.mkstemp(dir=folder, prefix=".latest-", suffix=".json")
+        with os.fdopen(fd, "w") as f:
+            json.dump(release, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, folder / "latest.json")   # LAST: the build is now visible
+        _prune(folder, build)
+    return release

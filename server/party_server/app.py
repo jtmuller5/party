@@ -1,0 +1,71 @@
+"""The FastAPI app. `create_app(config)` builds one; `party-server` (main.py) serves it."""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from . import __version__, agents, loops, chats, drops, fsapi, handoff, icons, models, projects, releases, requests_files, roots, todos, uploads, xp
+from .auth import require_token
+from .config import Config
+from .state import Party
+
+
+def create_app(config: Config) -> FastAPI:
+    app_state = Party(config)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        with app_state.conn() as conn:
+            agents.expire_secrets(app_state, conn)  # none survive a restart
+        with app_state.conn() as conn:
+            uploads.prune(app_state, conn)
+        app_state.runner.start()
+        loops.start(app_state)
+        app_state.scanner.start()
+        app_state.requests.start()
+        todo_watcher = todos.Watcher(app_state)
+        todo_watcher.start()
+        xp.backfill_in_background(app_state)
+        yield
+        todo_watcher.shutdown()
+        app_state.requests.shutdown()
+        app_state.scanner.shutdown()
+        app_state.runner.shutdown()
+
+    app = FastAPI(title="Party", version=__version__, lifespan=lifespan,
+                  dependencies=[Depends(require_token)])
+    app.state.party = app_state
+    app.state.config = config
+
+    @app.exception_handler(RequestValidationError)
+    async def flat_validation_error(request: Request, exc: RequestValidationError):
+        """Errors are always {"detail": "<one string>"}, as the API promises."""
+        parts = []
+        for e in exc.errors():
+            loc = ".".join(str(x) for x in e.get("loc", ()) if x != "body")
+            parts.append(f"{loc}: {e.get('msg', 'invalid')}" if loc else e.get("msg", "invalid"))
+        return JSONResponse({"detail": "; ".join(parts) or "invalid request"}, status_code=422)
+
+    @app.get("/health")
+    def health():
+        return {"ok": True, "version": __version__, "name": config.name}
+
+    app.include_router(fsapi.router)     # before projects: /projects/suggestions
+    app.include_router(roots.router)
+    app.include_router(projects.router)
+    app.include_router(chats.router)
+    app.include_router(agents.router)
+    app.include_router(releases.router)
+    app.include_router(requests_files.router)
+    app.include_router(drops.router)
+    app.include_router(models.router)
+    app.include_router(icons.router)
+    app.include_router(uploads.router)
+    app.include_router(handoff.router)
+    app.include_router(todos.router)
+    for r in loops.routers:   # after Party's own: /todos is Party's where both have it
+        app.include_router(r)
+    return app
