@@ -29,7 +29,7 @@ function Home() {
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <View style={{flex: 1}}>{wide ? <WideShell /> : <PartyScreen />}</View>
-      <UpdateBar />
+      <UpdateBar bottomInset={wide ? insets.bottom : 0} />
       {/* The wide layout's panes keep clear of the navigation bar themselves (the chat's
           composer does): a second space here lifted it off the bottom. */}
       {!wide && <View style={{height: insets.bottom, backgroundColor: t.surface}} />}

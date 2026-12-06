@@ -8,8 +8,10 @@ import {useTheme} from '../theme';
 /**
  * "A new Party is ready": shown when the server has a newer build. It needs the person
  * (an install), so it is a bar rather than a subtitle; Later hides it until a newer one.
+ * [bottomInset]: the navigation bar's height, when nothing under the bar keeps clear of it
+ * (the wide layout); without it the bar sat behind Android's navigation bar.
  */
-export function UpdateBar() {
+export function UpdateBar({bottomInset = 0}: {bottomInset?: number}) {
   const t = useTheme();
   const u = useUpdate();
   const offered = u.latest && (u.status === 'available' || u.status === 'downloading' || u.status === 'installing' || (u.status === 'error' && u.latest));
@@ -24,7 +26,7 @@ export function UpdateBar() {
       ? `Update failed: ${u.error}`
       : `A new Party is ready${u.latest.version ? ` (${u.latest.version})` : ''}`;
   return (
-    <View style={{borderTopWidth: 1, borderTopColor: t.line, backgroundColor: t.accentSoft}}>
+    <View style={{borderTopWidth: 1, borderTopColor: t.line, backgroundColor: t.accentSoft, paddingBottom: bottomInset}}>
       <View style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 8}}>
         {busy ? <ActivityIndicator size="small" color={t.accent} /> : <Download color={t.accent} size={18} strokeWidth={2.25} />}
         <Text numberOfLines={2} style={{flex: 1, marginLeft: 8, color: u.status === 'error' ? t.error : t.text, fontSize: 14}}>
