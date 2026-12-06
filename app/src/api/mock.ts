@@ -893,10 +893,18 @@ function demoCompetition(now: number) {
       history: [{round: 1, label: 'P1', score: 7.9}, {round: 1, label: 'P2', score: 7.4}, {round: 1, label: 'P3', score: 6},
         {round: 2, label: 'P1', score: 8.6}, {round: 2, label: 'P2', score: 7.1}, {round: 2, label: 'P3', score: 0, dq: true}]},
     events: [
-      {ts: iso(7200), round: 0, kind: 'start', who: 'runner', text: 'Competition started with three entries'},
-      {ts: iso(4000), round: 1, kind: 'judged', who: 'Judge', text: 'Round 1 judged: P1 leads on 7.9'},
-      {ts: iso(3600), round: 2, kind: 'round', who: 'runner', text: 'Round 2 started'},
-      {ts: iso(600), round: 2, kind: 'judged', who: 'Judge', text: 'Round 2 judged: P1 leads on 8.6, P3 disqualified'},
+      ...['P1', 'P2', 'P3'].map(w => ({ts: iso(7200), round: 1, kind: 'start', who: w, text: 'building'})),
+      {ts: iso(5400), round: 1, kind: 'submitted', who: 'P1', text: '1a2b3c4'},
+      {ts: iso(5300), round: 1, kind: 'harness', who: 'P1', text: 'exit 0'},
+      {ts: iso(5200), round: 1, kind: 'submitted', who: 'P3', text: '5d6e7f8 (no new commits)'},
+      {ts: iso(5100), round: 1, kind: 'judging', who: 'Judge', text: 'scoring entries'},
+      {ts: iso(4000), round: 1, kind: 'scored', who: 'P1', text: '7.90'},
+      ...['P1', 'P2', 'P3'].map(w => ({ts: iso(3600), round: 2, kind: 'start', who: w, text: 'building'})),
+      {ts: iso(1300), round: 2, kind: 'harness', who: 'P3', text: 'exit 1'},
+      {ts: iso(600), round: 2, kind: 'scored', who: 'P1', text: '8.60'},
+      {ts: iso(600), round: 2, kind: 'scored', who: 'P3', text: '0.00 DQ'},
+      ...['P1', 'P2', 'P3'].map(w => ({ts: iso(1500), round: 3, kind: 'start', who: w, text: 'building'})),
+      {ts: iso(300), round: 3, kind: 'submitted', who: 'P2', text: 'e1f2a3b'},
     ],
   };
 }
