@@ -206,11 +206,45 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   best first, each with `rank` and `delta`, the change since that label's score in the
   previous round in `history`, or `null`), `brief` and `rubric` (markdown, `""` when
   missing) and `events` (the last 100 lines of `events.jsonl`, oldest first, lines that do
-  not parse left out). 404 for a slug that is not a folder there.
+  not parse left out), `rounds` (the round numbers there is anything for: 1 to the current
+  round, and any numbered folder under `rounds/`) and `live`, each roster entry's state in
+  the current round, from `events.jsonl`:
+
+```json
+{"label": "P1", "model": "opus", "kind": "claude", "round": 1,
+ "state": "waiting|building|submitted|harness_ok|harness_failed|scored",
+ "since": "<ts of that event>", "sha": "9f50ee1" | null, "score": 8.6 | null, "dq": false,
+ "active_at": 1765000000.0 | null, "selfchecks": 14}
+```
+
+  `active_at` is when the competitor's `agent.log` last changed; `selfchecks` counts the
+  images in its `selfcheck/` folder. 404 for a slug that is not a folder there.
+
+- `GET /projects/{id}/competitions/{slug}/rounds/{n}/{label}[?limit=150]` → one competitor in
+  one round: `{round, label, model, kind, current, status, state, since, sha, score, dq,
+  activity, selfcheck, evidence, verdict, submission}`. `selfcheck` and `evidence` are image
+  paths (relative to the competition's folder, for the route below); `verdict` is its
+  `judge.json` once judged (a leaderboard entry's shape), else `null`; `submission` is the
+  start of `submission.md`. `activity` reads its `agent.log` (Claude Code's stream-json,
+  written live) as steps, newest first, at most `limit` (up to 300):
+
+```json
+{"exists": true, "finished": false, "turns": 52, "tool_calls": 58, "partial": false,
+ "last_step_at": "2026-12-06T22:27:28Z", "updated_at": 1765000000.0, "size": 11531451,
+ "steps": [{"ts": "...", "kind": "text|tool|result|final", "tool": "Bash", "text": "python3 shoot.py",
+            "error": false, "sub": false}]}
+```
+
+  A `tool` step's text is a summary of its input (the command's first line, the file, the
+  pattern); a `result` is the tool's output, cut short; `final` is the run's last reply.
+  Thinking and system lines are left out, and so is a half-written last line. Only what was
+  appended since the last call is read; a log too big for one read is read from near its end
+  (`partial: true`, and the counts cover what was read). A missing log is `exists: false`.
+  404 for a label that is neither on the roster nor a folder in that round.
 
 - `GET /projects/{id}/competitions/{slug}/evidence?path=<path>` → one image (PNG, JPEG,
   WebP, GIF), by its path relative to the competition's folder, as an entry's `evidence`
-  lists it. The resolved path (symlinks followed) must stay inside the folder; anything
+  lists it, or a `selfcheck/` image. The resolved path (symlinks followed) must stay inside the folder; anything
   else, and anything that is not an image, is 404. Load it with the token like any call.
 
 ## Roots (watched folders)

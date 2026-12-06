@@ -128,3 +128,128 @@ def test_competitions_need_the_token(env, project):
     bare = TestClient(env.clients[0].app)
     assert bare.get(f"/projects/{project['id']}/competitions").status_code == 401
     assert bare.get(f"/projects/{project['id']}/competitions/sample/evidence?path=x.png").status_code == 401
+
+
+# --- The round in progress: live state, the activity feed, self-checks, past rounds -----
+
+def _line(**o) -> str:
+    return json.dumps(o) + "\n"
+
+
+def _agent_log(steps_done=True) -> str:
+    lines = [
+        _line(type="system", subtype="init", model="opus", written_at="2026-12-06T22:00:00Z"),
+        _line(type="assistant", timestamp="2026-12-06T22:00:01Z", message={"id": "m1", "content": [
+            {"type": "thinking", "thinking": "hmm"}, {"type": "text", "text": "Reading the viewer first."}]}),
+        _line(type="assistant", timestamp="2026-12-06T22:00:02Z", message={"id": "m1", "content": [
+            {"type": "tool_use", "id": "t1", "name": "Read", "input": {"file_path": "viewer/index.html"}}]}),
+        _line(type="user", timestamp="2026-12-06T22:00:03Z", message={"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "<html>" + "x" * 2000}]}),
+        _line(type="system", subtype="thinking_tokens", estimated_tokens=5),
+        "this line is not json\n",
+        _line(type="assistant", timestamp="2026-12-06T22:01:00Z", message={"id": "m2", "content": [
+            {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "python3 shoot.py\necho done", "description": "Run it"}}]}),
+        _line(type="user", timestamp="2026-12-06T22:01:30Z", message={"content": [
+            {"type": "tool_result", "tool_use_id": "t2", "content": [{"type": "text", "text": "exit 1"}], "is_error": True}]}),
+    ]
+    if steps_done:
+        lines += [
+            _line(type="assistant", timestamp="2026-12-06T22:02:00Z", message={"id": "m3", "content": [{"type": "text", "text": "Submitted."}]}),
+            _line(type="result", subtype="success", result="Submitted.", written_at="2026-12-06T22:02:01Z"),
+        ]
+    return "".join(lines)
+
+
+def _round(d: Path, rnd: int, label: str) -> Path:
+    base = d / "rounds" / str(rnd) / label
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def test_the_live_state_of_each_competitor_comes_from_the_events(client, project, env):
+    d = _comps(env) / "live"
+    d.mkdir()
+    (d / "competition.yaml").write_text(
+        "title: Live\nstatus: running\nround: 1\nmax_rounds: 2\n"
+        "roster:\n  - {label: P1, kind: claude, model: opus}\n  - {label: P2, kind: gateway, model: local}\n"
+        "  - {label: P3, kind: claude, model: sonnet}\n  - {label: P4, kind: claude, model: haiku}\n")
+    ev = [{"round": 1, "kind": "start", "who": w, "text": "building", "ts": "2026-12-06T22:00:00Z"} for w in ("P1", "P2", "P3")]
+    ev += [{"round": 1, "kind": "submitted", "who": "P1", "text": "abc1234", "ts": "2026-12-06T22:30:00Z"},
+           {"round": 1, "kind": "harness", "who": "P1", "text": "exit 0", "ts": "2026-12-06T22:31:00Z"},
+           {"round": 1, "kind": "submitted", "who": "P3", "text": "def5678 (no new commits)", "ts": "2026-12-06T22:30:00Z"},
+           {"round": 1, "kind": "harness", "who": "P3", "text": "exit 2", "ts": "2026-12-06T22:32:00Z"}]
+    (d / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in ev))
+    (_round(d, 1, "P2") / "agent.log").write_text(_agent_log(False))
+    sc = _round(d, 1, "P2") / "selfcheck"
+    sc.mkdir()
+    shutil.copy(SAMPLE / "rounds/2/P1/evidence/front.png", sc / "front.png")
+    (sc / "metrics.json").write_text("{}")
+    c = client.get(f"/projects/{project['id']}/competitions/live").json()
+    live = {x["label"]: x for x in c["live"]}
+    assert (live["P1"]["state"], live["P1"]["sha"]) == ("harness_ok", "abc1234")
+    assert (live["P2"]["state"], live["P2"]["selfchecks"], live["P2"]["model"]) == ("building", 1, "local")
+    assert live["P2"]["active_at"] and live["P1"]["active_at"] is None
+    assert (live["P3"]["state"], live["P3"]["sha"]) == ("harness_failed", "def5678")
+    assert live["P4"]["state"] == "waiting"
+    assert c["rounds"] == [1]
+
+
+def test_a_competitors_round_reads_its_log_as_steps(client, project, env):
+    d = _with_sample(env)
+    (_round(d, 2, "P1") / "agent.log").write_text(_agent_log())
+    r = client.get(f"/projects/{project['id']}/competitions/sample/rounds/2/P1").json()
+    assert (r["label"], r["model"], r["round"], r["current"]) == ("P1", "opus", 2, True)
+    a = r["activity"]
+    assert a["exists"] and a["finished"] and (a["turns"], a["tool_calls"]) == (3, 2)
+    assert a["last_step_at"] == "2026-12-06T22:02:01Z"
+    kinds = [(s["kind"], s.get("tool", ""), s["text"][:30]) for s in a["steps"]]
+    assert kinds == [  # newest first; the reply shown once, as the final step
+        ("final", "", "Submitted."),
+        ("result", "Bash", "exit 1"),
+        ("tool", "Bash", "python3 shoot.py"),
+        ("result", "Read", "<html>xxxxxxxxxxxxxxxxxxxxxxxx"),
+        ("tool", "Read", "viewer/index.html"),
+        ("text", "", "Reading the viewer first."),
+    ]
+    assert a["steps"][1]["error"] is True and len(a["steps"][3]["text"]) <= 240
+    assert r["evidence"] == ["rounds/2/P1/evidence/front.png", "rounds/2/P1/evidence/side.png"]
+    assert client.get(f"/projects/{project['id']}/competitions/sample/rounds/2/P1?limit=2").json()["activity"]["steps"][0]["kind"] == "final"
+
+
+def test_the_log_is_read_as_it_grows_and_a_half_line_waits(client, project, env):
+    d = _with_sample(env)
+    log = _round(d, 2, "P2") / "agent.log"
+    full = _agent_log()
+    cut = full.index('"Submitted."') - 30      # mid-line, in the last assistant message
+    log.write_text(full[:cut])
+    url = f"/projects/{project['id']}/competitions/sample/rounds/2/P2"
+    a = client.get(url).json()["activity"]
+    assert not a["finished"] and a["tool_calls"] == 2 and a["steps"][0]["kind"] == "result"
+    with open(log, "a") as f:
+        f.write(full[cut:])
+    a = client.get(url).json()["activity"]
+    assert a["finished"] and a["turns"] == 3 and a["tool_calls"] == 2
+    log.write_text(_agent_log(False))   # replaced by a shorter one: read again
+    a = client.get(url).json()["activity"]
+    assert not a["finished"] and a["tool_calls"] == 2
+
+
+def test_a_competitor_without_a_log_and_past_rounds(client, project, env):
+    d = _with_sample(env)
+    sc = _round(d, 2, "P3") / "selfcheck"
+    sc.mkdir()
+    shutil.copy(SAMPLE / "rounds/2/P1/evidence/front.png", sc / "wip.png")
+    (_round(d, 1, "P1") / "judge.json").write_text(json.dumps({"label": "P1", "score": 7.9, "axes": {"Pose": {"score": 7}}}))
+    pid = project["id"]
+    r = client.get(f"/projects/{pid}/competitions/sample/rounds/2/P3").json()
+    assert r["activity"]["exists"] is False and r["activity"]["steps"] == []
+    assert r["selfcheck"] == ["rounds/2/P3/selfcheck/wip.png"] and r["verdict"] is None
+    img = client.get(f"/projects/{pid}/competitions/sample/evidence", params={"path": r["selfcheck"][0]})
+    assert img.status_code == 200 and img.headers["content-type"] == "image/png"
+    past = client.get(f"/projects/{pid}/competitions/sample/rounds/1/P1").json()
+    assert past["current"] is False and past["verdict"]["score"] == 7.9
+    assert past["evidence"] == ["rounds/1/P1/evidence/front.png"]
+    assert client.get(f"/projects/{pid}/competitions/sample").json()["rounds"] == [1, 2]
+    assert client.get(f"/projects/{pid}/competitions/sample/rounds/2/P9").status_code == 404
+    assert client.get(f"/projects/{pid}/competitions/sample/rounds/2/%2E%2E").status_code == 404
+    assert client.get(f"/projects/{pid}/competitions/sample/rounds/x/P1").status_code == 422

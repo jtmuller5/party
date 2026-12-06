@@ -29,6 +29,7 @@ import yaml
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 
+from . import competition_logs
 from .state import Party, party
 
 router = APIRouter()
@@ -200,6 +201,79 @@ def _summary(slug: str, folder: str, spec: dict, board: Optional[dict]) -> dict:
     }
 
 
+# --- The round in progress ------------------------------------------------------------
+
+def _roster(spec: dict) -> list[dict]:
+    out = []
+    roster = spec.get("roster")
+    for r in roster if isinstance(roster, list) else []:
+        if isinstance(r, dict) and r.get("label"):
+            out.append({"label": str(r["label"]), "model": str(r.get("model") or ""), "kind": str(r.get("kind") or "")})
+    return out
+
+
+def _state_of(events: list[dict], rnd: int, label: str) -> dict:
+    """Where one competitor stands in round `rnd`, from the events the runner wrote:
+    waiting, building, submitted (sha), harness_ok / harness_failed, scored (score, dq)."""
+    st: dict = {"state": "waiting", "since": None, "sha": None, "score": None, "dq": False}
+    for e in events:
+        if _int(e.get("round"), -1) != rnd or str(e.get("who", "")) != label:
+            continue
+        kind, text = e.get("kind"), str(e.get("text") or "")
+        if kind == "start":
+            st.update(state="building", sha=None, score=None, dq=False)
+        elif kind == "submitted":
+            st.update(state="submitted", sha=text.split(" ", 1)[0] or None)
+        elif kind == "harness":
+            st["state"] = "harness_ok" if text.strip() == "exit 0" else "harness_failed"
+        elif kind == "scored":
+            st.update(state="scored", score=_num(text.split(" ", 1)[0]), dq="DQ" in text)
+        else:
+            continue
+        st["since"] = e.get("ts")
+    return st
+
+
+def _images(folder: str, root: str) -> list[str]:
+    """Every image under `folder`, as paths relative to the competition's folder."""
+    out = []
+    for dirpath, _dirs, files in os.walk(folder):
+        for f in files:
+            if os.path.splitext(f)[1].lower() in IMAGE_TYPES:
+                out.append(os.path.relpath(os.path.join(dirpath, f), root))
+    return sorted(out)
+
+
+def _mtime(path: str) -> Optional[float]:
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return None
+
+
+def _rounds(folder: str, current: int) -> list[int]:
+    """The rounds there is anything to show for: 1..current, and any numbered folder."""
+    got = set(range(1, current + 1))
+    try:
+        got |= {int(n) for n in os.listdir(os.path.join(folder, "rounds")) if n.isdigit()}
+    except OSError:
+        pass
+    return sorted(got)
+
+
+def _live(folder: str, spec: dict, events: list[dict]) -> list[dict]:
+    """Each competitor's state in the current round, with when its log last moved."""
+    rnd = _int(spec.get("round"))
+    out = []
+    for r in _roster(spec):
+        base = os.path.join(folder, "rounds", str(rnd), r["label"])
+        selfcheck = os.path.join(base, "selfcheck")
+        out.append({**r, **_state_of(events, rnd, r["label"]), "round": rnd,
+                    "active_at": _mtime(os.path.join(base, "agent.log")),
+                    "selfchecks": len(_images(selfcheck, folder)) if os.path.isdir(selfcheck) else 0})
+    return out
+
+
 def _yaml_safe(spec: dict) -> dict:
     """The spec as JSON can carry it (yaml dates become strings)."""
     return json.loads(json.dumps(spec, default=str))
@@ -247,13 +321,48 @@ def read_competition(project_id: str, slug: str, app: Party = Depends(party)):
     board = _leaderboard(folder)
     if board is not None:
         board = {**board, "entries": _ranked(board)}
+    events = _events(folder, keep=5000)
     return {
         **_summary(slug, folder, spec, board),
         "spec": _yaml_safe(spec),
         "leaderboard": board,
         "brief": _text(os.path.join(folder, "brief.md")),
         "rubric": _text(os.path.join(folder, "rubric.md")),
-        "events": _events(folder),
+        "events": events[-EVENTS_KEPT:],
+        "rounds": _rounds(folder, _int(spec.get("round"))),
+        "live": _live(folder, spec, events),
+    }
+
+
+@router.get("/projects/{project_id}/competitions/{slug}/rounds/{rnd}/{label}")
+def read_competitor_round(project_id: str, slug: str, rnd: int, label: str, limit: int = 150,
+                          app: Party = Depends(party)):
+    """One competitor in one round: where it stands, what its agent is doing (its log read
+    as steps, newest first), its self-check images, and once judged its verdict and evidence."""
+    folder = _folder(app, project_id, slug)
+    spec = _spec(folder)
+    who = next((r for r in _roster(spec) if r["label"] == label), None)
+    base = os.path.join(folder, "rounds", str(rnd), label)
+    if not SLUG.match(label or "") or ".." in label or rnd < 0 or (who is None and not os.path.isdir(base)):
+        raise HTTPException(404, "no such competitor")
+    verdict = None
+    raw = _text(os.path.join(base, "judge.json"))
+    if raw.strip():
+        try:
+            got = json.loads(raw)
+            verdict = got if isinstance(got, dict) else None
+        except ValueError:
+            verdict = None
+    submission = _text(os.path.join(base, "submission.md"))
+    return {
+        "round": rnd, "label": label, "model": (who or {}).get("model", ""), "kind": (who or {}).get("kind", ""),
+        "current": rnd == _int(spec.get("round")), "status": _summary(slug, folder, spec, None)["status"],
+        **_state_of(_events(folder, keep=5000), rnd, label),
+        "activity": competition_logs.activity(os.path.join(base, "agent.log"), limit),
+        "selfcheck": _images(os.path.join(base, "selfcheck"), folder),
+        "evidence": _images(os.path.join(base, "evidence"), folder),
+        "verdict": verdict,
+        "submission": submission[:4000],
     }
 
 
