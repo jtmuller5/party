@@ -41,7 +41,10 @@ export function SwipeActions({actions, children}: {actions: SwipeAction[]; child
   const pan = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponderCapture: (_, g) => Math.abs(g.dx) > 12 && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+        // Leftward only while closed, so a swipe RIGHT on the same row reaches whatever
+        // inside it uses one (For you's todos: hand to an agent). Open, either way closes.
+        onMoveShouldSetPanResponderCapture: (_, g) =>
+          (at.current === 0 ? g.dx < -12 : Math.abs(g.dx) > 12) && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
         onPanResponderTerminationRequest: () => false,
         onPanResponderMove: (_, g) => x.setValue(Math.max(-width * 1.2, Math.min(0, at.current + g.dx))),
         onPanResponderRelease: (_, g) => to(at.current + g.dx < -width / 2 || g.vx < -0.8 ? -width : 0),

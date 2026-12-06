@@ -107,3 +107,28 @@ test('sort and group: by project, oldest first', async () => {
   expect(texts(r)).toContain('Todos · 2');
   await ReactTestRenderer.act(async () => r.unmount());
 });
+
+test('swiping left: a todo offers Delete (asks once), a notification Dismiss', async () => {
+  jest.spyOn(api, 'todos').mockResolvedValue({
+    enabled: true,
+    error: '',
+    todos: [{id: 't9', text: 'Renew the domain', detail: '', why: '', kind: 'task', options: [], recommend: '', created_at: 1,
+             project_id: null, project_name: '', project_path: '/x', added_by: 'agent'}],
+  } as any);
+  jest.spyOn(loops, 'notifications').mockResolvedValue([
+    {id: 4, loop_id: 'l1', loop_name: 'Watch', chat_id: null, kind: 'run', ok: 1, title: 'Quiet night', body: '', created_at: 1},
+  ]);
+  const del = jest.spyOn(api, 'deleteTodo').mockResolvedValue({deleted: 't9'});
+  const dismiss = jest.spyOn(loops, 'dismissNotification').mockResolvedValue({deleted: 4});
+  del.mockClear();
+  dismiss.mockClear();
+  const r = await startApp();
+  await press(r, 'For you');
+  await press(r, 'Delete');
+  expect(del).not.toHaveBeenCalled();
+  await press(r, 'Delete: tap again');
+  expect(del).toHaveBeenCalledWith('t9');
+  await press(r, 'Dismiss');
+  expect(dismiss).toHaveBeenCalledWith(4);
+  await ReactTestRenderer.act(async () => r.unmount());
+});

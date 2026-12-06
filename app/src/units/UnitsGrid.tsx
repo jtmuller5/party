@@ -222,7 +222,7 @@ function TodosBadge({count}: {count: number}) {
       accessibilityLabel={`${count} open ${count === 1 ? 'todo' : 'todos'}`}
       style={{flexDirection: 'row', minWidth: 22, height: 22, paddingHorizontal: 5, borderRadius: 11, backgroundColor: TEAL, borderWidth: 2, borderColor: t.bg, alignItems: 'center', justifyContent: 'center'}}>
       <ListTodo size={11} color="#fff" strokeWidth={2.5} />
-      <Text maxFontSizeMultiplier={1.1} style={{color: '#fff', fontSize: 12, fontWeight: '800', lineHeight: 14, marginLeft: 2}}>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.1} style={{color: '#fff', fontSize: 12, fontWeight: '800', lineHeight: 14, marginLeft: 2}}>
         {count > 99 ? '99+' : count}
       </Text>
     </View>

@@ -1,11 +1,23 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
-import {Bot, CircleAlert, CircleCheck, FolderOpen, HelpCircle, MessagesSquare, Repeat, Trash2, X, Check} from 'lucide-react-native';
+import {
+  Bot,
+  CircleAlert,
+  CircleCheck,
+  FolderOpen,
+  HelpCircle,
+  MessagesSquare,
+  Repeat,
+  Trash2,
+  X,
+  Check,
+} from 'lucide-react-native';
 
 import {api, errorText} from '../api/client';
 import {dismissNotification, LoopNotification, notifications} from '../api/loops';
 import type {Chat, Project, Todo} from '../api/types';
 import {Sheet, SheetRow} from '../components/Sheet';
+import {SwipeActions} from '../components/SwipeActions';
 import {toast} from '../components/Toast';
 import {usePref} from '../prefs';
 import {partyData, usePartyData} from '../store';
@@ -53,7 +65,8 @@ export function useNotifications() {
 export type ForYouView = {group: 'type' | 'project'; sort: 'newest' | 'oldest'};
 export const DEFAULT_VIEW: ForYouView = {group: 'type', sort: 'newest'};
 /** How many choices differ from the default: the Sort and group button's badge. */
-export const viewActive = (v: ForYouView) => Number(v.group !== DEFAULT_VIEW.group) + Number(v.sort !== DEFAULT_VIEW.sort);
+export const viewActive = (v: ForYouView) =>
+  Number(v.group !== DEFAULT_VIEW.group) + Number(v.sort !== DEFAULT_VIEW.sort);
 
 /** Everything the tab shows, held by the screen that also draws its badge and its button. */
 export function useForYou() {
@@ -113,7 +126,9 @@ export function ForYou({
   const openChatById = async (chatId: string) => {
     try {
       const {chat} = await api.chat(chatId);
-      const p = partyData().projects.find(x => x.id === chat.project_id) ?? (await api.project(chat.project_id)).project;
+      const p =
+        partyData().projects.find(x => x.id === chat.project_id) ??
+        (await api.project(chat.project_id)).project;
       onOpenChat(p, chat);
     } catch (e) {
       toast(`Could not open it: ${errorText(e)}`);
@@ -125,33 +140,63 @@ export function ForYou({
   const list = [...(todos.todos ?? [])].sort((a, b) => order(a.created_at, b.created_at));
   const items = [...(notes.items ?? [])].sort((a, b) => order(a.created_at, b.created_at));
 
+  const removeTodo = async (x: Todo) => {
+    try {
+      await api.deleteTodo(x.id);
+    } catch (e) {
+      toast(`Not deleted: ${errorText(e)}`);
+    }
+    todos.load();
+  };
+  const dismiss = async (n: LoopNotification) => {
+    try {
+      await dismissNotification(n.id);
+    } catch (e) {
+      toast(`Not dismissed: ${errorText(e)}`);
+    }
+    notes.load();
+  };
+
+  // Swipe left: Delete (asks once) or Dismiss. Swipe a todo right: hand it to an agent.
   const todoRow = (x: Todo) => (
-    <View key={x.id} style={{paddingHorizontal: 12}}>
-      <TodoRow
-        todo={x}
-        showProject
-        onOpen={() => setTodo(x)}
-        onDone={() => todos.close(x)}
-        onSend={() => todos.send(x)}
-        onLongPress={withTick(() => setTodoMenu(x))}
-        avatar={face(x.project_id, x.project_name)}
-      />
-    </View>
+    <SwipeActions
+      key={x.id}
+      actions={[{label: 'Delete', icon: Trash2, danger: true, onPress: () => removeTodo(x)}]}>
+      <View style={{paddingHorizontal: 12}}>
+        <TodoRow
+          todo={x}
+          showProject
+          onOpen={() => setTodo(x)}
+          onDone={() => todos.close(x)}
+          onSend={() => todos.send(x)}
+          onLongPress={withTick(() => setTodoMenu(x))}
+          avatar={face(x.project_id, x.project_name)}
+        />
+      </View>
+    </SwipeActions>
   );
   const noteRow = (n: LoopNotification) => (
-    <NotificationRow
-      key={n.id}
-      note={n}
-      fresh={n.id > newSince}
-      onPress={n.chat_id ? () => openChatById(n.chat_id as string) : undefined}
-      onLongPress={withTick(() => setNoteMenu(n))}
-      avatar={face(n.project_id, n.loop_name)}
-    />
+    <SwipeActions key={n.id} actions={[{label: 'Dismiss', icon: X, onPress: () => dismiss(n)}]}>
+      <NotificationRow
+        note={n}
+        fresh={n.id > newSince}
+        onPress={n.chat_id ? () => openChatById(n.chat_id as string) : undefined}
+        onLongPress={withTick(() => setNoteMenu(n))}
+        avatar={face(n.project_id, n.loop_name)}
+      />
+    </SwipeActions>
   );
 
   // By project: each project's todos, then its notifications, the projects in the order
   // of their newest (or oldest) item.
-  type Group = {key: string; name: string; projectId: string | null; todos: Todo[]; notes: LoopNotification[]; at: number};
+  type Group = {
+    key: string;
+    name: string;
+    projectId: string | null;
+    todos: Todo[];
+    notes: LoopNotification[];
+    at: number;
+  };
   const groups: Group[] = [];
   if (view.group === 'project') {
     const byKey = new Map<string, Group>();
@@ -165,10 +210,23 @@ export function ForYou({
       return g;
     };
     const nameOf = (id?: string | null) => projects.find(p => p.id === id)?.name;
-    for (const x of list) add(x.project_id ?? `name:${x.project_name}`, nameOf(x.project_id) ?? (x.project_name || 'No project'), x.project_id, x.created_at).todos.push(x);
-    for (const n of items) add(n.project_id ?? `loop:${n.loop_id}`, nameOf(n.project_id) ?? n.loop_name, n.project_id ?? null, n.created_at).notes.push(n);
+    for (const x of list)
+      add(
+        x.project_id ?? `name:${x.project_name}`,
+        nameOf(x.project_id) ?? (x.project_name || 'No project'),
+        x.project_id,
+        x.created_at,
+      ).todos.push(x);
+    for (const n of items)
+      add(
+        n.project_id ?? `loop:${n.loop_id}`,
+        nameOf(n.project_id) ?? n.loop_name,
+        n.project_id ?? null,
+        n.created_at,
+      ).notes.push(n);
     // A group's place is its first item's in the chosen order: lists are already sorted.
-    for (const g of groups) g.at = [...g.todos.map(x => x.created_at), ...g.notes.map(n => n.created_at)].sort(order)[0];
+    for (const g of groups)
+      g.at = [...g.todos.map(x => x.created_at), ...g.notes.map(n => n.created_at)].sort(order)[0];
     groups.sort((a, b) => order(a.at, b.at));
   }
 
@@ -187,12 +245,17 @@ export function ForYou({
       }>
       {view.group === 'project' ? (
         todos.todos === null && notes.items === null ? null : groups.length === 0 ? (
-          <Text style={{color: t.muted, padding: 16}}>Nothing waiting on you, and no loop has reported yet.</Text>
+          <Text style={{color: t.muted, padding: 16}}>
+            Nothing waiting on you, and no loop has reported yet.
+          </Text>
         ) : (
           groups.map(g => (
             <View key={g.key}>
               <Heading
-                text={[g.name, g.todos.length ? `${g.todos.length} ${g.todos.length === 1 ? 'todo' : 'todos'}` : null]
+                text={[
+                  g.name,
+                  g.todos.length ? `${g.todos.length} ${g.todos.length === 1 ? 'todo' : 'todos'}` : null,
+                ]
                   .filter(Boolean)
                   .join(' · ')}
               />
@@ -205,30 +268,52 @@ export function ForYou({
         <>
           <Heading text={list.length ? `Todos · ${list.length}` : 'Todos'} />
           {todos.todos === null ? null : list.length === 0 ? (
-            <Text style={{color: t.muted, paddingHorizontal: 16, paddingBottom: 8}}>{todos.error || 'Nothing waiting on you.'}</Text>
+            <Text style={{color: t.muted, paddingHorizontal: 16, paddingBottom: 8}}>
+              {todos.error || 'Nothing waiting on you.'}
+            </Text>
           ) : (
             list.map(todoRow)
           )}
           <Heading text="Notifications" />
           {notes.items === null ? null : items.length === 0 ? (
-            <Text style={{color: t.muted, paddingHorizontal: 16}}>{notes.error || 'No loop has reported yet.'}</Text>
+            <Text style={{color: t.muted, paddingHorizontal: 16}}>
+              {notes.error || 'No loop has reported yet.'}
+            </Text>
           ) : (
             items.map(noteRow)
           )}
         </>
       )}
-      <ForYouViewSheet open={data.sorting} onClose={() => data.setSorting(false)} view={view} onChange={data.setView} />
+      <ForYouViewSheet
+        open={data.sorting}
+        onClose={() => data.setSorting(false)}
+        view={view}
+        onChange={data.setView}
+      />
       <Sheet open={!!todoMenu} onClose={closeMenus} title={todoMenu?.text}>
         {todoMenu?.kind === 'decision' ? (
           <SheetRow icon={HelpCircle} label="Answer" onPress={() => (setTodo(todoMenu), closeMenus())} />
         ) : (
-          <SheetRow icon={Check} label="Mark done" onPress={() => (todoMenu && todos.close(todoMenu), closeMenus())} />
+          <SheetRow
+            icon={Check}
+            label="Mark done"
+            onPress={() => (todoMenu && todos.close(todoMenu), closeMenus())}
+          />
         )}
         {todoMenu?.kind !== 'decision' && todoMenu?.agent?.status !== 'working' && (
-          <SheetRow icon={Bot} label="Hand to an agent" detail="A chat in its project does it" onPress={() => (todoMenu && todos.send(todoMenu), closeMenus())} />
+          <SheetRow
+            icon={Bot}
+            label="Hand to an agent"
+            detail="A chat in its project does it"
+            onPress={() => (todoMenu && todos.send(todoMenu), closeMenus())}
+          />
         )}
         {!!todoMenu?.agent?.chat_id && (
-          <SheetRow icon={MessagesSquare} label="Open the agent's chat" onPress={() => (openChatById(todoMenu.agent!.chat_id), closeMenus())} />
+          <SheetRow
+            icon={MessagesSquare}
+            label="Open the agent's chat"
+            onPress={() => (openChatById(todoMenu.agent!.chat_id), closeMenus())}
+          />
         )}
         {!!todoMenu?.project_id && (
           <SheetRow
@@ -255,19 +340,17 @@ export function ForYou({
             if (!sure) return setSure(true);
             const x = todoMenu;
             closeMenus();
-            if (!x) return;
-            try {
-              await api.deleteTodo(x.id);
-            } catch (e) {
-              toast(`Not deleted: ${errorText(e)}`);
-            }
-            todos.load();
+            if (x) removeTodo(x);
           }}
         />
       </Sheet>
       <Sheet open={!!noteMenu} onClose={closeMenus} title={noteMenu?.title || noteMenu?.loop_name}>
         {!!noteMenu?.chat_id && (
-          <SheetRow icon={MessagesSquare} label="Open the run" onPress={() => (openChatById(noteMenu.chat_id as string), closeMenus())} />
+          <SheetRow
+            icon={MessagesSquare}
+            label="Open the run"
+            onPress={() => (openChatById(noteMenu.chat_id as string), closeMenus())}
+          />
         )}
         <SheetRow
           icon={Repeat}
@@ -280,13 +363,7 @@ export function ForYou({
           onPress={async () => {
             const x = noteMenu;
             closeMenus();
-            if (!x) return;
-            try {
-              await dismissNotification(x.id);
-            } catch (e) {
-              toast(`Not dismissed: ${errorText(e)}`);
-            }
-            notes.load();
+            if (x) dismiss(x);
           }}
         />
       </Sheet>
@@ -313,7 +390,16 @@ export function ForYou({
 function Heading({text}: {text: string}) {
   const t = useTheme();
   return (
-    <Text numberOfLines={1} style={{color: t.muted, fontSize: 13, fontWeight: '700', paddingHorizontal: 16, paddingTop: 16, paddingBottom: 6}}>
+    <Text
+      numberOfLines={1}
+      style={{
+        color: t.muted,
+        fontSize: 13,
+        fontWeight: '700',
+        paddingHorizontal: 16,
+        paddingTop: 16,
+        paddingBottom: 6,
+      }}>
       {text}
     </Text>
   );
@@ -325,7 +411,15 @@ const AVATAR = 40;
 function Blank({name}: {name: string}) {
   const t = useTheme();
   return (
-    <View style={{width: AVATAR, height: AVATAR, borderRadius: 10, alignItems: 'center', justifyContent: 'center', backgroundColor: t.surfaceHigh}}>
+    <View
+      style={{
+        width: AVATAR,
+        height: AVATAR,
+        borderRadius: 10,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: t.surfaceHigh,
+      }}>
       <Text numberOfLines={1} style={{color: t.muted, fontWeight: '700', fontSize: 16}}>
         {(name.trim()[0] || '?').toUpperCase()}
       </Text>
@@ -363,7 +457,15 @@ function NotificationRow({
       <View>
         {avatar}
         {/* How the run went, on the icon's corner. */}
-        <View style={{position: 'absolute', right: -4, bottom: -4, borderRadius: 10, backgroundColor: t.bg, padding: 1}}>
+        <View
+          style={{
+            position: 'absolute',
+            right: -4,
+            bottom: -4,
+            borderRadius: 10,
+            backgroundColor: t.bg,
+            padding: 1,
+          }}>
           <Icon color={note.ok ? t.accent : t.error} size={16} />
         </View>
       </View>
@@ -390,7 +492,17 @@ function NotificationRow({
 }
 
 /** Sort and group, in one sheet (app-design: options behind one button, with a Reset). */
-function ForYouViewSheet({open, onClose, view, onChange}: {open: boolean; onClose: () => void; view: ForYouView; onChange: (v: ForYouView) => void}) {
+function ForYouViewSheet({
+  open,
+  onClose,
+  view,
+  onChange,
+}: {
+  open: boolean;
+  onClose: () => void;
+  view: ForYouView;
+  onChange: (v: ForYouView) => void;
+}) {
   const t = useTheme();
   const changed = viewActive(view) > 0;
   return (
@@ -410,11 +522,27 @@ function ForYouViewSheet({open, onClose, view, onChange}: {open: boolean; onClos
         </Pressable>
       }>
       <SheetHeading text="Group" />
-      <SheetRow label="Todos, then notifications" selected={view.group === 'type'} onPress={() => onChange({...view, group: 'type'})} />
-      <SheetRow label="By project" selected={view.group === 'project'} onPress={() => onChange({...view, group: 'project'})} />
+      <SheetRow
+        label="Todos, then notifications"
+        selected={view.group === 'type'}
+        onPress={() => onChange({...view, group: 'type'})}
+      />
+      <SheetRow
+        label="By project"
+        selected={view.group === 'project'}
+        onPress={() => onChange({...view, group: 'project'})}
+      />
       <SheetHeading text="Sort" />
-      <SheetRow label="Newest first" selected={view.sort === 'newest'} onPress={() => onChange({...view, sort: 'newest'})} />
-      <SheetRow label="Oldest first" selected={view.sort === 'oldest'} onPress={() => onChange({...view, sort: 'oldest'})} />
+      <SheetRow
+        label="Newest first"
+        selected={view.sort === 'newest'}
+        onPress={() => onChange({...view, sort: 'newest'})}
+      />
+      <SheetRow
+        label="Oldest first"
+        selected={view.sort === 'oldest'}
+        onPress={() => onChange({...view, sort: 'oldest'})}
+      />
     </Sheet>
   );
 }

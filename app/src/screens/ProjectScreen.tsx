@@ -204,7 +204,7 @@ export default function ProjectScreen({
                 onPress={() => setAdding(true)}
                 style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, paddingBottom: 8}}>
                 <Plus color={t.accent} size={18} />
-                <Text style={{color: t.accent, fontWeight: '600', marginLeft: 4}}>Add</Text>
+                <Text numberOfLines={1} style={{color: t.accent, fontWeight: '600', marginLeft: 4}}>Add</Text>
               </Pressable>
             </View>
             {openTodos.length === 0 && (

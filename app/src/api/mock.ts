@@ -450,9 +450,41 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
   const notFound = () => {
     throw new MockError('Not found', 404);
   };
-  // The demo party keeps no todos server (docs/api.md, Todos).
-  if (path === '/todos' && method === 'GET') return {enabled: false, error: '', todos: []};
-  if (path === '/notifications' && method === 'GET') return [];
+  // A few todos and loop reports, so For you shows what it is for.
+  const extra = d as unknown as {todos?: any[]; notes?: any[]};
+  if (!extra.todos) {
+    const [p1, p2] = d.projects;
+    extra.todos = [
+      {id: 'dt1', text: 'Rotate the Stripe test key', detail: 'It showed up in a build log.', why: '', kind: 'task',
+       options: [], recommend: '', created_at: now - 3 * 3600, project_id: p1?.id ?? null, project_name: p1?.name ?? '',
+       project_path: p1?.path ?? '', added_by: 'agent'},
+      {id: 'dt2', text: 'Ship 1.3.2 to production?', detail: '', why: 'Crash-free 99.8% over 3 days', kind: 'decision',
+       options: ['Yes, ship it', 'Not yet'], recommend: 'Yes, ship it', created_at: now - 26 * 3600,
+       project_id: p2?.id ?? null, project_name: p2?.name ?? '', project_path: p2?.path ?? '', added_by: 'agent'},
+    ];
+    extra.notes = [
+      {id: 2, loop_id: 'demo-loop', loop_name: 'Nightly build', project_id: p1?.id ?? null, chat_id: null, kind: 'run', ok: 1,
+       title: 'Build is green, two flaky tests fixed', body: 'Both were timing out on the CI runner; they wait for the server now.',
+       created_at: now - 2 * 3600},
+      {id: 1, loop_id: 'demo-watch', loop_name: 'Uptime watch', project_id: p2?.id ?? null, chat_id: null, kind: 'run', ok: 0,
+       title: 'The API answered 502 for four minutes', body: 'It recovered on its own at 03:12; the logs point at a deploy.',
+       created_at: now - 9 * 3600},
+    ];
+  }
+  if (path === '/todos' && method === 'GET') return {enabled: true, error: '', todos: extra.todos};
+  if (parts[0] === 'todos' && parts[1] && method === 'PATCH') {
+    if (body?.done) extra.todos = extra.todos!.filter(t => t.id !== parts[1]);
+    return {id: parts[1]};
+  }
+  if (parts[0] === 'todos' && parts[1] && method === 'DELETE') {
+    extra.todos = extra.todos!.filter(t => t.id !== parts[1]);
+    return {deleted: parts[1]};
+  }
+  if (path === '/notifications' && method === 'GET') return extra.notes;
+  if (parts[0] === 'notifications' && parts[1] && method === 'DELETE') {
+    extra.notes = extra.notes!.filter(n => String(n.id) !== parts[1]);
+    return {deleted: Number(parts[1])};
+  }
   // Nor loops (docs/loops.md): each project has none, so its page offers to add one.
   if (parts[0] === 'projects' && parts[2] === 'loops' && method === 'GET') return [];
   const visibleAgents = () => d.agents.filter(a => a.status !== 'ended' || a.cards.some(c => c.status === 'open'));
