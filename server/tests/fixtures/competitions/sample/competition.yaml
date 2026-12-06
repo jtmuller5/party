@@ -1,0 +1,18 @@
+title: Most accurate stick figure
+goal: Draw a stick figure whose proportions match the reference
+status: running
+round: 2
+max_rounds: 3
+target: 9.0
+base: main
+harness: "python3 tools/shoot.py {worktree} {out}"
+timeout_min: 60
+roster:
+  - {label: P1, kind: claude, model: opus}
+  - {label: P2, kind: gateway, model: local}
+  - {label: P3, kind: gateway, model: other}
+judges:
+  - {name: Judge, model: judge, focus: "everything"}
+started: 2026-12-06T16:00:00Z
+updated: 2026-12-06T18:00:00Z
+winner: null

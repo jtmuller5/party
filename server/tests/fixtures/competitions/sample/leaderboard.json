@@ -1,0 +1,120 @@
+{
+ "round": 2,
+ "updated": "2026-12-06T18:00:00Z",
+ "target": 9.0,
+ "entries": [
+  {
+   "label": "P2",
+   "model": "local",
+   "kind": "gateway",
+   "score": 7.1,
+   "dq": false,
+   "dq_reasons": [],
+   "axes": {
+    "Proportions": {
+     "score": 7,
+     "weight": 2.5,
+     "why": "Arms a little long."
+    },
+    "Pose": {
+     "score": 7.5,
+     "weight": 1.5,
+     "why": "Natural."
+    }
+   },
+   "summary": "Solid, arms long.",
+   "nudges": [
+    "Shorten the forearms."
+   ],
+   "branch": "compete/sample/p2",
+   "sha": "bbb2222",
+   "evidence": [
+    "rounds/2/P2/evidence/front.png"
+   ]
+  },
+  {
+   "label": "P1",
+   "model": "opus",
+   "kind": "claude",
+   "score": 8.6,
+   "dq": false,
+   "dq_reasons": [],
+   "axes": {
+    "Proportions": {
+     "score": 9,
+     "weight": 2.5,
+     "why": "Matches the reference."
+    },
+    "Pose": {
+     "score": 8,
+     "weight": 1.5,
+     "why": "Slightly stiff."
+    }
+   },
+   "summary": "Best so far.",
+   "nudges": [
+    "Loosen the shoulders."
+   ],
+   "branch": "compete/sample/p1",
+   "sha": "aaa1111",
+   "evidence": [
+    "rounds/2/P1/evidence/front.png",
+    "rounds/2/P1/evidence/side.png"
+   ]
+  },
+  {
+   "label": "P3",
+   "model": "other",
+   "kind": "gateway",
+   "score": 5.0,
+   "dq": true,
+   "dq_reasons": [
+    "It does not render"
+   ],
+   "axes": {},
+   "summary": "Blank page.",
+   "nudges": [],
+   "branch": "compete/sample/p3",
+   "sha": "ccc3333",
+   "evidence": []
+  }
+ ],
+ "history": [
+  {
+   "round": 1,
+   "label": "P1",
+   "score": 7.9,
+   "dq": false
+  },
+  {
+   "round": 1,
+   "label": "P2",
+   "score": 7.4,
+   "dq": false
+  },
+  {
+   "round": 1,
+   "label": "P3",
+   "score": 6.0,
+   "dq": false
+  },
+  {
+   "round": 2,
+   "label": "P1",
+   "score": 8.6,
+   "dq": false
+  },
+  {
+   "round": 2,
+   "label": "P2",
+   "score": 7.1,
+   "dq": false
+  },
+  {
+   "round": 2,
+   "label": "P3",
+   "score": 0,
+   "dq": true
+  }
+ ]
+}

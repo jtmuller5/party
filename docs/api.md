@@ -179,6 +179,40 @@ A project's recurring agent runs: `GET|POST /projects/{id}/loops`, `GET|PATCH|DE
 `GET /loops/{id}/timeline`, `GET /notifications`, the inbox under `/inbox`. How they work
 is [loop-engine.md](loop-engine.md); the routes are in `server/party_server/loops/`.
 
+## Competitions
+
+A project's Kaggle-style competitions: agents race on one task in rounds, and judges score
+each entry out of 10. Another process (the `compete` skill's runner) writes each one as a
+folder, `.party/competitions/<slug>/`, with `competition.yaml`, `brief.md`, `rubric.md`,
+`leaderboard.json`, `events.jsonl` and `rounds/<n>/<label>/evidence/`. Party only reads
+them (`server/party_server/competitions.py`). Any file may be missing or half-written: one
+that does not parse reads as absent (a competition in `setup` has only its yaml).
+
+- `GET /projects/{id}/competitions` → a list, the most recently changed first, `[]` for none:
+
+```json
+{"slug": "stick-figure", "title": "Most accurate stick figure", "goal": "one line",
+ "status": "setup|running|judging|done|stopped|failed", "round": 2, "max_rounds": 3,
+ "target": 9.0, "winner": "P1" | null, "entries": 3,
+ "top": {"label": "P1", "model": "opus", "score": 8.6, "dq": false} | null,
+ "updated": "2026-12-06T18:00:00Z" | 1765000000.0 | null}
+```
+
+  `top` is the best score on the board (a DQ scores 0). `updated` is the leaderboard's time,
+  else the yaml's, else the newest file's modification time (epoch seconds).
+
+- `GET /projects/{id}/competitions/{slug}` → the same fields, plus `spec` (the yaml as
+  JSON; dates become strings), `leaderboard` (`null` until there is one; its `entries`
+  best first, each with `rank` and `delta`, the change since that label's score in the
+  previous round in `history`, or `null`), `brief` and `rubric` (markdown, `""` when
+  missing) and `events` (the last 100 lines of `events.jsonl`, oldest first, lines that do
+  not parse left out). 404 for a slug that is not a folder there.
+
+- `GET /projects/{id}/competitions/{slug}/evidence?path=<path>` → one image (PNG, JPEG,
+  WebP, GIF), by its path relative to the competition's folder, as an entry's `evidence`
+  lists it. The resolved path (symlinks followed) must stay inside the folder; anything
+  else, and anything that is not an image, is 404. Load it with the token like any call.
+
 ## Roots (watched folders)
 
 A root is a folder whose project subfolders become projects on their own. The server
