@@ -47,7 +47,69 @@ export type HistoryPoint = {round: number; label: string; score: number; dq?: bo
 
 export type CompetitionEvent = {ts?: string | number; round?: number; kind?: string; who?: string; text?: string};
 
+export type LiveState = 'waiting' | 'building' | 'submitted' | 'harness_ok' | 'harness_failed' | 'scored';
+
+/** One competitor's place in the round in progress (from the runner's events). */
+export type Live = {
+  label: string;
+  model: string;
+  kind: string;
+  round: number;
+  state: LiveState;
+  since: string | null;
+  sha: string | null;
+  score: number | null;
+  dq: boolean;
+  /** When its agent.log last changed (epoch seconds). */
+  active_at: number | null;
+  selfchecks: number;
+};
+
+export type Step = {
+  ts: string | null;
+  kind: 'text' | 'tool' | 'result' | 'final';
+  tool?: string;
+  text: string;
+  error?: boolean;
+  sub?: boolean;
+};
+
+export type Activity = {
+  exists: boolean;
+  finished: boolean;
+  turns: number;
+  tool_calls: number;
+  partial: boolean;
+  last_step_at: string | null;
+  updated_at: number | null;
+  size: number;
+  /** Newest first. */
+  steps: Step[];
+};
+
+/** One competitor in one round: what it is doing, its self-checks, and its verdict once judged. */
+export type CompetitorRound = {
+  round: number;
+  label: string;
+  model: string;
+  kind: string;
+  current: boolean;
+  status: CompetitionStatus;
+  state: LiveState;
+  since: string | null;
+  sha: string | null;
+  score: number | null;
+  dq: boolean;
+  activity: Activity;
+  selfcheck: string[];
+  evidence: string[];
+  verdict: Omit<Entry, 'rank' | 'delta'> | null;
+  submission: string;
+};
+
 export type Competition = CompetitionSummary & {
+  rounds?: number[];
+  live?: Live[];
   spec: Record<string, unknown>;
   leaderboard: {round?: number; updated?: string; target?: number; entries: Entry[]; history: HistoryPoint[]} | null;
   brief: string;
@@ -60,6 +122,8 @@ const enc = encodeURIComponent;
 export const competitionsApi = {
   list: (projectId: string) => call<CompetitionSummary[]>('GET', `/projects/${enc(projectId)}/competitions`),
   get: (projectId: string, slug: string) => call<Competition>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}`),
+  round: (projectId: string, slug: string, round: number, label: string) =>
+    call<CompetitorRound>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/${enc(label)}`),
 };
 
 /** Where the server serves one evidence image (load it with the token, as icons are). */
@@ -94,4 +158,33 @@ export function seconds(v: string | number | null | undefined): number {
   if (!v) return 0;
   const t = Date.parse(v);
   return isNaN(t) ? 0 : t / 1000;
+}
+
+/** A competitor's state in a word or two: "building", "submitted 9f50ee1", "scored 8.6". */
+export function stateText(x: {state: LiveState; sha?: string | null; score?: number | null; dq?: boolean}): string {
+  switch (x.state) {
+    case 'building':
+      return 'building';
+    case 'submitted':
+      return x.sha ? `submitted ${x.sha}` : 'submitted';
+    case 'harness_ok':
+      return 'harness ok';
+    case 'harness_failed':
+      return 'harness failed';
+    case 'scored':
+      return x.dq ? 'scored · DQ' : `scored ${fmtScore(x.score)}`;
+    default:
+      return 'waiting';
+  }
+}
+
+/** Its agent is at it (the log moved in the last 2 min) or idle for a while. */
+export const WORKING_SECONDS = 120;
+export function pulse(activeAt: number | null | undefined, finished = false, nowS = Date.now() / 1000): string | null {
+  if (finished) return 'finished';
+  if (!activeAt) return null;
+  const idle = nowS - activeAt;
+  if (idle < WORKING_SECONDS) return 'working…';
+  const min = Math.floor(idle / 60);
+  return min < 60 ? `idle ${min} min` : `idle ${Math.floor(min / 60)} h`;
 }

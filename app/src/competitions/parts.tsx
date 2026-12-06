@@ -1,9 +1,9 @@
 import React, {useState} from 'react';
-import {Image, Pressable, ScrollView, Text, View, useWindowDimensions} from 'react-native';
+import {Image, Pressable, Text, View, useWindowDimensions} from 'react-native';
 import {ImageOff} from 'lucide-react-native';
 
 import {useConnection} from '../api/client';
-import {Entry, evidenceUri, fmtDelta, fmtScore} from '../api/competitions';
+import {Entry, evidenceUri, fmtScore} from '../api/competitions';
 import {Header} from '../components/ui';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
@@ -45,7 +45,7 @@ export function EvidenceImage({
   );
 }
 
-const fileName = (path: string) => path.split('/').pop() || path;
+export const fileName = (path: string) => path.split('/').pop() || path;
 
 /** One image, as big as the screen allows. */
 export function EvidenceScreen({projectId, slug, path, title}: {projectId: string; slug: string; path: string; title: string}) {
@@ -61,94 +61,98 @@ export function EvidenceScreen({projectId, slug, path, title}: {projectId: strin
   );
 }
 
-/**
- * ONE ENTRY ON THE BOARD: its score, why it was disqualified (when it was), the judges'
- * summary, each axis with its score and reason, the nudges sent back, and its evidence in
- * a grid (a tap shows one full size).
- */
-export default function EntryScreen({projectId, slug, entry: e, title}: {projectId: string; slug: string; entry: Entry; title: string}) {
-  const t = useTheme();
+/** Images in a grid, a tap shows one full size. */
+export function ImageGrid({projectId, slug, paths, title}: {projectId: string; slug: string; paths: string[]; title: string}) {
   const nav = useNav();
-  const insets = useSafeAreaInsets();
+  const t = useTheme();
   const {width} = useWindowDimensions();
-  const axes = Object.entries(e.axes ?? {});
-  const evidence = e.evidence ?? [];
   const cols = width >= 700 ? 5 : 3;
   // The page's own padding (16 each side) and the gaps (8) between the columns.
   const thumb = Math.floor((Math.min(width, 900) - 32 - 8 * (cols - 1)) / cols);
-  const delta = fmtDelta(e.delta);
-  const subtitle = [`#${e.rank}`, e.dq ? 'disqualified' : `${fmtScore(e.score)} / 10`, delta ? `${delta} since last round` : null]
-    .filter(Boolean)
-    .join(' · ');
   return (
-    <View style={{flex: 1, backgroundColor: t.bg}}>
-      <Header title={[e.label, e.model].filter(Boolean).join(' · ')} subtitle={subtitle} />
-      <ScrollView contentContainerStyle={{padding: 16, paddingBottom: insets.bottom + 32}}>
-        {e.dq && (
-          <View style={{backgroundColor: t.warnSoft, borderRadius: 10, padding: 12, marginBottom: 14}}>
-            <Text style={{color: t.error, fontWeight: '700', marginBottom: 4}}>Disqualified</Text>
-            {(e.dq_reasons?.length ? e.dq_reasons : ['No reason given']).map((r, i) => (
-              <Text key={i} style={{color: t.text, fontSize: 14, marginTop: 2}}>
-                {`• ${r}`}
-              </Text>
-            ))}
-          </View>
-        )}
-        {!!e.summary && <Text style={{color: t.text, fontSize: 15, lineHeight: 21, marginBottom: 14}}>{e.summary}</Text>}
-
-        {axes.length > 0 && <Section text="Scores by axis" />}
-        {axes.map(([name, a]) => (
-          <View key={name} style={{marginBottom: 14}}>
-            <View style={{flexDirection: 'row', alignItems: 'baseline'}}>
-              <Text numberOfLines={2} style={{flex: 1, color: t.text, fontSize: 15, fontWeight: '600'}}>
-                {name}
-              </Text>
-              <Text numberOfLines={1} style={{flexShrink: 0, marginLeft: 8, color: t.text, fontSize: 15, fontWeight: '700'}}>
-                {fmtScore(a.score)}
-              </Text>
-              {typeof a.weight === 'number' && (
-                <Text numberOfLines={1} style={{flexShrink: 0, marginLeft: 6, color: t.faint, fontSize: 12}}>
-                  {`×${a.weight}`}
-                </Text>
-              )}
-            </View>
-            <Bar value={a.score ?? 0} />
-            {!!a.why && <Text style={{color: t.muted, fontSize: 13, lineHeight: 18, marginTop: 4}}>{a.why}</Text>}
-          </View>
-        ))}
-
-        {(e.nudges?.length ?? 0) > 0 && <Section text="Nudges" />}
-        {(e.nudges ?? []).map((n, i) => (
-          <Text key={i} style={{color: t.text, fontSize: 14, lineHeight: 20, marginBottom: 6}}>
-            {`• ${n}`}
+    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
+      {paths.map(p => (
+        <Pressable
+          key={p}
+          accessibilityRole="imagebutton"
+          accessibilityLabel={`Image ${fileName(p)}`}
+          onPress={() => nav.push(`image-${p}`, () => <EvidenceScreen projectId={projectId} slug={slug} path={p} title={title} />)}>
+          <EvidenceImage projectId={projectId} slug={slug} path={p} size={thumb} />
+          <Text numberOfLines={1} style={{width: thumb, color: t.faint, fontSize: 11, marginTop: 3}}>
+            {fileName(p)}
           </Text>
-        ))}
+        </Pressable>
+      ))}
+    </View>
+  );
+}
 
-        <Section text={evidence.length ? `Evidence · ${evidence.length}` : 'Evidence'} />
-        {evidence.length === 0 ? (
-          <Text style={{color: t.faint, fontSize: 13}}>No evidence for this entry.</Text>
-        ) : (
-          <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
-            {evidence.map(p => (
-              <Pressable
-                key={p}
-                accessibilityRole="imagebutton"
-                accessibilityLabel={`Evidence ${fileName(p)}`}
-                onPress={() => nav.push(`evidence-${p}`, () => <EvidenceScreen projectId={projectId} slug={slug} path={p} title={`${e.label} · ${title}`} />)}>
-                <EvidenceImage projectId={projectId} slug={slug} path={p} size={thumb} />
-                <Text numberOfLines={1} style={{width: thumb, color: t.faint, fontSize: 11, marginTop: 3}}>
-                  {fileName(p)}
-                </Text>
-              </Pressable>
-            ))}
+/**
+ * THE JUDGES' VERDICT ON ONE ENTRY: why it was disqualified (when it was), their summary,
+ * each axis with its score and reason, the nudges sent back, and its evidence.
+ */
+export function Verdict({projectId, slug, entry: e, evidence, title}: {
+  projectId: string;
+  slug: string;
+  entry: Omit<Entry, 'rank' | 'delta'>;
+  evidence: string[];
+  title: string;
+}) {
+  const t = useTheme();
+  const axes = Object.entries(e.axes ?? {});
+  return (
+    <View>
+      {e.dq && (
+        <View style={{backgroundColor: t.warnSoft, borderRadius: 10, padding: 12, marginBottom: 14}}>
+          <Text style={{color: t.error, fontWeight: '700', marginBottom: 4}}>Disqualified</Text>
+          {(e.dq_reasons?.length ? e.dq_reasons : ['No reason given']).map((r, i) => (
+            <Text key={i} style={{color: t.text, fontSize: 14, marginTop: 2}}>
+              {`• ${r}`}
+            </Text>
+          ))}
+        </View>
+      )}
+      {!!e.summary && <Text style={{color: t.text, fontSize: 15, lineHeight: 21, marginBottom: 14}}>{e.summary}</Text>}
+
+      {axes.length > 0 && <Section text="Scores by axis" />}
+      {axes.map(([name, a]) => (
+        <View key={name} style={{marginBottom: 14}}>
+          <View style={{flexDirection: 'row', alignItems: 'baseline'}}>
+            <Text numberOfLines={2} style={{flex: 1, color: t.text, fontSize: 15, fontWeight: '600'}}>
+              {name}
+            </Text>
+            <Text numberOfLines={1} style={{flexShrink: 0, marginLeft: 8, color: t.text, fontSize: 15, fontWeight: '700'}}>
+              {fmtScore(a.score)}
+            </Text>
+            {typeof a.weight === 'number' && (
+              <Text numberOfLines={1} style={{flexShrink: 0, marginLeft: 6, color: t.faint, fontSize: 12}}>
+                {`×${a.weight}`}
+              </Text>
+            )}
           </View>
-        )}
-        {!!(e.branch || e.sha) && (
-          <Text numberOfLines={2} style={{color: t.faint, fontSize: 12, marginTop: 18}}>
-            {[e.branch, e.sha].filter(Boolean).join(' @ ')}
-          </Text>
-        )}
-      </ScrollView>
+          <Bar value={a.score ?? 0} />
+          {!!a.why && <Text style={{color: t.muted, fontSize: 13, lineHeight: 18, marginTop: 4}}>{a.why}</Text>}
+        </View>
+      ))}
+
+      {(e.nudges?.length ?? 0) > 0 && <Section text="Nudges" />}
+      {(e.nudges ?? []).map((n, i) => (
+        <Text key={i} style={{color: t.text, fontSize: 14, lineHeight: 20, marginBottom: 6}}>
+          {`• ${n}`}
+        </Text>
+      ))}
+
+      <Section text={evidence.length ? `Evidence · ${evidence.length}` : 'Evidence'} />
+      {evidence.length === 0 ? (
+        <Text style={{color: t.faint, fontSize: 13}}>No evidence for this entry.</Text>
+      ) : (
+        <ImageGrid projectId={projectId} slug={slug} paths={evidence} title={`${e.label} · ${title}`} />
+      )}
+      {!!(e.branch || e.sha) && (
+        <Text numberOfLines={2} style={{color: t.faint, fontSize: 12, marginTop: 18}}>
+          {[e.branch, e.sha].filter(Boolean).join(' @ ')}
+        </Text>
+      )}
     </View>
   );
 }

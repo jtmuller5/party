@@ -492,10 +492,12 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
     const c = demoCompetition(now);
     if (parts[1] !== 'p_party') return parts[3] ? notFound() : [];
     if (!parts[3]) {
-      const {spec: _s, leaderboard: _l, brief: _b, rubric: _r, events: _e, ...summary} = c;
+      const {spec: _s, leaderboard: _l, brief: _b, rubric: _r, events: _e, live: _v, rounds: _o, ...summary} = c;
       return [summary];
     }
-    return parts[3] === c.slug ? c : notFound();
+    if (parts[3] !== c.slug) return notFound();
+    if (parts[4] === 'rounds' && parts[5] && parts[6]) return demoCompetitor(c, Number(parts[5]), parts[6], now) ?? notFound();
+    return c;
   }
   const visibleAgents = () => d.agents.filter(a => a.status !== 'ended' || a.cards.some(c => c.status === 'open'));
   const withOpen = (a: Agent): Agent => ({...a, cards: a.cards.filter(c => c.status === 'open')});
@@ -878,7 +880,12 @@ function demoCompetition(now: number) {
   ];
   return {
     slug: 'stick-figure', title: 'Most accurate stick figure', goal: 'Draw a stick figure whose proportions match the reference',
-    status: 'running' as const, round: 2, max_rounds: 3, target: 9, winner: null, entries: 3,
+    status: 'running' as const, round: 3, max_rounds: 3, rounds: [1, 2, 3],
+    live: [
+      {label: 'P1', model: 'opus', kind: 'claude', round: 3, state: 'building' as const, since: iso(1500), sha: null, score: null, dq: false, active_at: now - 20, selfchecks: 2},
+      {label: 'P2', model: 'local', kind: 'gateway', round: 3, state: 'submitted' as const, since: iso(300), sha: 'e1f2a3b', score: null, dq: false, active_at: now - 320, selfchecks: 1},
+      {label: 'P3', model: 'other', kind: 'gateway', round: 3, state: 'building' as const, since: iso(1500), sha: null, score: null, dq: false, active_at: now - 900, selfchecks: 0},
+    ], target: 9, winner: null, entries: 3,
     top: {label: 'P1', model: 'opus', score: 8.6, dq: false}, updated: iso(600),
     spec: {}, brief: '# The brief\n\nDraw a stick figure whose proportions match the reference photo.',
     rubric: '# Rubric\n\n**Disqualified if** it does not render.\n\n- Proportions (2.5)\n- Pose (1.5)',
@@ -891,5 +898,33 @@ function demoCompetition(now: number) {
       {ts: iso(3600), round: 2, kind: 'round', who: 'runner', text: 'Round 2 started'},
       {ts: iso(600), round: 2, kind: 'judged', who: 'Judge', text: 'Round 2 judged: P1 leads on 8.6, P3 disqualified'},
     ],
+  };
+}
+
+/** One competitor's round in the demo: a short log, self-checks, and the verdict once judged. */
+function demoCompetitor(c: ReturnType<typeof demoCompetition>, round: number, label: string, now: number) {
+  const live = c.live.find(x => x.label === label);
+  const entry = c.leaderboard.entries.find(e => e.label === label);
+  if (!live || !entry || round < 1 || round > c.round) return null;
+  const iso = (ago: number) => new Date((now - ago) * 1000).toISOString();
+  const current = round === c.round;
+  const {rank: _r, delta: _d, ...verdict} = entry;
+  const steps = [
+    {ts: iso(20), kind: 'tool', tool: 'Bash', text: 'python3 tools/shoot.py . rounds/3/P1/selfcheck'},
+    {ts: iso(80), kind: 'result', tool: 'Edit', text: 'The file viewer/figure.js has been updated successfully.'},
+    {ts: iso(81), kind: 'tool', tool: 'Edit', text: 'viewer/figure.js'},
+    {ts: iso(140), kind: 'text', text: 'The shoulders are still stiff at the bottom of the squat; loosening the clavicle joint next.'},
+    {ts: iso(200), kind: 'result', tool: 'Read', text: '(an image)'},
+    {ts: iso(201), kind: 'tool', tool: 'Read', text: 'rounds/3/P1/selfcheck/front.png'},
+  ];
+  return {
+    round, label, model: live.model, kind: live.kind, current, status: c.status,
+    ...(current ? {state: live.state, since: live.since, sha: live.sha, score: live.score, dq: live.dq} : {state: 'scored', since: iso(4000), sha: entry.sha, score: entry.score, dq: entry.dq}),
+    activity: {exists: true, finished: !current, turns: current ? 14 : 31, tool_calls: current ? 22 : 48, partial: false,
+      last_step_at: iso(current ? 20 : 4200), updated_at: current ? live.active_at : now - 4200, size: 1, steps: current ? steps : steps.slice(1)},
+    selfcheck: current ? [`rounds/3/${label}/selfcheck/front.png`, `rounds/3/${label}/selfcheck/side.png`] : [],
+    evidence: current ? [] : entry.evidence,
+    verdict: current ? null : verdict,
+    submission: '',
   };
 }

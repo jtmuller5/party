@@ -8,7 +8,7 @@ import React from 'react';
 import {Dimensions, PixelRatio} from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import {saveConnection} from '../src/api/client';
-import {fmtDelta, statusLine} from '../src/api/competitions';
+import {fmtDelta, pulse, stateText, statusLine} from '../src/api/competitions';
 import {Navigator} from '../src/nav';
 import ProjectScreen from '../src/screens/ProjectScreen';
 import CompetitionScreen from '../src/competitions/CompetitionScreen';
@@ -38,6 +38,28 @@ const full = {
     {ts: '2026-12-06T18:00:00Z', round: 2, kind: 'judged', who: 'Judge', text: 'Round 2 judged: P1 leads'}],
 };
 
+const now = Date.now() / 1000;
+const live = [
+  {label: 'P1', model: 'opus', kind: 'claude', round: 3, state: 'building', since: null, sha: null, score: null, dq: false, active_at: now - 10, selfchecks: 2},
+  {label: 'P2-with-a-long-label', model: LONG_MODEL, kind: 'gateway', round: 3, state: 'harness_failed', since: null, sha: 'abc1234', score: null, dq: false, active_at: now - 1800, selfchecks: 0},
+];
+const steps = [
+  {ts: '2026-12-06T22:27:28Z', kind: 'final', text: 'Submitted the figure.'},
+  {ts: '2026-12-06T22:27:15Z', kind: 'result', tool: 'Bash', text: 'exit 1', error: true},
+  {ts: '2026-12-06T22:27:14Z', kind: 'tool', tool: 'Bash', text: 'python3 tools/shoot.py . out'},
+  {ts: '2026-12-06T22:27:00Z', kind: 'text', text: 'Running the harness on my figure.'},
+];
+const competitor = (round: number, judged: boolean) => ({
+  round, label: 'P1', model: 'opus', kind: 'claude', current: round === 3, status: 'running',
+  state: judged ? 'scored' : 'building', since: null, sha: null, score: judged ? 7.9 : null, dq: false,
+  activity: {exists: true, finished: judged, turns: 12, tool_calls: 30, partial: false, last_step_at: '2026-12-06T22:27:28Z',
+    updated_at: judged ? now - 9000 : now - 10, size: 100, steps},
+  selfcheck: [`rounds/${round}/P1/selfcheck/front.png`],
+  evidence: judged ? [`rounds/${round}/P1/evidence/front.png`] : [],
+  verdict: judged ? {label: 'P1', model: 'opus', score: 7.9, dq: false, axes: {Pose: {score: 7, weight: 1.5, why: 'Stiff in round two.'}}, nudges: ['Loosen up.'], evidence: []} : null,
+  submission: '',
+});
+
 let competitions: any[] = [summary, setup];
 let board: any = full;
 let calls: string[] = [];
@@ -56,6 +78,7 @@ beforeEach(async () => {
       : path === '/projects/p1/loops' ? []
       : path === '/projects/p1/competitions' ? competitions
       : path === '/projects/p1/competitions/fig' ? board
+      : path.startsWith('/projects/p1/competitions/fig/rounds/') ? competitor(Number(path.split('/')[6]), path.split('/')[6] !== '3')
       : path === '/projects/p1/competitions/new' ? {...setup, spec: {}, leaderboard: null, brief: '', rubric: '', events: []}
       : path === '/todos' ? {enabled: false, error: '', todos: []}
       : {};
@@ -122,22 +145,67 @@ test('a project without competitions shows nothing about them', async () => {
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
-test('a row opens the entry: axes with reasons, nudges and evidence', async () => {
+test('a scored row opens the competitor: its activity, then the verdict and evidence', async () => {
   const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
   await press(r, 'Rank 1, P1, 8.6 out of 10');
+  expect(calls).toContain('/projects/p1/competitions/fig/rounds/2/P1');
   const s = texts(r);
   expect(s).toContain('P1 · opus');
-  expect(s).toContain('Limb lengths match the reference.');
-  expect(s).toContain('Loosen the shoulders.');
-  expect(s).toContain('Evidence · 2');
-  await press(r, 'Evidence side.png');
-  expect(texts(r)).toContain('side.png');
+  expect(s).toContain('round 2 · scored 7.9');
+  expect(s).toContain('12 turns · 30 tool calls');
+  expect(s).toContain('python3 tools/shoot.py . out');
+  expect(s).toContain('Work in progress · 1');
+  expect(s).toContain('Judged · 7.9 / 10');
+  expect(s).toContain('Stiff in round two.');
+  expect(s).toContain('Loosen up.');
+  // Newest first: the final reply above the harness run.
+  expect(s.indexOf('Submitted the figure.')).toBeLessThan(s.indexOf('Running the harness'));
+  await press(r, 'Image front.png');
   const img = r.root.findAll(n => (n.type as unknown) === 'Image' && /evidence\?path=/.test(n.props.source?.uri ?? ''));
   expect(img[img.length - 1].props.source).toEqual({
-    uri: 'http://srv:8140/projects/p1/competitions/fig/evidence?path=rounds%2F2%2FP1%2Fevidence%2Fside.png',
+    uri: 'http://srv:8140/projects/p1/competitions/fig/evidence?path=rounds%2F2%2FP1%2Fevidence%2Ffront.png',
     headers: {Authorization: 'Bearer tok'},
   });
   await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('a round in progress lists every competitor live, and one opens its feed', async () => {
+  board = {...full, round: 3, rounds: [1, 2, 3], live};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  let s = texts(r);
+  expect(s).toContain('Round 3 · in progress');
+  expect(s).toContain('Leaderboard · after round 2');
+  expect(s).toContain('working…');
+  expect(s).toContain('harness failed');
+  expect(s).toContain('2 self-check images');
+  await press(r, 'P1, building');
+  expect(calls).toContain('/projects/p1/competitions/fig/rounds/3/P1');
+  s = texts(r);
+  expect(s).toContain('round 3 · building · working…');
+  expect(s).toContain('Working…');
+  expect(s).toContain('Work in progress · 1');
+  expect(s).not.toContain('Judged');
+  // It polls while it is built.
+  const n = () => calls.filter(c => c === '/projects/p1/competitions/fig/rounds/3/P1').length;
+  const before = n();
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(4100); });
+  await flush();
+  expect(n()).toBeGreaterThan(before);
+  // An earlier round, judged.
+  await press(r, 'Round 1');
+  expect(calls).toContain('/projects/p1/competitions/fig/rounds/1/P1');
+  expect(texts(r)).toContain('Judged · 7.9 / 10');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('state words and the working or idle pulse', () => {
+  expect(stateText({state: 'submitted', sha: 'abc1234'})).toBe('submitted abc1234');
+  expect(stateText({state: 'scored', score: 8.6, dq: false})).toBe('scored 8.6');
+  expect(stateText({state: 'harness_ok'})).toBe('harness ok');
+  expect(pulse(1000, false, 1060)).toBe('working…');
+  expect(pulse(1000, false, 1000 + 600)).toBe('idle 10 min');
+  expect(pulse(1000, true, 5000)).toBe('finished');
+  expect(pulse(null)).toBeNull();
 });
 
 test('brief and rubric are behind the app bar action', async () => {
@@ -198,7 +266,16 @@ describe('at 340 px with text at 1.3x', () => {
     await press(r, 'Brief and rubric');
     await check(r, 'brief and rubric sheet');
     await press(r, 'Rank 2, P2-with-a-long-label, disqualified');
-    await check(r, 'entry');
+    await check(r, 'competitor');
+    await ReactTestRenderer.act(async () => r.unmount());
+  });
+
+  test('the live rows and a competitor in progress fit too', async () => {
+    board = {...full, round: 3, rounds: [1, 2, 3], live, title: LONG};
+    const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
+    await check(r, 'board with a round in progress');
+    await press(r, 'P2-with-a-long-label, harness failed');
+    await check(r, 'competitor in progress');
     await ReactTestRenderer.act(async () => r.unmount());
   });
 });

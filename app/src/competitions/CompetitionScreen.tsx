@@ -7,11 +7,14 @@ import {
   Competition,
   CompetitionEvent,
   Entry,
+  Live,
   competitionsApi,
   fmtDelta,
   fmtScore,
   isLive,
+  pulse,
   seconds,
+  stateText,
   statusLine,
 } from '../api/competitions';
 import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
@@ -19,7 +22,8 @@ import {Sheet, SheetRow} from '../components/Sheet';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
-import EntryScreen, {Bar, Section} from './EntryScreen';
+import CompetitorScreen from './CompetitorScreen';
+import {Bar, Section} from './parts';
 
 const EVENTS_SHOWN = 8;
 
@@ -79,8 +83,15 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const name = c?.title ?? title;
   const entries = c?.leaderboard?.entries ?? [];
   const events = [...(c?.events ?? [])].reverse();
-  const openEntry = (e: Entry) =>
-    nav.push(`entry-${slug}-${e.label}`, () => <EntryScreen projectId={projectId} slug={slug} entry={e} title={name} />);
+  const boardRound = c?.leaderboard?.round ?? 0;
+  // The round being built: every competitor's state in it, above the last judged board.
+  const inProgress = !!c && (c.live?.length ?? 0) > 0 && c.round > 0 && (!c.leaderboard || boardRound < c.round);
+  const rounds = c?.rounds?.length ? c.rounds : c && c.round > 0 ? Array.from({length: c.round}, (_, i) => i + 1) : [];
+  const openCompetitor = (label: string, model: string | undefined, round: number) =>
+    nav.push(`competitor-${slug}-${label}`, () => (
+      <CompetitorScreen projectId={projectId} slug={slug} label={label} model={model} title={name} rounds={rounds} round={round} />
+    ));
+  const openEntry = (e: Entry) => openCompetitor(e.label, e.model, boardRound || c?.round || 1);
 
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
@@ -114,10 +125,22 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
               .join(' · ')}
           </Text>
 
-          <View style={{paddingHorizontal: 4}}>
-            <Section text="Leaderboard" />
-          </View>
-          {entries.length === 0 ? (
+          {inProgress && (
+            <>
+              <View style={{paddingHorizontal: 4}}>
+                <Section text={isLive(c.status) ? `Round ${c.round} · in progress` : `Round ${c.round}`} />
+              </View>
+              {c.live!.map(x => (
+                <LiveRow key={x.label} live={x} running={isLive(c.status)} onPress={() => openCompetitor(x.label, x.model, c.round)} />
+              ))}
+            </>
+          )}
+          {!(inProgress && entries.length === 0) && (
+            <View style={{paddingHorizontal: 4, marginTop: inProgress ? 10 : 0}}>
+              <Section text={inProgress && boardRound ? `Leaderboard · after round ${boardRound}` : 'Leaderboard'} />
+            </View>
+          )}
+          {inProgress && entries.length === 0 ? null : entries.length === 0 ? (
             <Text style={{color: t.faint, fontSize: 13, paddingHorizontal: 4, paddingBottom: 8}}>
               {c.status === 'setup' ? 'Not started yet. The board fills in after the first round is judged.' : 'No scores yet. The board fills in after the first judging pass.'}
             </Text>
@@ -296,5 +319,55 @@ function EventRow({event: e}: {event: CompetitionEvent}) {
         {e.text ?? ''}
       </Text>
     </View>
+  );
+}
+
+/** One competitor in the round being built: its state, and whether its agent is at it. */
+export function LiveRow({live: x, running, onPress}: {live: Live; running: boolean; onPress: () => void}) {
+  const t = useTheme();
+  const state = stateText(x);
+  const beat = running && (x.state === 'building' || x.state === 'waiting') ? pulse(x.active_at) : null;
+  const color =
+    x.state === 'harness_failed' || (x.state === 'scored' && x.dq)
+      ? t.error
+      : x.state === 'building'
+      ? t.accent
+      : x.state === 'waiting'
+      ? t.faint
+      : t.ok;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${x.label}, ${state}`}
+      onPress={onPress}
+      style={({pressed}) => ({
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 4,
+        paddingVertical: 9,
+        borderRadius: 10,
+        backgroundColor: pressed ? t.surfaceHigh : 'transparent',
+      })}>
+      <View style={{width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: t.surfaceHigh}}>
+        <View style={{width: 10, height: 10, borderRadius: 5, backgroundColor: beat === 'working…' ? t.accent : color}} />
+      </View>
+      <View style={{flex: 1, marginLeft: 10}}>
+        <View style={{flexDirection: 'row', alignItems: 'center'}}>
+          <Text numberOfLines={1} style={{flexShrink: 1, color: t.text, fontSize: 15, fontWeight: '600'}}>
+            {x.label}
+          </Text>
+          <Text numberOfLines={1} style={{flex: 1, color: t.muted, fontSize: 13, marginLeft: 6}}>
+            {[x.model, x.kind].filter(Boolean).join(' · ')}
+          </Text>
+          <Text numberOfLines={1} style={{flexShrink: 0, maxWidth: '50%', marginLeft: 8, color, fontSize: 13, fontWeight: '600'}}>
+            {state}
+          </Text>
+        </View>
+        <Text numberOfLines={1} style={{color: t.faint, fontSize: 12, marginTop: 2}}>
+          {[beat, x.selfchecks ? `${x.selfchecks} self-check ${x.selfchecks === 1 ? 'image' : 'images'}` : null].filter(Boolean).join(' · ') ||
+            (x.state === 'waiting' ? 'not started' : 'tap for its activity')}
+        </Text>
+      </View>
+    </Pressable>
   );
 }
