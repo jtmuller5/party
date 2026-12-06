@@ -21,6 +21,7 @@ import {applyFilter, cleanFilter, DEFAULT_FILTER, filterActive, needsYou, UnitFi
 import {UnitsGrid} from '../units/UnitsGrid';
 import {PaneContext} from '../wide';
 import LoopScreen from '../loops/LoopScreen';
+import CompetitionScreen from '../competitions/CompetitionScreen';
 import ChatScreen from './ChatScreen';
 import {RecentChats} from './PartyScreen';
 import ProjectScreen from './ProjectScreen';
@@ -32,6 +33,7 @@ type Sel =
   | {kind: 'chat'; id: string; projectId: string; projectName: string; title: string}
   | {kind: 'new'; projectId: string; projectName: string}
   | {kind: 'loop'; id: string; name: string}
+  | {kind: 'competition'; id: string; projectId: string; name: string}
   | null;
 
 const RAIL = 76;
@@ -128,6 +130,8 @@ export default function WideShell() {
       <ChatScreen chatId={sel.id} projectId={sel.projectId} projectName={sel.projectName} title={sel.title} />
     ) : sel?.kind === 'loop' ? (
       <LoopScreen id={sel.id} name={sel.name} />
+    ) : sel?.kind === 'competition' ? (
+      <CompetitionScreen projectId={sel.projectId} slug={sel.id} title={sel.name} />
     ) : sel?.kind === 'new' ? (
       <ChatScreen projectId={sel.projectId} projectName={sel.projectName} />
     ) : dest === 'chats' || dest === 'foryou' ? (
@@ -170,6 +174,7 @@ export default function WideShell() {
                   projectId={projectId}
                   onOpenChat={openChat}
                   onOpenLoop={l => setSel({kind: 'loop', id: l.id, name: l.name})}
+                  onOpenCompetition={c => setSel({kind: 'competition', id: c.slug, projectId, name: c.title})}
                   selectedChat={sel?.kind === 'chat' ? sel.id : undefined}
                   onBack={() => go('projects')}
                 />

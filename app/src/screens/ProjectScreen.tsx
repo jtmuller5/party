@@ -10,6 +10,8 @@ import {AnsweredList, RequestCard, SecretCard, SessionRow} from '../requests/Sec
 import {AddTodoSheet, TodoRow, TodoSheet, useTodos} from '../todos/Todos';
 import type {Loop} from '../api/loops';
 import {LoopsSection, useProjectLoops} from '../loops/LoopsSection';
+import type {CompetitionSummary} from '../api/competitions';
+import {CompetitionsSection, useProjectCompetitions} from '../competitions/CompetitionsSection';
 import {ChatRow} from '../components/ChatRow';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {useNav} from '../nav';
@@ -55,6 +57,7 @@ export default function ProjectScreen({
   selectedChat,
   onBack,
   onOpenLoop,
+  onOpenCompetition,
 }: {
   projectId: string;
   /** Where a chat opens (the wide layout's page beside this list); by default it is pushed. */
@@ -65,6 +68,8 @@ export default function ProjectScreen({
   onBack?: () => void;
   /** Where a loop opens (the wide layout's page); by default it is pushed. */
   onOpenLoop?: (l: Loop) => void;
+  /** Where a competition opens (the wide layout's page); by default it is pushed. */
+  onOpenCompetition?: (c: CompetitionSummary) => void;
 }) {
   const t = useTheme();
   const nav = useNav();
@@ -88,6 +93,8 @@ export default function ProjectScreen({
   const [adding, setAdding] = useState(false);
   // Its loops (docs/loops.md): the recurring agent runs that work this project.
   const loops = useProjectLoops(projectId);
+  // Its competitions: Kaggle-style boards the `compete` skill writes into the folder.
+  const competitions = useProjectCompetitions(projectId);
 
   const load = useCallback(async () => {
     try {
@@ -162,7 +169,7 @@ export default function ProjectScreen({
             refreshing={refreshing}
             onRefresh={async () => {
               setRefreshing(true);
-              await Promise.all([load(), loops.load()]);
+              await Promise.all([load(), loops.load(), competitions.load()]);
               setRefreshing(false);
             }}
           />
@@ -225,6 +232,7 @@ export default function ProjectScreen({
           </View>
         )}
         <LoopsSection projectId={p.id} projectName={p.name} state={loops} onOpenLoop={onOpenLoop} />
+        <CompetitionsSection projectId={p.id} state={competitions} onOpen={onOpenCompetition} />
         {drops.length > 0 && (
           <View style={{paddingHorizontal: 12, paddingTop: 12}}>
             <Heading text={`Drops · ${drops.length} waiting`} />

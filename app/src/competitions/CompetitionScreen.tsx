@@ -1,0 +1,300 @@
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {AppState, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
+import {BookOpen, FileText, ListChecks} from 'lucide-react-native';
+
+import {errorText} from '../api/client';
+import {
+  Competition,
+  CompetitionEvent,
+  Entry,
+  competitionsApi,
+  fmtDelta,
+  fmtScore,
+  isLive,
+  seconds,
+  statusLine,
+} from '../api/competitions';
+import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
+import {Sheet, SheetRow} from '../components/Sheet';
+import {useNav} from '../nav';
+import {useSafeAreaInsets} from '../safeArea';
+import {useTheme} from '../theme';
+import EntryScreen, {Bar, Section} from './EntryScreen';
+
+const EVENTS_SHOWN = 8;
+
+const when = (v: CompetitionEvent['ts']) => {
+  const s = seconds(v ?? null);
+  return s
+    ? new Date(s * 1000).toLocaleString(undefined, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})
+    : '';
+};
+
+/**
+ * A COMPETITION'S BOARD (Kaggle's leaderboard): its status in the app bar's subtitle
+ * ("round 2/3 · running"), the entries ranked best first (a tap opens one: axes, nudges,
+ * evidence), the scores round by round, and what happened, newest first. The brief and the
+ * rubric are behind the app bar's one action. Polls every 4 s while it runs or is judged.
+ */
+export default function CompetitionScreen({projectId, slug, title}: {projectId: string; slug: string; title: string}) {
+  const t = useTheme();
+  const nav = useNav();
+  const insets = useSafeAreaInsets();
+  const [c, setC] = useState<Competition | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [about, setAbout] = useState<null | 'menu' | 'brief' | 'rubric'>(null);
+  const [allEvents, setAllEvents] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const load = useCallback(async () => {
+    if (timer.current) clearTimeout(timer.current);
+    let live = false;
+    try {
+      const got = await competitionsApi.get(projectId, slug);
+      setC(got);
+      live = isLive(got.status);
+      setError(null);
+    } catch (e) {
+      setError(errorText(e));
+    }
+    timer.current = setTimeout(load, live ? 4000 : 30000);
+  }, [projectId, slug]);
+
+  useEffect(() => {
+    load();
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [load]);
+
+  // Android holds timers in the background: coming forward reloads (as LoopScreen does).
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', s => {
+      if (s === 'active') load();
+    });
+    return () => sub.remove();
+  }, [load]);
+
+  const name = c?.title ?? title;
+  const entries = c?.leaderboard?.entries ?? [];
+  const events = [...(c?.events ?? [])].reverse();
+  const openEntry = (e: Entry) =>
+    nav.push(`entry-${slug}-${e.label}`, () => <EntryScreen projectId={projectId} slug={slug} entry={e} title={name} />);
+
+  return (
+    <View style={{flex: 1, backgroundColor: t.bg}}>
+      <Header
+        title={name}
+        subtitle={c ? statusLine(c) : undefined}
+        actions={c ? <IconAction icon={BookOpen} label="Brief and rubric" onPress={() => setAbout('menu')} /> : undefined}
+      />
+      {!c ? (
+        error ? <ErrorNote text={error} onRetry={load} /> : <Loading />
+      ) : (
+        <ScrollView
+          contentContainerStyle={{paddingHorizontal: 12, paddingTop: 12, paddingBottom: insets.bottom + 32}}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={async () => {
+                setRefreshing(true);
+                await load();
+                setRefreshing(false);
+              }}
+            />
+          }>
+          {!!error && <Text style={{color: t.error, paddingHorizontal: 4, paddingBottom: 8}}>{error}</Text>}
+          {!!c.goal && (
+            <Text style={{color: t.muted, fontSize: 14, lineHeight: 20, paddingHorizontal: 4, paddingBottom: 6}}>{c.goal}</Text>
+          )}
+          <Text numberOfLines={1} style={{color: t.faint, fontSize: 12, paddingHorizontal: 4, paddingBottom: 8}}>
+            {[c.target ? `target ${fmtScore(c.target)}` : null, `${c.entries} ${c.entries === 1 ? 'entry' : 'entries'}`, c.winner ? `winner ${c.winner}` : null]
+              .filter(Boolean)
+              .join(' · ')}
+          </Text>
+
+          <View style={{paddingHorizontal: 4}}>
+            <Section text="Leaderboard" />
+          </View>
+          {entries.length === 0 ? (
+            <Text style={{color: t.faint, fontSize: 13, paddingHorizontal: 4, paddingBottom: 8}}>
+              {c.status === 'setup' ? 'Not started yet. The board fills in after the first round is judged.' : 'No scores yet. The board fills in after the first judging pass.'}
+            </Text>
+          ) : (
+            entries.map(e => <EntryRow key={e.label} entry={e} target={c.target} onPress={() => openEntry(e)} />)
+          )}
+
+          <History c={c} />
+
+          <View style={{paddingHorizontal: 4, marginTop: 10}}>
+            <Section text={events.length ? `Events · ${events.length}` : 'Events'} />
+          </View>
+          {events.length === 0 && <Text style={{color: t.faint, fontSize: 13, paddingHorizontal: 4}}>Nothing has happened yet.</Text>}
+          {(allEvents ? events : events.slice(0, EVENTS_SHOWN)).map((e, i) => (
+            <EventRow key={`${i}-${e.ts}`} event={e} />
+          ))}
+          {events.length > EVENTS_SHOWN && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={allEvents ? 'Show fewer events' : `Show all ${events.length} events`}
+              onPress={() => setAllEvents(a => !a)}
+              style={{paddingHorizontal: 4, paddingVertical: 10}}>
+              <Text style={{color: t.accent, fontWeight: '600'}}>{allEvents ? 'Show fewer' : `Show all ${events.length}`}</Text>
+            </Pressable>
+          )}
+        </ScrollView>
+      )}
+      <Sheet
+        open={about !== null}
+        onClose={() => setAbout(null)}
+        title={about === 'brief' ? 'Brief' : about === 'rubric' ? 'Rubric' : name}>
+        {about === 'menu' ? (
+          <>
+            <SheetRow icon={FileText} label="Brief" detail="The problem the entries solve" onPress={() => setAbout('brief')} />
+            <SheetRow icon={ListChecks} label="Rubric" detail="What disqualifies an entry, and how it is scored" onPress={() => setAbout('rubric')} />
+          </>
+        ) : (
+          <View style={{paddingHorizontal: 16, paddingBottom: 12}}>
+            {(about === 'brief' ? c?.brief : c?.rubric)?.trim() ? (
+              <Md text={(about === 'brief' ? c!.brief : c!.rubric) ?? ''} />
+            ) : (
+              <Text style={{color: t.faint}}>{about === 'brief' ? 'No brief yet.' : 'No rubric yet.'}</Text>
+            )}
+          </View>
+        )}
+      </Sheet>
+    </View>
+  );
+}
+
+/** One ranked entry: rank, label and model, its score out of 10 with a bar, DQ and change. */
+export function EntryRow({entry: e, target, onPress}: {entry: Entry; target: number | null; onPress: () => void}) {
+  const t = useTheme();
+  const delta = fmtDelta(e.delta);
+  const lead = e.rank === 1 && !e.dq;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`Rank ${e.rank}, ${e.label}, ${e.dq ? 'disqualified' : `${fmtScore(e.score)} out of 10`}`}
+      onPress={onPress}
+      style={({pressed}) => ({
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 4,
+        paddingVertical: 9,
+        borderRadius: 10,
+        backgroundColor: pressed ? t.surfaceHigh : 'transparent',
+      })}>
+      <View
+        style={{
+          width: 30,
+          height: 30,
+          borderRadius: 15,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: lead ? t.accent : t.surfaceHigh,
+        }}>
+        <Text allowFontScaling={false} style={{color: lead ? t.onAccent : t.text, fontWeight: '700', fontSize: 13}}>
+          {e.rank}
+        </Text>
+      </View>
+      <View style={{flex: 1, marginLeft: 10}}>
+        <View style={{flexDirection: 'row', alignItems: 'center'}}>
+          <Text numberOfLines={1} style={{flexShrink: 1, color: t.text, fontSize: 15, fontWeight: '600'}}>
+            {e.label}
+          </Text>
+          <Text numberOfLines={1} style={{flex: 1, color: t.muted, fontSize: 13, marginLeft: 6}}>
+            {e.model ?? ''}
+          </Text>
+          {e.dq && (
+            <View style={{flexShrink: 0, backgroundColor: t.error, borderRadius: 4, paddingHorizontal: 5, paddingVertical: 1, marginLeft: 6}}>
+              <Text allowFontScaling={false} style={{color: '#fff', fontSize: 11, fontWeight: '700'}}>
+                DQ
+              </Text>
+            </View>
+          )}
+          {!!delta && (
+            <Text
+              numberOfLines={1}
+              style={{
+                flexShrink: 0,
+                marginLeft: 6,
+                fontSize: 12,
+                fontWeight: '600',
+                color: delta.startsWith('+') ? t.ok : delta.startsWith('−') ? t.error : t.faint,
+              }}>
+              {delta}
+            </Text>
+          )}
+          <Text numberOfLines={1} style={{flexShrink: 0, marginLeft: 8, color: e.dq ? t.faint : t.text, fontSize: 16, fontWeight: '700'}}>
+            {e.dq ? '0' : fmtScore(e.score)}
+          </Text>
+          <Text numberOfLines={1} style={{flexShrink: 0, color: t.faint, fontSize: 12}}>
+            /10
+          </Text>
+        </View>
+        <Bar value={e.dq ? 0 : e.score ?? 0} target={target} dq={e.dq} />
+      </View>
+    </Pressable>
+  );
+}
+
+/** Each label's score round by round, ranked as the board is: a small bar per round. */
+function History({c}: {c: Competition}) {
+  const t = useTheme();
+  const history = c.leaderboard?.history ?? [];
+  const rounds = [...new Set(history.map(h => h.round))].sort((a, b) => a - b);
+  if (rounds.length < 2) return null;
+  const order = (c.leaderboard?.entries ?? []).map(e => e.label);
+  const labels = [...new Set([...order, ...history.map(h => h.label)])];
+  const score = (label: string, r: number) => history.find(h => h.label === label && h.round === r);
+  return (
+    <View style={{paddingHorizontal: 4, marginTop: 10}}>
+      <Section text="Score by round" />
+      <View style={{flexDirection: 'row', marginBottom: 4}}>
+        <View style={{width: 48}} />
+        {rounds.map(r => (
+          <Text key={r} numberOfLines={1} style={{flex: 1, color: t.faint, fontSize: 11, textAlign: 'center'}}>
+            {`R${r}`}
+          </Text>
+        ))}
+      </View>
+      {labels.map(label => (
+        <View key={label} style={{flexDirection: 'row', alignItems: 'center', paddingVertical: 4}}>
+          <Text numberOfLines={1} style={{width: 48, color: t.text, fontSize: 13, fontWeight: '600'}}>
+            {label}
+          </Text>
+          {rounds.map(r => {
+            const h = score(label, r);
+            return (
+              <View key={r} style={{flex: 1, paddingHorizontal: 4}}>
+                <Text numberOfLines={1} style={{color: h?.dq ? t.error : h ? t.text : t.faint, fontSize: 12, textAlign: 'center'}}>
+                  {!h ? '–' : h.dq ? 'DQ' : fmtScore(h.score)}
+                </Text>
+                <Bar value={h && !h.dq ? h.score : 0} target={c.target} />
+              </View>
+            );
+          })}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function EventRow({event: e}: {event: CompetitionEvent}) {
+  const t = useTheme();
+  const meta = [typeof e.round === 'number' && e.round > 0 ? `R${e.round}` : null, e.who || null, e.kind || null, when(e.ts)]
+    .filter(Boolean)
+    .join(' · ');
+  return (
+    <View style={{paddingHorizontal: 4, paddingVertical: 6}}>
+      <Text numberOfLines={1} style={{color: t.faint, fontSize: 12}}>
+        {meta}
+      </Text>
+      <Text numberOfLines={4} style={{color: t.text, fontSize: 14, lineHeight: 19, marginTop: 1}}>
+        {e.text ?? ''}
+      </Text>
+    </View>
+  );
+}

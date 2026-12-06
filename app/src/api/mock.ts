@@ -487,6 +487,16 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
   }
   // Nor loops (docs/loops.md): each project has none, so its page offers to add one.
   if (parts[0] === 'projects' && parts[2] === 'loops' && method === 'GET') return [];
+  // One competition on the Party project, so the board can be seen without a server.
+  if (parts[0] === 'projects' && parts[2] === 'competitions' && method === 'GET') {
+    const c = demoCompetition(now);
+    if (parts[1] !== 'p_party') return parts[3] ? notFound() : [];
+    if (!parts[3]) {
+      const {spec: _s, leaderboard: _l, brief: _b, rubric: _r, events: _e, ...summary} = c;
+      return [summary];
+    }
+    return parts[3] === c.slug ? c : notFound();
+  }
   const visibleAgents = () => d.agents.filter(a => a.status !== 'ended' || a.cards.some(c => c.status === 'open'));
   const withOpen = (a: Agent): Agent => ({...a, cards: a.cards.filter(c => c.status === 'open')});
   const findCard = (id: number) => {
@@ -849,3 +859,37 @@ export const mockDb = () => {
   if (!db) db = seed();
   return db;
 };
+
+/** The demo's one competition: three entries two rounds in, one disqualified. */
+function demoCompetition(now: number) {
+  const iso = (ago: number) => new Date((now - ago) * 1000).toISOString();
+  const entries = [
+    {rank: 1, label: 'P1', model: 'opus', kind: 'claude', score: 8.6, dq: false, dq_reasons: [], delta: 0.7,
+      axes: {Proportions: {score: 9, weight: 2.5, why: 'Limb lengths match the reference within a few percent.'},
+        Pose: {score: 8, weight: 1.5, why: 'The squat reads well; the shoulders are a little stiff.'}},
+      summary: 'The most faithful figure so far.', nudges: ['Loosen the shoulders at the bottom of the squat.'],
+      branch: 'compete/stick-figure/p1', sha: 'a1b2c3d', evidence: ['rounds/2/P1/evidence/front.png', 'rounds/2/P1/evidence/side.png']},
+    {rank: 2, label: 'P2', model: 'local', kind: 'gateway', score: 7.1, dq: false, dq_reasons: [], delta: -0.3,
+      axes: {Proportions: {score: 7, weight: 2.5, why: 'The forearms run long.'}, Pose: {score: 7.5, weight: 1.5, why: 'Natural.'}},
+      summary: 'Solid, with long arms.', nudges: ['Shorten the forearms.'], branch: 'compete/stick-figure/p2', sha: 'd4e5f6a',
+      evidence: ['rounds/2/P2/evidence/front.png']},
+    {rank: 3, label: 'P3', model: 'other', kind: 'gateway', score: 0, dq: true, dq_reasons: ['It does not render'], delta: -6,
+      axes: {}, summary: 'A blank page.', nudges: [], branch: 'compete/stick-figure/p3', sha: 'b7c8d9e', evidence: []},
+  ];
+  return {
+    slug: 'stick-figure', title: 'Most accurate stick figure', goal: 'Draw a stick figure whose proportions match the reference',
+    status: 'running' as const, round: 2, max_rounds: 3, target: 9, winner: null, entries: 3,
+    top: {label: 'P1', model: 'opus', score: 8.6, dq: false}, updated: iso(600),
+    spec: {}, brief: '# The brief\n\nDraw a stick figure whose proportions match the reference photo.',
+    rubric: '# Rubric\n\n**Disqualified if** it does not render.\n\n- Proportions (2.5)\n- Pose (1.5)',
+    leaderboard: {round: 2, updated: iso(600), target: 9, entries,
+      history: [{round: 1, label: 'P1', score: 7.9}, {round: 1, label: 'P2', score: 7.4}, {round: 1, label: 'P3', score: 6},
+        {round: 2, label: 'P1', score: 8.6}, {round: 2, label: 'P2', score: 7.1}, {round: 2, label: 'P3', score: 0, dq: true}]},
+    events: [
+      {ts: iso(7200), round: 0, kind: 'start', who: 'runner', text: 'Competition started with three entries'},
+      {ts: iso(4000), round: 1, kind: 'judged', who: 'Judge', text: 'Round 1 judged: P1 leads on 7.9'},
+      {ts: iso(3600), round: 2, kind: 'round', who: 'runner', text: 'Round 2 started'},
+      {ts: iso(600), round: 2, kind: 'judged', who: 'Judge', text: 'Round 2 judged: P1 leads on 8.6, P3 disqualified'},
+    ],
+  };
+}
