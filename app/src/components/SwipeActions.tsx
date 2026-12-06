@@ -20,6 +20,10 @@ const native = Platform.OS !== 'macos'; // the native driver leaves the Mac's vi
  * and delete a chat"). The row slides over to uncover its buttons and stays open until a
  * button is tapped or the row is swiped back or tapped. Only a mostly sideways drag, so
  * the list still scrolls. Plain React Native, like the todos' swipe right.
+ *
+ * A SWIPE ALL THE WAY (2026-12-06: "if I swipe all the way it should dismiss it directly")
+ * runs the first action at once, if it is a safe one (Dismiss, Archive). A danger action
+ * (Delete) never runs from a swipe: it asks first.
  */
 export function SwipeActions({actions, children}: {actions: SwipeAction[]; children: React.ReactNode}) {
   const t = useTheme();
@@ -28,6 +32,9 @@ export function SwipeActions({actions, children}: {actions: SwipeAction[]; child
   const at = useRef(0);
   const [open, setOpen] = useState(false);
   const [sure, setSure] = useState<string | null>(null);
+  const rowW = useRef(0);
+  const full = useRef<SwipeAction | null>(null);
+  full.current = actions[0] && !actions[0].danger ? actions[0] : null;
   const to = (v: number) => {
     at.current = v;
     setOpen(v !== 0);
@@ -46,8 +53,23 @@ export function SwipeActions({actions, children}: {actions: SwipeAction[]; child
         onMoveShouldSetPanResponderCapture: (_, g) =>
           (at.current === 0 ? g.dx < -12 : Math.abs(g.dx) > 12) && Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
         onPanResponderTerminationRequest: () => false,
-        onPanResponderMove: (_, g) => x.setValue(Math.max(-width * 1.2, Math.min(0, at.current + g.dx))),
-        onPanResponderRelease: (_, g) => to(at.current + g.dx < -width / 2 || g.vx < -0.8 ? -width : 0),
+        onPanResponderMove: (_, g) =>
+          x.setValue(Math.max(full.current ? -rowW.current : -width * 1.2, Math.min(0, at.current + g.dx))),
+        onPanResponderRelease: (_, g) => {
+          const pos = at.current + g.dx;
+          const act = full.current;
+          if (act && rowW.current && pos < -rowW.current * 0.55) {
+            // All the way: slide it off and do it.
+            at.current = 0;
+            setOpen(false);
+            Animated.timing(x, {toValue: -rowW.current, duration: 120, useNativeDriver: native}).start(() => {
+              act.onPress();
+              x.setValue(0);
+            });
+            return;
+          }
+          to(pos < -width / 2 || g.vx < -0.8 ? -width : 0);
+        },
         onPanResponderTerminate: () => to(at.current),
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -59,7 +81,12 @@ export function SwipeActions({actions, children}: {actions: SwipeAction[]; child
         name: a.label,
         label: a.label,
       }))}
-      onAccessibilityAction={e => actions.find(a => a.label === e.nativeEvent.actionName)?.onPress()}>
+      onAccessibilityAction={e => actions.find(a => a.label === e.nativeEvent.actionName)?.onPress()}
+      onLayout={e => (rowW.current = e.nativeEvent.layout.width)}>
+      {/* Behind a deep swipe: the colour of what letting go will do. */}
+      {full.current && (
+        <View style={{position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: t.surfaceHigh}} />
+      )}
       <View
         style={{
           position: 'absolute',
