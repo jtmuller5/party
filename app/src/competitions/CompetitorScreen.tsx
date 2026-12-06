@@ -110,7 +110,7 @@ export default function CompetitorScreen({
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header title={[label, shown?.model || model].filter(Boolean).join(' · ')} subtitle={subtitle} />
       {rounds.length > 1 && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{flexGrow: 0}} contentContainerStyle={{paddingHorizontal: 12, paddingVertical: 8, gap: 8}}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{flexGrow: 0, flexShrink: 0}} contentContainerStyle={{paddingHorizontal: 12, paddingVertical: 8, gap: 8}}>
           {rounds.map(r => (
             <Pressable
               key={r}
