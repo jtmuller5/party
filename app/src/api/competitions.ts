@@ -188,3 +188,66 @@ export function pulse(activeAt: number | null | undefined, finished = false, now
   const min = Math.floor(idle / 60);
   return min < 60 ? `idle ${min} min` : `idle ${Math.floor(min / 60)} h`;
 }
+
+/** "P1 (opus)" when the roster knows its model, else "P1". */
+function who(label: string, models: Record<string, string>): string {
+  return models[label] ? `${label} (${models[label]})` : label;
+}
+
+/**
+ * ONE EVENT AS A PLAIN SENTENCE (2026-12-06: "I don't totally understand these event
+ * updates"): what the runner wrote ("submitted · 834057d (no new commits)") said the way a
+ * person would. A kind it does not know keeps its own text.
+ */
+export function eventSentence(e: CompetitionEvent, models: Record<string, string> = {}): string {
+  const label = String(e.who ?? '');
+  const text = String(e.text ?? '').trim();
+  const me = who(label, models);
+  switch (e.kind) {
+    case 'start':
+      return `${me} started building`;
+    case 'submitted': {
+      if (/no new commits/i.test(text)) return `${me} handed in nothing new: its branch has no changes`;
+      const sha = text.split(/\s+/)[0];
+      return sha ? `${me} handed in its work (commit ${sha})` : `${me} handed in its work`;
+    }
+    case 'harness':
+      return /^exit 0$/.test(text)
+        ? `${me}'s entry passed the screenshot test`
+        : `${me}'s entry failed the screenshot test: disqualified`;
+    case 'judging':
+      return `${label || 'A judge'} (judge) is scoring the entries`;
+    case 'scored': {
+      const n = parseFloat(text);
+      const score = isFinite(n) ? `${n} / 10` : text;
+      return `${me} scored ${score}${/\bDQ$/.test(text) ? ' — disqualified' : ''}`;
+    }
+    case 'winner': {
+      const n = parseFloat(text);
+      return isFinite(n) ? `${me} won with ${n} / 10, reaching the target` : `${me} won`;
+    }
+    case 'finished': {
+      const m = text.match(/best (\S+) ([\d.]+)/);
+      return m
+        ? `The last round is done. Best entry: ${who(m[1], models)} with ${parseFloat(m[2])} / 10`
+        : 'The last round is done';
+    }
+    case 'stopped':
+      return 'The competition was stopped';
+    case 'error':
+      return label && label !== 'compete' ? `${label} hit a problem: ${text}` : `The competition hit a problem: ${text}`;
+    default:
+      return [label, text].filter(Boolean).join(': ') || String(e.kind ?? 'event');
+  }
+}
+
+/** Events grouped by round, newest round first and newest event first in each. */
+export function eventsByRound(events: CompetitionEvent[]): {round: number; events: CompetitionEvent[]}[] {
+  const groups = new Map<number, CompetitionEvent[]>();
+  for (const e of events) {
+    const r = typeof e.round === 'number' ? e.round : Number(e.round) || 0;
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r)!.push(e);
+  }
+  return [...groups.entries()].sort((a, b) => b[0] - a[0]).map(([round, list]) => ({round, events: [...list].reverse()}));
+}

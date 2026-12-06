@@ -4,10 +4,9 @@ import {ImageOff} from 'lucide-react-native';
 
 import {useConnection} from '../api/client';
 import {Entry, evidenceUri, fmtScore} from '../api/competitions';
-import {Header} from '../components/ui';
 import {useNav} from '../nav';
-import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
+import {ImageViewerScreen} from './ZoomImage';
 
 /** One evidence image, loaded with the token as a project icon is. */
 export function EvidenceImage({
@@ -47,20 +46,6 @@ export function EvidenceImage({
 
 export const fileName = (path: string) => path.split('/').pop() || path;
 
-/** One image, as big as the screen allows. */
-export function EvidenceScreen({projectId, slug, path, title}: {projectId: string; slug: string; path: string; title: string}) {
-  const t = useTheme();
-  const insets = useSafeAreaInsets();
-  return (
-    <View style={{flex: 1, backgroundColor: t.bg}}>
-      <Header title={fileName(path)} subtitle={title} />
-      <View style={{flex: 1, paddingBottom: insets.bottom}}>
-        <EvidenceImage projectId={projectId} slug={slug} path={path} contain />
-      </View>
-    </View>
-  );
-}
-
 /** Images in a grid, a tap shows one full size. */
 export function ImageGrid({projectId, slug, paths, title}: {projectId: string; slug: string; paths: string[]; title: string}) {
   const nav = useNav();
@@ -71,12 +56,14 @@ export function ImageGrid({projectId, slug, paths, title}: {projectId: string; s
   const thumb = Math.floor((Math.min(width, 900) - 32 - 8 * (cols - 1)) / cols);
   return (
     <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8}}>
-      {paths.map(p => (
+      {paths.map((p, i) => (
         <Pressable
           key={p}
           accessibilityRole="imagebutton"
           accessibilityLabel={`Image ${fileName(p)}`}
-          onPress={() => nav.push(`image-${p}`, () => <EvidenceScreen projectId={projectId} slug={slug} path={p} title={title} />)}>
+          onPress={() =>
+            nav.push(`image-${p}`, () => <ImageViewerScreen projectId={projectId} slug={slug} paths={paths} index={i} title={title} />)
+          }>
           <EvidenceImage projectId={projectId} slug={slug} path={p} size={thumb} />
           <Text numberOfLines={1} style={{width: thumb, color: t.faint, fontSize: 11, marginTop: 3}}>
             {fileName(p)}

@@ -8,7 +8,8 @@ import React from 'react';
 import {Dimensions, PixelRatio} from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import {saveConnection} from '../src/api/client';
-import {fmtDelta, pulse, stateText, statusLine} from '../src/api/competitions';
+import {eventSentence, eventsByRound, fmtDelta, pulse, stateText, statusLine} from '../src/api/competitions';
+import {clampPan, doubleTapScale, fitted, zoomAbout, ImageViewerScreen} from '../src/competitions/ZoomImage';
 import {Navigator} from '../src/nav';
 import ProjectScreen from '../src/screens/ProjectScreen';
 import CompetitionScreen from '../src/competitions/CompetitionScreen';
@@ -238,6 +239,71 @@ test('it polls quickly while running and slowly once done', async () => {
   await flush();
   expect(n()).toBe(after);
   expect(texts(r)).toContain('P1 won');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('events read as sentences, with the model beside the label', () => {
+  const m = {P1: 'opus', P3: 'local'};
+  const say = (kind: string, who: string, text: string) => eventSentence({kind, who, text, round: 1}, m);
+  expect(say('start', 'P1', 'claude:opus building')).toBe('P1 (opus) started building');
+  expect(say('submitted', 'P1', '9f50ee1')).toBe('P1 (opus) handed in its work (commit 9f50ee1)');
+  expect(say('submitted', 'P3', '834057d (no new commits)')).toBe('P3 (local) handed in nothing new: its branch has no changes');
+  expect(say('harness', 'P1', 'exit 0')).toBe("P1 (opus)'s entry passed the screenshot test");
+  expect(say('harness', 'P3', 'exit 2')).toBe("P3 (local)'s entry failed the screenshot test: disqualified");
+  expect(say('judging', 'Fable', 'scoring entries')).toBe('Fable (judge) is scoring the entries');
+  expect(say('scored', 'P1', '7.35')).toBe('P1 (opus) scored 7.35 / 10');
+  expect(say('scored', 'P3', '0.00 DQ')).toBe('P3 (local) scored 0 / 10 — disqualified');
+  expect(say('winner', 'P1', '9.10 ≥ 9.0')).toBe('P1 (opus) won with 9.1 / 10, reaching the target');
+  expect(say('finished', 'compete', 'max rounds reached; best P1 8.60')).toBe('The last round is done. Best entry: P1 (opus) with 8.6 / 10');
+  expect(say('stopped', 'compete', 'stopped by request')).toBe('The competition was stopped');
+  expect(say('error', 'compete', 'RuntimeError()')).toBe('The competition hit a problem: RuntimeError()');
+  expect(say('mystery', 'P2', 'something odd')).toBe('P2: something odd');
+  const g = eventsByRound([{round: 1, text: 'a'}, {round: 2, text: 'b'}, {round: 1, text: 'c'}]);
+  expect(g.map(x => [x.round, x.events.map(e => e.text)])).toEqual([[2, ['b']], [1, ['c', 'a']]]);
+});
+
+test('the board groups its events by round, newest first, below the leaderboard', async () => {
+  board = {...full, spec: {roster: [{label: 'P1', model: 'opus'}]}, events: [
+    {ts: '2026-12-06T17:00:00Z', round: 1, kind: 'start', who: 'P1', text: 'building'},
+    {ts: '2026-12-06T18:00:00Z', round: 2, kind: 'scored', who: 'P1', text: '8.60'},
+  ]};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  const s = texts(r);
+  expect(s).toContain('P1 (opus) scored 8.6 / 10');
+  expect(s.indexOf('Round 2|')).toBeLessThan(s.indexOf('Round 1|'));
+  expect(s.indexOf('Leaderboard')).toBeGreaterThan(-1);
+  expect(s.indexOf('Leaderboard')).toBeLessThan(s.indexOf('P1 (opus) scored'));
+  expect(s.indexOf('P1 (opus) scored')).toBeLessThan(s.indexOf('P1 (opus) started building'));
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('the zoom arithmetic: fit, clamp, zoom about a point, double tap', () => {
+  const box = {width: 400, height: 800};
+  const strip = fitted({width: 4000, height: 500}, box);
+  expect(strip).toEqual({width: 400, height: 50});   // a wide strip fits the width
+  expect(clampPan({x: 999, y: 999}, 1, strip, box)).toEqual({x: 0, y: 0});
+  expect(clampPan({x: 999, y: -999}, 4, strip, box)).toEqual({x: 600, y: 0});
+  // The spot under the fingers stays under them.
+  const t = zoomAbout({x: 100, y: 0}, {x: 100, y: 0}, 1, {x: 0, y: 0}, 2);
+  expect(t).toEqual({x: -100, y: 0});
+  expect(doubleTapScale(1, strip, box)).toBe(8);      // fill the height, at most 8x
+  expect(doubleTapScale(1, {width: 400, height: 600}, box)).toBe(2.5);
+  expect(doubleTapScale(3, strip, box)).toBe(1);
+});
+
+test('the viewer pages through the grid with n / total', async () => {
+  (globalThis as any).__windowWidth = 900;
+  const paths = ['rounds/1/P1/selfcheck/a.png', 'rounds/1/P1/selfcheck/b.png', 'rounds/1/P1/selfcheck/c.png'];
+  const r = await mount(<ImageViewerScreen projectId="p1" slug="fig" paths={paths} index={1} title="P1" />);
+  expect(texts(r)).toContain('2 / 3 · P1');
+  expect(texts(r)).toContain('b.png');
+  await press(r, 'Next image');
+  expect(texts(r)).toContain('3 / 3 · P1');
+  await press(r, 'Next image');
+  expect(texts(r)).toContain('3 / 3 · P1');
+  const img = r.root.findAll(n => (n.type as unknown) === 'Image' && /selfcheck/.test(n.props.source?.uri ?? ''));
+  expect(img.length).toBeGreaterThan(0);
+  (globalThis as any).__windowWidth = undefined;
   await ReactTestRenderer.act(async () => r.unmount());
 });
 

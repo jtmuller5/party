@@ -11,6 +11,8 @@ import {
   competitionsApi,
   fmtDelta,
   fmtScore,
+  eventSentence,
+  eventsByRound,
   isLive,
   pulse,
   seconds,
@@ -27,12 +29,17 @@ import {Bar, Section} from './parts';
 
 const EVENTS_SHOWN = 8;
 
-const when = (v: CompetitionEvent['ts']) => {
+/** "5:02 PM" today, "Dec 5, 5:02 PM" before. */
+const clockOf = (v: CompetitionEvent['ts']) => {
   const s = seconds(v ?? null);
-  return s
-    ? new Date(s * 1000).toLocaleString(undefined, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'})
-    : '';
+  if (!s) return '';
+  const d = new Date(s * 1000);
+  const today = new Date().toDateString() === d.toDateString();
+  return today
+    ? d.toLocaleTimeString(undefined, {hour: '2-digit', minute: '2-digit'})
+    : d.toLocaleString(undefined, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
 };
+
 
 /**
  * A COMPETITION'S BOARD (Kaggle's leaderboard): its status in the app bar's subtitle
@@ -82,7 +89,22 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
 
   const name = c?.title ?? title;
   const entries = c?.leaderboard?.entries ?? [];
-  const events = [...(c?.events ?? [])].reverse();
+  const events = c?.events ?? [];
+  // Who is who: "P1 (opus)" in the sentences, wherever the roster says.
+  const models: Record<string, string> = {};
+  const roster = (c?.spec as {roster?: unknown} | undefined)?.roster;
+  if (Array.isArray(roster)) for (const r of roster) if (r && r.label && r.model) models[String(r.label)] = String(r.model);
+  for (const x of c?.live ?? []) if (x.model) models[x.label] = x.model;
+  for (const e of c?.leaderboard?.entries ?? []) if (e.model && !models[e.label]) models[e.label] = e.model;
+  // Newest round first; until Show all, only the first EVENTS_SHOWN events.
+  let budget = allEvents ? Infinity : EVENTS_SHOWN;
+  const groups = eventsByRound(events)
+    .map(g => {
+      const shown = g.events.slice(0, Math.max(0, budget));
+      budget -= shown.length;
+      return {round: g.round, events: shown};
+    })
+    .filter(g => g.events.length > 0);
   const boardRound = c?.leaderboard?.round ?? 0;
   // The round being built: every competitor's state in it, above the last judged board.
   const inProgress = !!c && (c.live?.length ?? 0) > 0 && c.round > 0 && (!c.leaderboard || boardRound < c.round);
@@ -154,8 +176,15 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             <Section text={events.length ? `Events · ${events.length}` : 'Events'} />
           </View>
           {events.length === 0 && <Text style={{color: t.faint, fontSize: 13, paddingHorizontal: 4}}>Nothing has happened yet.</Text>}
-          {(allEvents ? events : events.slice(0, EVENTS_SHOWN)).map((e, i) => (
-            <EventRow key={`${i}-${e.ts}`} event={e} />
+          {groups.map(g => (
+            <View key={`round-${g.round}`}>
+              <Text numberOfLines={1} style={{color: t.text, fontSize: 13, fontWeight: '700', paddingHorizontal: 4, paddingTop: 8, paddingBottom: 2}}>
+                {g.round > 0 ? `Round ${g.round}` : 'Before the first round'}
+              </Text>
+              {g.events.map((e, i) => (
+                <EventRow key={`${g.round}-${i}-${e.ts}`} event={e} models={models} />
+              ))}
+            </View>
           ))}
           {events.length > EVENTS_SHOWN && (
             <Pressable
@@ -305,18 +334,18 @@ function History({c}: {c: Competition}) {
   );
 }
 
-function EventRow({event: e}: {event: CompetitionEvent}) {
+/** One event as a sentence, its time small at the right. */
+function EventRow({event: e, models}: {event: CompetitionEvent; models: Record<string, string>}) {
   const t = useTheme();
-  const meta = [typeof e.round === 'number' && e.round > 0 ? `R${e.round}` : null, e.who || null, e.kind || null, when(e.ts)]
-    .filter(Boolean)
-    .join(' · ');
+  const bad = e.kind === 'error' || (e.kind === 'harness' && !/^exit 0$/.test(String(e.text ?? '').trim())) || /\bDQ$/.test(String(e.text ?? ''));
+  const good = e.kind === 'winner';
   return (
-    <View style={{paddingHorizontal: 4, paddingVertical: 6}}>
-      <Text numberOfLines={1} style={{color: t.faint, fontSize: 12}}>
-        {meta}
+    <View style={{flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 4, paddingVertical: 5}}>
+      <Text numberOfLines={4} style={{flex: 1, color: bad ? t.error : good ? t.ok : t.text, fontSize: 14, lineHeight: 19}}>
+        {eventSentence(e, models)}
       </Text>
-      <Text numberOfLines={4} style={{color: t.text, fontSize: 14, lineHeight: 19, marginTop: 1}}>
-        {e.text ?? ''}
+      <Text numberOfLines={1} style={{flexShrink: 0, marginLeft: 8, color: t.faint, fontSize: 11, lineHeight: 19}}>
+        {clockOf(e.ts)}
       </Text>
     </View>
   );
