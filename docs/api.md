@@ -271,7 +271,7 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
  "original": "the competitor's own text, once rewritten" | null,
  "likes": 1, "liked": true, "used": 2, "confirmed": 1,
  "uses": [{"by": "P2", "how": "...", "round": 2, "ts": "...", "claimed": true, "confirmed": true,
-           "confirmed_by": "confirmed by <judge>"}]}
+           "confirmed_by": "the judge's note", "confirmed_round": 2}]}
 ```
 
   `used` counts the competitors that say they acted on the post, `confirmed` those a judge

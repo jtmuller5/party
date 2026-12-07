@@ -97,11 +97,11 @@ def uses(cs: list[dict], post_id: str) -> list[dict]:
             continue
         by = str(c.get("by", ""))
         u = out.setdefault(by, {"by": by, "how": "", "round": c.get("round"), "ts": c.get("ts"),
-                                "claimed": False, "confirmed": False, "confirmed_by": ""})
+                                "claimed": False, "confirmed": False, "confirmed_by": "", "confirmed_round": None})
         if c["kind"] == "used":
             u.update(claimed=True, how=str(c.get("how") or u["how"]), round=c.get("round"), ts=c.get("ts"))
         else:
-            u.update(confirmed=True, confirmed_by=str(c.get("how") or ""))
+            u.update(confirmed=True, confirmed_by=str(c.get("how") or ""), confirmed_round=c.get("round"))
     return list(out.values())
 
 
