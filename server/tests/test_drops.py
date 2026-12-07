@@ -39,6 +39,9 @@ def ask(local, env, **kw):
     body = {"label": "OpenAI key", "dest": str(env.tmp / "out" / "key.txt"),
             "cwd": str(env.project_dir), "hint": "starts with sk-", "note": "Platform > Keys"}
     body.update(kw)
+    # Drops belong to projects (2026-12-06): the folder they are asked from is one.
+    if not any(p["path"] == str(env.project_dir) for p in local.get("/projects").json()):
+        local.post("/projects", json={"path": str(env.project_dir)})
     r = local.post("/drops", json=body)
     assert r.status_code == 200, r.text
     return r.json()
@@ -114,10 +117,28 @@ def test_symlink_out_is_refused(local, env, tmp_path):
     assert r.status_code == 403
 
 
-def test_relative_dest_with_cwd_and_loose(local, env):
+def test_a_folder_in_no_project_goes_to_the_default_project_or_is_refused(local, env):
+    r = local.post("/drops", json={"label": "x", "dest": "key.txt", "cwd": str(env.tmp)})
+    assert r.status_code == 409 and "ask your user in the chat" in r.json()["detail"]
+    pid = local.post("/projects", json={"path": str(env.project_dir)}).json()["id"]
+    local.patch("/settings", json={"default_project": pid})
     d = ask(local, env, dest="key.txt", cwd=str(env.tmp))
-    assert d["dest"] == str(env.tmp / "key.txt") and d["project_id"] is None
-    assert [x["id"] for x in local.get("/drops?status=waiting&loose=1").json()] == [d["id"]]
+    assert d["dest"] == str(env.tmp / "key.txt") and d["project_id"] == pid
+
+
+def test_a_drop_is_a_todo_on_its_project_until_it_closes(local, env):
+    d = ask(local, env)
+    todo = env.project_dir / ".party" / "todos" / (d["id"] + ".json")
+    assert todo.is_file() and "sk-" not in todo.read_text().replace("starts with sk-", "")
+    [t] = local.get("/todos").json()["todos"]
+    assert t["kind"] == "drop" and t["drop"]["dest"] == d["dest"] and t["text"] == "OpenAI key"
+    assert local.post(f"/drops/{d['id']}/deliver", json={"value": "sk-secret"}).status_code == 200
+    assert not todo.exists() and local.get("/todos").json()["todos"] == []
+    assert "sk-secret" not in "".join(p.read_text() for p in (env.project_dir / ".party" / "todos").glob("*"))
+    # Closing its todo dismisses the drop.
+    d2 = ask(local, env, dest=str(env.tmp / "out" / "other.txt"))
+    assert local.patch(f"/todos/{d2['id']}", json={"done": True}).status_code == 200
+    assert local.get(f"/drops/{d2['id']}").json()["status"] == "dismissed"
 
 
 def test_overwrite_rules(local, env):
@@ -163,11 +184,14 @@ def test_empty_and_bad_values(local, env):
     assert local.post("/drops", json={"label": "x", "dest": str(env.tmp)}).status_code == 400
 
 
-def test_restart_loses_drops(env):
+def test_a_restart_picks_waiting_drops_back_up_from_their_todos(env):
     a = TestClient(create_app(env.config()), headers={"Authorization": f"Bearer {TOKEN}"},
                    client=("127.0.0.1", 1))
     with a:
         d = ask(a, env)
-    b = TestClient(create_app(env.config()), headers={"Authorization": f"Bearer {TOKEN}"})
+    b = TestClient(create_app(env.config()), headers={"Authorization": f"Bearer {TOKEN}"},
+                   client=("127.0.0.1", 2))
     with b:
-        assert b.get(f"/drops/{d['id']}").status_code == 404
+        got = b.get(f"/drops/{d['id']}").json()
+        assert got["status"] == "waiting" and got["dest"] == d["dest"]
+        assert b.post(f"/drops/{d['id']}/deliver", json={"value": "sk-x"}).status_code == 200

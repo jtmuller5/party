@@ -382,6 +382,7 @@ export function ForYou({
           setTodo(null);
           openChatById(chatId);
         }}
+        onChanged={todos.load}
       />
     </ScrollView>
   );

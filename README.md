@@ -211,16 +211,17 @@ party-ask drop "OpenAI API key" --dest ~/.config/myapp/openai_key --hint "starts
 party-ask drop "App Store Connect key" --dest ~/keys/AuthKey.p8 --file
 ```
 
-A card shows on the project's page (or in the drops sheet on the Units screen when the
-folder is no project). You paste the text, or choose a file, and Send. The server writes it
+The drop is a todo on the project (on your default project when the folder is in none):
+it shows on the project's page and in For you. You open it, paste the text or choose a
+file, and Send. The server writes it
 to `--dest` with mode 600, through a temp file and a rename. The value never goes into the
 database, a log or the chat. `--dest` must be under the server user's home or
 `allowed_paths`; an existing file is refused unless the drop says `--overwrite` (then the
 old one is kept as `.bak`). Files are limited to 25 MB. Only the server's own machine can
 ask for a drop, so the token on your phone cannot choose where things are written.
 
-Drops live in the server's memory: they expire after a day (`--ttl`), and a restart loses
-them (`wait-drop` then exits 4, and the session asks again).
+A drop's todo file holds what to ask for and where it goes, never the value, so a waiting
+drop survives a server restart. Drops expire after a day (`--ttl`).
 
 ## Publish app updates
 

@@ -31,6 +31,8 @@ class Party:
         self.drops = DropStore()   # memory only: lost on restart
         from . import loops
         loops.setup(self)
+        from .drops import attach
+        attach(self)
 
     @contextmanager
     def conn(self) -> Iterator[sqlite3.Connection]:

@@ -1,7 +1,7 @@
 /**
  * Drops against the demo server: a text drop pasted and sent (the field and the
- * clipboard cleared, only the size recorded), a file drop picked and uploaded, a dismiss,
- * and the loose drops sheet on the Units screen.
+ * clipboard cleared, only the size recorded), a file drop picked and uploaded, a dismiss.
+ * A drop is a todo (2026-12-06): it opens from the todos on its project or in For you.
  */
 import ReactTestRenderer from 'react-test-renderer';
 import Clipboard from '@react-native-clipboard/clipboard';
@@ -33,14 +33,15 @@ test('hint warnings', () => {
   expect(hintWarning(undefined, 'x')).toBeNull();
 });
 
-test('the project page shows its drops first; a text drop is pasted and sent', async () => {
+test('a drop is a todo on its project; opening it, a text drop is pasted and sent', async () => {
   const r = await openLedger();
   let s = texts(r);
-  expect(s).toContain('Drops · 2 waiting');
   expect(s).toContain('Stripe secret key');
   expect(s).toContain('Google service account');
-  expect(s).toContain('~/projects/ledger-api/.secrets/stripe_key');
-  expect(s.indexOf('Drops · 2 waiting')).toBeLessThan(s.indexOf('Requests'));
+  expect(s).toContain('a secret for the server');
+  expect(s).not.toContain('Drops ·');
+  await press(r, 'Stripe secret key');
+  expect(texts(r)).toContain('~/projects/ledger-api/.secrets/stripe_key');
   const field = () => r.root.findAll(n => n.props.accessibilityLabel === 'Value for Stripe secret key' && n.props.onChangeText)[0];
   expect(field().props.secureTextEntry).toBe(true);
   expect(field().props.autoCorrect).toBe(false);
@@ -58,12 +59,13 @@ test('the project page shows its drops first; a text drop is pasted and sent', a
   expect(await Clipboard.getString()).toBe('');
   s = texts(r);
   expect(s).not.toContain('Stripe secret key');
-  expect(s).toContain('Drops · 1 waiting');
+  expect(s).toContain('Google service account');
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
 test('a file drop is picked and uploaded; Send waits for a file', async () => {
   const r = await openLedger();
+  await press(r, 'Google service account');
   const send = () => r.root.findAll(n => n.props.accessibilityLabel === 'Send Google service account' && n.props.onPress)[0];
   expect(send().props.disabled).toBe(true);
   await press(r, 'Choose file');
@@ -77,21 +79,22 @@ test('a file drop is picked and uploaded; Send waits for a file', async () => {
 test('a too-big file is refused before upload; a drop can be dismissed', async () => {
   (global as any).__pickResult = {uri: 'content://x', name: 'huge.zip', size: 30 * 1024 * 1024, type: null, error: null};
   const r = await openLedger();
+  await press(r, 'Google service account');
   await press(r, 'Choose file');
   expect(texts(r)).toContain('Too big: the limit is 25.0 MB');
   (global as any).__pickResult = undefined;
-  await press(r, 'Dismiss Stripe secret key');
+  await press(r, 'Dismiss Google service account');
   await settle();
-  expect(drop('d_stripe').status).toBe('dismissed');
+  expect(drop('d_gcp').status).toBe('dismissed');
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
-test('loose drops: a badge on Units opens a sheet where they are answered', async () => {
+test('a drop from no project lands on a project, and is answered from For you', async () => {
   const r = await startApp();
   await settle();
-  expect(texts(r)).toMatch(/3 drops/);
-  await press(r, '1 drop waiting');
+  await press(r, 'For you');
   expect(texts(r)).toContain('Hugging Face token');
+  await press(r, 'Hugging Face token');
   await type(r, 'Value for Hugging Face token', 'hf_abc');
   await press(r, 'Send Hugging Face token');
   await settle();

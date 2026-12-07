@@ -40,6 +40,9 @@ _db = None
 FOLDER = os.path.join(".party", "todos")
 TEXT_MAX = 120
 KINDS = ("decision", "task")
+# A drop (drops.py) is a todo too: the user pastes a secret or picks a file. It is written
+# by the drop itself, never through the API, and carries only where the value goes.
+READ_KINDS = KINDS + ("drop",)
 OPTIONS_MAX = 4
 ASSIGNEES = ("joe", "agent")
 AUTHORS = ("joe", "agent")
@@ -89,7 +92,8 @@ def _read(path: Path, project: dict) -> dict | None:
             "done": bool(d.get("done")), "answer": str(d.get("answer") or ""),
             "created_at": created, "done_at": d.get("done_at"),
             "delivered_at": d.get("delivered_at"),
-            "kind": d.get("kind") if d.get("kind") in KINDS else "task",
+            "kind": d.get("kind") if d.get("kind") in READ_KINDS else "task",
+            "drop": d.get("drop") if d.get("kind") == "drop" and isinstance(d.get("drop"), dict) else None,
             "options": [str(o) for o in opts] if isinstance(opts, list) else [],
             "recommend": str(d.get("recommend") or ""), "why": str(d.get("why") or ""),
             "assignee": d.get("assignee") if d.get("assignee") in ASSIGNEES else "joe",
@@ -146,7 +150,34 @@ def _find(conn, todo_id: str) -> tuple[dict, Path, dict]:
 
 
 def public(t: dict) -> dict:
-    return {k: v for k, v in t.items() if k != "marker"}
+    return {k: v for k, v in t.items() if k != "marker" and not (k == "drop" and v is None)}
+
+
+def write_drop(project: dict, drop: dict) -> None:
+    """A waiting drop, as a todo on its project. Never the value: what to ask for, and where
+    it will be written."""
+    t = {"text": drop["label"], "detail": drop.get("note") or "", "why": "", "kind": "drop",
+         "options": [], "recommend": "", "assignee": "joe", "added_by": "agent",
+         "created_at": drop["created_at"], "done": False, "answer": "",
+         "drop": {"id": drop["id"], "kind": drop["kind"], "dest": drop["dest"],
+                  "hint": drop.get("hint") or "", "overwrite": bool(drop.get("overwrite")),
+                  "expires_at": drop["expires_at"], "session_id": drop.get("session_id") or ""}}
+    _write(folder(project["path"]) / (drop["id"] + ".json"), t)
+
+
+def remove(project_path: str, todo_id: str) -> None:
+    if _ID.match(todo_id or ""):
+        (folder(project_path) / (todo_id + ".json")).unlink(missing_ok=True)
+
+
+def waiting_drops(conn) -> list[tuple[dict, dict]]:
+    """Every drop still on a todo, with its project: what a restarted server picks back up."""
+    out = []
+    for p in _projects(conn, archived=False):
+        for t in in_project(p):
+            if t["kind"] == "drop" and t.get("drop"):
+                out.append((p, t))
+    return out
 
 
 # --- the shape --------------------------------------------------------------------------
@@ -362,6 +393,12 @@ def update_todo(todo_id: str, body: TodoPatch):
     still has to be told."""
     with closing(_db()) as conn:
         t, path, project = _find(conn, todo_id)
+    if t["kind"] == "drop":
+        if body.done:
+            _dismiss_drop(todo_id)
+            path.unlink(missing_ok=True)
+            return public({**t, "done": True})
+        raise HTTPException(400, "a drop is filled in the app, or closed")
     if body.kind is not None or body.text is not None or body.options is not None \
             or body.recommend is not None:
         kind, text, opts, rec = _validate(
@@ -388,12 +425,22 @@ def update_todo(todo_id: str, body: TodoPatch):
     return public(t)
 
 
+def _dismiss_drop(drop_id: str) -> None:
+    from . import host
+    try:
+        host.APP.drops.dismiss(drop_id)
+    except Exception:  # noqa: BLE001 -- already closed, or lost: the todo goes either way
+        pass
+
+
 @router.delete("/todos/{todo_id}")
 def delete_todo(todo_id: str):
     with closing(_db()) as conn:
         try:
-            _, path, _ = _find(conn, todo_id)
+            t, path, _ = _find(conn, todo_id)
         except HTTPException:
             return {"deleted": todo_id}
+    if t["kind"] == "drop":
+        _dismiss_drop(todo_id)
     path.unlink(missing_ok=True)
     return {"deleted": todo_id}

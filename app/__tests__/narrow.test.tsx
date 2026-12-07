@@ -59,9 +59,10 @@ test('units, unit card and menus', async () => {
   await press(r, 'Filter and sort');
   await check(r, 'filter sheet');
   await press(r, 'Close');
-  await press(r, '1 drop waiting');
+  await press(r, 'For you');
   expect(texts(r)).toContain('Hugging Face token');
-  await check(r, 'loose drops sheet');
+  await press(r, 'Hugging Face token');
+  await check(r, 'a drop, opened from For you');
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
@@ -72,8 +73,11 @@ test('project page: requests, answered, secrets, sessions; the editor', async ()
   expect(texts(r)).toContain('Which database for the ledger?');
   expect(texts(r)).toContain('New signing key');
   expect(texts(r)).toContain('Google service account');
+  await check(r, 'project page with drop todos, a request and a secret');
+  await press(r, 'Google service account');
   await press(r, 'Choose file');
-  await check(r, 'project page with drops, a request and a secret');
+  await check(r, 'a file drop, picked');
+  await press(r, 'Close');
   await press(r, 'Back');
   await press(r, 'Level 9 Garden Planner');
   await settle();

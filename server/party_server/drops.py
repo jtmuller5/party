@@ -1,11 +1,11 @@
 """Drops: a session needs a secret or a file FROM its user, written on this machine.
 
 A Claude Code session asks (`party-ask drop LABEL --dest PATH`, which is `POST /drops`):
-"I need the OpenAI key at ~/.config/foo/key". The card shows on the project's page in the
-app (or in the drops sheet when the folder is no project); the user pastes the text or
-picks a file on the phone (`POST /drops/{id}/deliver`); the server writes it to `dest`;
-the session, waiting on `GET /drops/{id}`, carries on. Ported from Gus's drop area
-(2026-12-02).
+"I need the OpenAI key at ~/.config/foo/key". The drop is a TODO on its project
+(`.party/todos/<id>.json`, kind "drop", 2026-12-06): it shows on the project and in For you,
+where the user pastes the text or picks a file (`POST /drops/{id}/deliver`); the server
+writes it to `dest`; the session, waiting on `GET /drops/{id}`, carries on. A drop from a
+folder that is no project goes to the default project, and is refused without one.
 
 THE TWO HALVES HAVE DIFFERENT TRUST, and the split is the whole design:
 
@@ -24,8 +24,9 @@ user's home or `allowed_paths` (checked on the real path, so a symlink out is a 
 existing file is refused (409) unless the drop allows overwriting; then the old one is kept
 as `<dest>.bak` (600).
 
-DROPS ARE LOST WHEN THE SERVER RESTARTS. `GET /drops/{id}` is then a 404, and `party-ask
-wait-drop` exits 4 ("ask again"). A waiting drop expires after `ttl` (default 24 h).
+THE TODO FILE HOLDS WHAT TO ASK FOR, NEVER THE VALUE, so a restarted server picks waiting
+drops back up from them (`restore`). A waiting drop expires after `ttl` (default 24 h);
+closing it, however it closes, removes its todo.
 """
 from __future__ import annotations
 
@@ -65,12 +66,21 @@ class DropStore:
         self._lock = threading.Lock()
         self._drops: dict[str, dict] = {}
         self._writing: set[str] = set()
+        # Told of every drop that closes (delivered, dismissed, expired): its todo goes.
+        self.on_close = lambda drop: None
+
+    def _closed(self, d: dict) -> None:
+        try:
+            self.on_close(dict(d))
+        except Exception:  # noqa: BLE001 -- a stale todo is cleaned up on the next start
+            pass
 
     def _sweep(self, now: float) -> None:
         for d_id, d in list(self._drops.items()):
             if d["status"] == "waiting" and d["expires_at"] <= now:
                 d["status"] = "expired"
                 d["closed_at"] = d["expires_at"]
+                self._closed(d)
             if d["status"] != "waiting" and now - (d.get("closed_at") or now) > KEEP_CLOSED:
                 del self._drops[d_id]
 
@@ -137,6 +147,7 @@ class DropStore:
             if size is not None:
                 now = time.time()
                 d.update(status="delivered", delivered_at=now, closed_at=now, size=size)
+                self._closed(d)
             return dict(d)
 
     def dismiss(self, drop_id: str) -> dict:
@@ -148,6 +159,7 @@ class DropStore:
             if d["status"] != "waiting" or drop_id in self._writing:
                 raise HTTPException(409, f"this drop is {d['status']}")
             d.update(status="dismissed", closed_at=time.time())
+            self._closed(d)
             return dict(d)
 
 
@@ -344,13 +356,50 @@ def ask(body: DropIn, app: Party = Depends(party)):
             raise HTTPException(404, "no such project")
     else:
         project = project_of(body.cwd, app.config.machine, projects) if body.cwd else None
+    if project is None:
+        # No project holds the folder: the default project takes it, so it is still a todo.
+        with app.conn() as conn:
+            from .projects import get_settings
+            default = get_settings(conn).get("default_project") or ""
+        project = next((p for p in projects if p["id"] == default), None)
+    if project is None:
+        raise HTTPException(409, "no project holds this folder and there is no default project: "
+                                 "ask your user in the chat instead")
     now = time.time()
     drop = {"id": "d_" + secrets.token_hex(6), "project_id": project["id"] if project else None,
             "session_id": body.session_id.strip(), "label": label, "kind": body.kind,
             "dest": dest, "note": body.note.strip()[:2000], "hint": body.hint.strip()[:200],
             "overwrite": bool(body.overwrite), "status": "waiting", "created_at": now,
             "expires_at": now + ttl, "delivered_at": None, "closed_at": None, "size": None}
+    from .loops import todos
+    todos.write_drop(project, drop)
     return app.drops.add(drop)
+
+
+def attach(app: Party) -> None:
+    """Drops and their todos: a closed drop's todo goes, and a restart picks waiting ones
+    back up from their todos (only what to ask for; a value was never kept)."""
+    from .loops import todos
+
+    def close(drop: dict) -> None:
+        with app.conn() as conn:
+            row = conn.execute("SELECT path FROM projects WHERE id = ?", (drop["project_id"],)).fetchone()
+        if row:
+            todos.remove(row["path"], drop["id"])
+    app.drops.on_close = close
+    now = time.time()
+    with app.conn() as conn:
+        found = todos.waiting_drops(conn)
+    for project, t in found:
+        d = t["drop"]
+        if (d.get("expires_at") or 0) <= now:
+            todos.remove(project["path"], t["id"])
+            continue
+        app.drops.add({"id": t["id"], "project_id": project["id"], "session_id": d.get("session_id") or "",
+                       "label": t["text"], "kind": d.get("kind") or "text", "dest": d["dest"],
+                       "note": t["detail"], "hint": d.get("hint") or "", "overwrite": bool(d.get("overwrite")),
+                       "status": "waiting", "created_at": t["created_at"], "expires_at": d["expires_at"],
+                       "delivered_at": None, "closed_at": None, "size": None})
 
 
 @router.get("/drops")

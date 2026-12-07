@@ -2,7 +2,7 @@ import {useEffect, useState} from 'react';
 import {AppState} from 'react-native';
 
 import {api, errorText} from './api/client';
-import type {Drop, Model, Project, Settings} from './api/types';
+import type {Model, Project, Settings} from './api/types';
 
 /**
  * What every screen reads: the projects and the server's settings, fetched together and
@@ -18,7 +18,6 @@ export type PartyData = {
   /** The LLM gateway the server uses: its list is every app's model list (chatkit). */
   gateway: string;
   /** Waiting drops in no project ("loose"): the Units screen's drops sheet. */
-  looseDrops: Drop[];
   loaded: boolean;
   error: string | null;
 };
@@ -28,7 +27,6 @@ const EMPTY: PartyData = {
   settings: {default_project: '', chat_model: ''},
   models: [],
   gateway: '',
-  looseDrops: [],
   loaded: false,
   error: null,
 };
@@ -51,15 +49,14 @@ export function refresh(): Promise<void> {
   if (inFlight) return inFlight;
   inFlight = (async () => {
     try {
-      const [projects, settings, looseDrops, models] = await Promise.all([
+      const [projects, settings, models] = await Promise.all([
         api.projects(),
         api.settings(),
         // A server from before drops has no /drops: none, not an error.
-        api.drops({loose: true}).catch(() => data.looseDrops),
         // A server from before models has no /models: none, not an error.
         api.modelList().catch(() => ({models: data.models, gateway: data.gateway})),
       ]);
-      set({projects, settings, looseDrops: Array.isArray(looseDrops) ? looseDrops : [], models: models.models, gateway: models.gateway, loaded: true, error: null});
+      set({projects, settings, models: models.models, gateway: models.gateway, loaded: true, error: null});
     } catch (e) {
       set({error: errorText(e), loaded: data.loaded});
     } finally {

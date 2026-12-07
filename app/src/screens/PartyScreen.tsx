@@ -1,7 +1,7 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {FlatList, Pressable, RefreshControl, Text, View} from 'react-native';
 import {useSafeAreaInsets} from '../safeArea';
-import {FileKey, FolderPlus, Inbox, LayoutGrid, MessageSquarePlus, MessagesSquare, Settings as Gear, SlidersHorizontal} from 'lucide-react-native';
+import {FolderPlus, Inbox, LayoutGrid, MessageSquarePlus, MessagesSquare, Settings as Gear, SlidersHorizontal} from 'lucide-react-native';
 
 import {api, currentConnection, errorText} from '../api/client';
 import type {Chat, Project} from '../api/types';
@@ -11,7 +11,6 @@ import {ForYou, useForYou, viewActive} from '../foryou/ForYou';
 import {toast} from '../components/Toast';
 import {useDeepLinks} from '../deepLinks';
 import {NewProjectSheet} from '../components/NewProjectSheet';
-import {DropCard} from '../requests/DropCard';
 import {Sheet, SheetRow} from '../components/Sheet';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {useNav} from '../nav';
@@ -22,7 +21,7 @@ import {useTheme} from '../theme';
 import {IconSheet, UnitMenuSheet} from '../units/sheets';
 import {FilterSheet} from '../units/sheets';
 import {ProjectIcon} from '../units/ProjectIcon';
-import {applyFilter, asksOpen, cleanFilter, DEFAULT_FILTER, dropsWaiting, filterActive, needsYou as isWaiting, requestsOpen, UnitFilter} from '../units/stats';
+import {applyFilter, asksOpen, cleanFilter, DEFAULT_FILTER, filterActive, needsYou as isWaiting, requestsOpen, UnitFilter} from '../units/stats';
 import {UnitsGrid} from '../units/UnitsGrid';
 import {openChat} from './ProjectScreen';
 import ProjectScreen from './ProjectScreen';
@@ -49,7 +48,6 @@ export default function PartyScreen() {
   const [menuFor, setMenuFor] = useState<Project | null>(null);
   const [editing, setEditing] = useState<Project | null>(null);
   const [creating, setCreating] = useState(false);
-  const [dropsOpen, setDropsOpen] = useState(false);
 
   const shown = useMemo(() => applyFilter(filter, d.projects), [filter, d.projects]);
   // Which tabs have been shown: each mounts on first sight and then stays.
@@ -58,8 +56,6 @@ export default function PartyScreen() {
     setShownTabs(v => (v[tab] ? v : {...v, [tab]: true}));
   }, [tab]);
   const needsYou = d.projects.reduce((n, p) => n + requestsOpen(p), 0);
-  const loose = d.looseDrops.filter(x => x.status === 'waiting');
-  const drops = d.projects.reduce((n, p) => n + dropsWaiting(p), 0) + loose.length;
   const waiting = d.projects.filter(p => !asksOpen(p) && isWaiting(p)).length;
 
   useEffect(() => {
@@ -85,7 +81,7 @@ export default function PartyScreen() {
     }
   });
   const subtitle = d.loaded
-    ? [`${d.projects.length} ${d.projects.length === 1 ? 'project' : 'projects'}`, needsYou ? `${needsYou} ${needsYou === 1 ? 'request' : 'requests'} for you` : null, drops ? `${drops} ${drops === 1 ? 'drop' : 'drops'}` : null, waiting ? `${waiting} waiting` : null]
+    ? [`${d.projects.length} ${d.projects.length === 1 ? 'project' : 'projects'}`, needsYou ? `${needsYou} ${needsYou === 1 ? 'request' : 'requests'} for you` : null, waiting ? `${waiting} waiting` : null]
         .filter(Boolean)
         .join(' · ')
     : undefined;
@@ -97,14 +93,6 @@ export default function PartyScreen() {
         subtitle={tab === 'foryou' ? forYouLine(forYou) : tab === 'grid' && filterActive(filter) ? `${subtitle} · ${shown.length} shown` : subtitle}
         actions={
           <>
-            {loose.length > 0 && (
-              <IconAction
-                icon={FileKey}
-                label={`${loose.length} ${loose.length === 1 ? 'drop' : 'drops'} waiting`}
-                badge={loose.length}
-                onPress={() => setDropsOpen(true)}
-              />
-            )}
             {tab === 'foryou' && (
               <IconAction
                 icon={SlidersHorizontal}
@@ -205,16 +193,6 @@ export default function PartyScreen() {
         onEdit={p => setEditing(p)}
       />
       <IconSheet project={editing} onClose={() => setEditing(null)} />
-      <Sheet open={dropsOpen && loose.length > 0} onClose={() => setDropsOpen(false)} title="Drops">
-        <Text style={{color: t.muted, fontSize: 13, paddingHorizontal: 16, paddingBottom: 8}}>
-          Sessions outside your projects need these on the server's machine.
-        </Text>
-        <View style={{paddingHorizontal: 12}}>
-          {loose.map(x => (
-            <DropCard key={x.id} drop={x} onChanged={refresh} />
-          ))}
-        </View>
-      </Sheet>
     </View>
   );
 }

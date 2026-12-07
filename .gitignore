@@ -32,3 +32,6 @@ app/ios/build/
 
 # The repo's own Party folder: the maintainer's notes, never published
 /.party/
+
+# The managed block Party writes into its own repo, like any project's
+/CLAUDE.md

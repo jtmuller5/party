@@ -35,12 +35,13 @@ NEVER PUT A SECRET IN A REQUEST: it is a file on disk. To SHOW your user a secre
 the server's memory only, and dropped when the card is closed or after --ttl seconds.
 
 A DROP GETS A SECRET OR A FILE FROM YOUR USER onto this machine (needs the server, on this
-machine): `drop` asks, the user pastes the text (or picks a file with --file) in the app,
-and the server writes it to --dest with mode 600. An existing file is refused unless
+machine): `drop` asks, the drop shows as a todo on this project (or the default project,
+when this folder is in none), the user pastes the text (or picks a file with --file) in
+the app, and the server writes it to --dest with mode 600. An existing file is refused unless
 --overwrite (the old one is kept as <dest>.bak). The drop expires after --ttl seconds
 (default 24 h). `wait-drop` (or `drop --wait`) exits 0 when it is written and prints only
 the path and the size, 3 when the user dismissed it, 2 when the time ran out (wait again),
-4 when it is gone (expired, or lost to a server restart: ask again).
+4 when it is gone (expired: ask again).
 """
 from __future__ import annotations
 
@@ -269,8 +270,7 @@ def run(argv=None) -> int:
             "dest": os.path.abspath(os.path.expanduser(args.dest)), "hint": args.hint,
             "note": args.note, "overwrite": args.overwrite, "ttl": args.ttl,
             "session_id": session, "cwd": where["cwd"]})
-        place = "the project's page" if d.get("project_id") else "the drops sheet (Units)"
-        print(f"drop {d['id']}: waiting on {place} in Party, for {d['dest']}")
+        print(f"drop {d['id']}: a todo on its project in Party (and in For you), for {d['dest']}")
         if args.wait:
             return wait_drop(d["id"], args.wait)
     elif args.cmd == "wait-drop":

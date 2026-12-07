@@ -110,13 +110,14 @@ is ignored (logged once).
 ## Drops (a secret or a file from the user)
 
 A session needs something only its user has, on the server's machine: an API key, an OAuth
-client JSON, a `.p8`. It asks (`party-ask drop`); the card shows on the project's page (or,
-with no project, in the drops sheet on Units); the user pastes the text or picks a file;
-the server writes it to `dest`. Drops live in the server's memory only and are lost when it
-restarts (`GET /drops/{id}` is then a 404).
+client JSON, a `.p8`. It asks (`party-ask drop`); the drop is a todo on its project (kind
+`drop`, `.party/todos/<id>.json`, holding only what to ask for), shown with the other todos;
+the user pastes the text or picks a file; the server writes it to `dest`. A waiting drop
+survives a restart: the server picks it back up from its todo. Closing the todo dismisses
+the drop.
 
 ```json
-Drop = {"id": "d_1a2b3c4d5e6f", "project_id": "p_ab12" | null,  // null: no project ("loose")
+Drop = {"id": "d_1a2b3c4d5e6f", "project_id": "p_ab12",
         "session_id": "uuid" | "", "label": "OpenAI API key", "kind": "text|file",
         "dest": "/home/me/.config/x/key",      // absolute, normalised
         "note": "where to find it", "hint": "starts with sk-",  // the expected format
@@ -132,11 +133,10 @@ Drop = {"id": "d_1a2b3c4d5e6f", "project_id": "p_ab12" | null,  // null: no proj
   kind, a relative `dest` without `cwd`, or a `dest` that is a folder; 403 when `dest` (its
   real path) is outside the server user's home and `allowed_paths`; 409 when `dest` exists
   and `overwrite` is false; 404 for an unknown `project_id`. The project is `project_id`,
-  else the deepest project containing `cwd`, else null. `ttl` is clamped to 60 s..7 days.
-- `GET /drops?status=&project_id=&loose=1` → `[Drop]`, waiting first. `loose=1` keeps only
-  those with no project.
+  else the deepest project containing `cwd`, else the default project; 409 with none. `ttl` is clamped to 60 s..7 days.
+- `GET /drops?status=&project_id=` → `[Drop]`, waiting first.
 - `GET /drops/{id}` → Drop (status only; what `party-ask wait-drop` polls). 404 when
-  unknown or lost to a restart.
+  unknown.
 - `POST /drops/{id}/deliver` → Drop (`delivered`, with `size`; the value is not echoed).
   Text: JSON `{value}` (trimmed; 422 when empty; at most 1 MB). File: multipart, field
   `file` (at most 25 MB, 413 over; 422 when empty; 415 for a file drop sent as JSON). The

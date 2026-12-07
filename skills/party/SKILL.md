@@ -141,9 +141,9 @@ party-ask secret "Postgres login" /tmp/login.json   # {"User": "...", "Password"
 When you need something only the user has, on this machine's disk (an API key, a token,
 an OAuth client JSON, a `.p8` or `.pem`, a `.env` line, request headers from their
 browser, an export), never ask them to paste it in the chat or to save it to a path
-themselves. Ask with a drop: a card shows on the project's page in Party (or, when your
-folder is in no project, in the drops sheet on the Units screen), they paste the text or
-pick a file on their phone, and the server writes it to the path you named.
+themselves. Ask with a drop: it shows as a todo on the project in Party (and in For you; on the
+default project when your folder is in none), they paste the text or pick a file on their
+phone, and the server writes it to the path you named.
 
 ```bash
 party-ask drop "OpenAI API key" --dest ~/.config/myapp/openai_key \

@@ -4,8 +4,7 @@ import {useSafeAreaInsets} from '../safeArea';
 import {EllipsisVertical, MessageSquarePlus, Plus} from 'lucide-react-native';
 
 import {api, errorText} from '../api/client';
-import type {Agent, Card, Chat, Drop, Project, Request, Todo} from '../api/types';
-import {DropCard} from '../requests/DropCard';
+import type {Agent, Card, Chat, Project, Request, Todo} from '../api/types';
 import {AnsweredList, RequestCard, SecretCard, SessionRow} from '../requests/Sections';
 import {AddTodoSheet, TodoRow, TodoSheet, useTodos} from '../todos/Todos';
 import type {Loop} from '../api/loops';
@@ -80,7 +79,6 @@ export default function ProjectScreen({
   const [chats, setChats] = useState<Chat[] | null>(null);
   const [requests, setRequests] = useState<Request[]>([]);
   const [secrets, setSecrets] = useState<Card[]>([]);
-  const [drops, setDrops] = useState<Drop[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -103,7 +101,6 @@ export default function ProjectScreen({
       setChats(d.chats);
       setRequests(d.requests ?? []);
       setSecrets((d.secrets ?? []).filter(c => (c.status ?? 'open') === 'open'));
-      setDrops((d.drops ?? []).filter(x => x.status === 'waiting'));
       setAgents((d.agents ?? []).filter(a => a.status !== 'ended'));
       setError(null);
     } catch (e) {
@@ -145,7 +142,6 @@ export default function ProjectScreen({
   const sessions = sessionsOf(chats ?? [], agents);
   const openTodos = [...(todos.todos ?? [])].sort((a, b) => b.created_at - a.created_at);
   const subtitle = [
-    drops.length ? `${drops.length} ${drops.length === 1 ? 'drop' : 'drops'}` : null,
     open.length ? `${open.length} ${open.length === 1 ? 'request' : 'requests'}` : null,
     openTodos.length ? `${openTodos.length} ${openTodos.length === 1 ? 'todo' : 'todos'}` : null,
     sessions.length ? `${sessions.length} ${sessions.length === 1 ? 'session' : 'sessions'}` : null,
@@ -233,14 +229,6 @@ export default function ProjectScreen({
         )}
         <LoopsSection projectId={p.id} projectName={p.name} state={loops} onOpenLoop={onOpenLoop} />
         <CompetitionsSection projectId={p.id} state={competitions} onOpen={onOpenCompetition} />
-        {drops.length > 0 && (
-          <View style={{paddingHorizontal: 12, paddingTop: 12}}>
-            <Heading text={`Drops · ${drops.length} waiting`} />
-            {drops.map(x => (
-              <DropCard key={`drop-${x.id}`} drop={x} onChanged={changed} />
-            ))}
-          </View>
-        )}
         {(open.length > 0 || closed.length > 0) && (
           <View style={{paddingHorizontal: 12, paddingTop: 12}}>
             <Heading text={open.length ? `Requests · ${open.length} open` : 'Requests'} />
@@ -320,6 +308,10 @@ export default function ProjectScreen({
         onOpenChat={chatId => {
           setTodo(null);
           openHere(p, (chats ?? []).find(c => c.id === chatId) ?? ({id: chatId, title: ''} as Chat));
+        }}
+        onChanged={() => {
+          changed();
+          todos.load();
         }}
       />
       <AddTodoSheet

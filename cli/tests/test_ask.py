@@ -214,7 +214,7 @@ def test_drop_asks_the_server(stub, monkeypatch, tmp_path, capsys):
     assert b == {"label": "OpenAI key", "kind": "text", "dest": str(tmp_path / "sub" / "key"),
                  "hint": "starts with sk-", "note": "Platform > Keys", "overwrite": False,
                  "ttl": 600, "session_id": "s1", "cwd": str(tmp_path)}
-    assert "drop d_1: waiting" in capsys.readouterr().out
+    assert "drop d_1: a todo on its project" in capsys.readouterr().out
     ask.run(["drop", "P8", "--dest", "/x/a.p8", "--file", "--overwrite"])
     assert stub.requests[1]["body"]["kind"] == "file" and stub.requests[1]["body"]["overwrite"]
 

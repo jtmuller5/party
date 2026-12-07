@@ -473,8 +473,23 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
        created_at: now - 9 * 3600},
     ];
   }
-  if (path === '/todos' && method === 'GET') return {enabled: true, error: '', todos: extra.todos};
+  if (path === '/todos' && method === 'GET') {
+    // Waiting drops are todos too (2026-12-06); one from no project lands on the first.
+    const dropTodos = d.drops
+      .filter(x => x.status === 'waiting')
+      .map(x => {
+        const p = d.projects.find(y => y.id === x.project_id) ?? d.projects[0];
+        return {id: x.id, text: x.label, detail: x.note ?? '', why: '', kind: 'drop', options: [], recommend: '',
+                created_at: x.created_at, project_id: p?.id ?? null, project_name: p?.name ?? '', project_path: p?.path ?? '',
+                added_by: 'agent', drop: {id: x.id, kind: x.kind, dest: x.dest, hint: x.hint, overwrite: x.overwrite, expires_at: x.expires_at}};
+      });
+    const all = [...dropTodos, ...extra.todos!];
+    const pid = q.get('project_id');
+    return {enabled: true, error: '', todos: pid ? all.filter(t => t.project_id === pid) : all};
+  }
   if (parts[0] === 'todos' && parts[1] && method === 'PATCH') {
+    const dr = d.drops.find(x => x.id === parts[1] && x.status === 'waiting');
+    if (dr && body?.done) dr.status = 'dismissed';
     if (body?.done) extra.todos = extra.todos!.filter(t => t.id !== parts[1]);
     return {id: parts[1]};
   }
