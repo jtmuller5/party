@@ -111,7 +111,7 @@ LEAN_PROMPT = ("You are a coding agent working in a git repository. Use the tool
 
 
 def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_output=None, resume=None,
-               lean=False):
+               lean=False, context=None):
     """argv + env for one headless Claude Code run.
 
     `lean` is for models with a small context window: Claude Code's own system prompt,
@@ -134,7 +134,7 @@ def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_outpu
         env.update(ANTHROPIC_BASE_URL=f"{GATEWAY}/anthropic/{app}/{model}",
                    ANTHROPIC_AUTH_TOKEN="none", ANTHROPIC_MODEL=model,
                    ANTHROPIC_SMALL_FAST_MODEL=model,
-                   CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(ctx),
+                   CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(context or ctx),
                    CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(max_output or out))
         env.pop("ANTHROPIC_API_KEY", None)
     else:
@@ -237,6 +237,10 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None):
     if notes:
         parts.append("\n## Feedback from the person running this competition (it outranks the "
                      "judges' nudges where they disagree)\n" + notes)
+    if who.get("lean"):
+        parts.append("\nYour context window is small, so spend it carefully: read big files in parts "
+                     "(Read with offset and limit), open at most two images at a time and only the ones "
+                     "you need, and pipe long command output through tail.")
     if who.get("kind") == "gateway":
         parts.append("\nYour replies are capped in length: change files with small Edit calls, "
                      "never by writing or rewriting a whole large file in one reply.")
@@ -343,7 +347,7 @@ def compete_round(c, s, rnd):
         c.event(rnd, "start", label, f"{who['kind']}:{who['model']} building")
         app = f"compete-{c.slug}-{label.lower()}"
         argv, env = claude_cmd(competitor_prompt(c, s, label, rnd, wt, out, who), who["model"], who["kind"],
-                               app, wt, add_dirs=[out, c.dir], max_output=who.get("max_output"), lean=bool(who.get("lean")))
+                               app, wt, add_dirs=[out, c.dir], max_output=who.get("max_output"), lean=bool(who.get("lean")), context=who.get("context"))
         deadline = time.time() + timeout
         res, session, error, timed_out = run_agent(argv, env, wt, out / "agent.log", timeout)
         for _ in range(5):  # a crash (an API error, a reply over the cap) is not the end of a round
@@ -355,7 +359,7 @@ def compete_round(c, s, rnd):
                 f"Your last step failed with: {res[:400]}\nCarry on from where you were. Make smaller "
                 "changes (small Edit calls, never a whole file at once), then finish as instructed.",
                 who["model"], who["kind"], app, wt, add_dirs=[out, c.dir],
-                max_output=who.get("max_output"), resume=session, lean=bool(who.get("lean")))
+                max_output=who.get("max_output"), resume=session, lean=bool(who.get("lean")), context=who.get("context"))
             res, session, error, timed_out = run_agent(argv, env, wt, out / "agent.log", left, append=True)
         if git(wt, "status", "--porcelain"):
             git(wt, "add", "-A")
