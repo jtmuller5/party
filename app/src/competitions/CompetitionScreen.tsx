@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {AppState, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
-import {BookOpen, FileText, ListChecks} from 'lucide-react-native';
+import {BookOpen, FileText, ListChecks, MessageSquarePlus} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {
@@ -25,6 +25,7 @@ import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import CompetitorScreen from './CompetitorScreen';
+import {FeedbackSheet, NotesList, useFeedback} from './Feedback';
 import {Bar, Section} from './parts';
 
 const EVENTS_SHOWN = 8;
@@ -56,6 +57,9 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const [refreshing, setRefreshing] = useState(false);
   const [about, setAbout] = useState<null | 'menu' | 'brief' | 'rubric'>(null);
   const [allEvents, setAllEvents] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const feedback = useFeedback(projectId, slug);
+  const feedbackLoad = feedback.load;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
@@ -64,13 +68,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
     try {
       const got = await competitionsApi.get(projectId, slug);
       setC(got);
+      feedbackLoad();
       live = isLive(got.status);
       setError(null);
     } catch (e) {
       setError(errorText(e));
     }
     timer.current = setTimeout(load, live ? 4000 : 30000);
-  }, [projectId, slug]);
+  }, [projectId, slug, feedbackLoad]);
 
   useEffect(() => {
     load();
@@ -111,7 +116,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const rounds = c?.rounds?.length ? c.rounds : c && c.round > 0 ? Array.from({length: c.round}, (_, i) => i + 1) : [];
   const openCompetitor = (label: string, model: string | undefined, round: number) =>
     nav.push(`competitor-${slug}-${label}`, () => (
-      <CompetitorScreen projectId={projectId} slug={slug} label={label} model={model} title={name} rounds={rounds} round={round} />
+      <CompetitorScreen projectId={projectId} slug={slug} label={label} model={model} title={name} rounds={rounds} round={round} models={models} />
     ));
   const openEntry = (e: Entry) => openCompetitor(e.label, e.model, boardRound || c?.round || 1);
 
@@ -120,7 +125,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
       <Header
         title={name}
         subtitle={c ? statusLine(c) : undefined}
-        actions={c ? <IconAction icon={BookOpen} label="Brief and rubric" onPress={() => setAbout('menu')} /> : undefined}
+        actions={
+          c ? (
+            <>
+              <IconAction icon={MessageSquarePlus} label="Feedback" onPress={() => setWriting(true)} />
+              <IconAction icon={BookOpen} label="Brief and rubric" onPress={() => setAbout('menu')} />
+            </>
+          ) : undefined
+        }
       />
       {!c ? (
         error ? <ErrorNote text={error} onRetry={load} /> : <Loading />
@@ -195,8 +207,18 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
               <Text style={{color: t.accent, fontWeight: '600'}}>{allEvents ? 'Show fewer' : `Show all ${events.length}`}</Text>
             </Pressable>
           )}
+          <NotesList notes={feedback.notes ?? []} models={models} projectId={projectId} slug={slug} onChanged={feedback.load} />
         </ScrollView>
       )}
+      <FeedbackSheet
+        open={writing}
+        onClose={() => setWriting(false)}
+        projectId={projectId}
+        slug={slug}
+        targets={feedback.targets}
+        models={models}
+        onSent={feedback.load}
+      />
       <Sheet
         open={about !== null}
         onClose={() => setAbout(null)}

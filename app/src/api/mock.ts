@@ -378,6 +378,7 @@ function seed(): DB {
 
 export function resetMock() {
   db = null;
+  demoNotes = null;
 }
 
 const sentWith = (d: DB, ids?: string[]) => (ids ?? []).map(i => d.uploads[i]).filter(Boolean);
@@ -488,6 +489,27 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
   // Nor loops (docs/loops.md): each project has none, so its page offers to add one.
   if (parts[0] === 'projects' && parts[2] === 'loops' && method === 'GET') return [];
   // One competition on the Party project, so the board can be seen without a server.
+  // Feedback on the demo competition, kept for the session.
+  if (parts[0] === 'projects' && parts[2] === 'competitions' && parts[4] === 'feedback') {
+    const notes = (demoNotes ??= [
+      {index: 0, ts: new Date((now - 2400) * 1000).toISOString(), to: 'P2', text: 'Your forearms run long: measure them against the reference.',
+        applies: {builds: 3, judging: null, seen: true}},
+    ]);
+    if (method === 'POST') {
+      const n = {index: notes.length, ts: new Date(now * 1000).toISOString(), to: body?.to ?? 'all', text: String(body?.text ?? '').trim(),
+        // Round 3, the last, is building: only its judging is left.
+        applies: {builds: null, judging: body?.to === 'judge' || body?.to === 'all' ? 3 : null, seen: false}};
+      notes.push(n);
+      return n;
+    }
+    if (method === 'DELETE') {
+      const i = Number(parts[5]);
+      const [gone] = notes.splice(i, 1);
+      notes.forEach((n, j) => (n.index = j));
+      return {deleted: gone};
+    }
+    return {targets: ['all', 'judge', 'P1', 'P2', 'P3'], notes: [...notes].reverse()};
+  }
   if (parts[0] === 'projects' && parts[2] === 'competitions' && method === 'GET') {
     const c = demoCompetition(now);
     if (parts[1] !== 'p_party') return parts[3] ? notFound() : [];
@@ -861,6 +883,8 @@ export const mockDb = () => {
   if (!db) db = seed();
   return db;
 };
+
+let demoNotes: {index: number; ts: string; to: string; text: string; applies: {builds: number | null; judging: number | null; seen: boolean}}[] | null = null;
 
 /** The demo's one competition: three entries two rounds in, one disqualified. */
 function demoCompetition(now: number) {

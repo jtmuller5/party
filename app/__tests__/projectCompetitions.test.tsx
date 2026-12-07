@@ -8,7 +8,7 @@ import React from 'react';
 import {Dimensions, PixelRatio} from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import {saveConnection} from '../src/api/client';
-import {eventSentence, eventsByRound, fmtDelta, pulse, stateText, statusLine} from '../src/api/competitions';
+import {appliesText, eventSentence, eventsByRound, fmtDelta, pulse, stateText, statusLine} from '../src/api/competitions';
 import {clampPan, doubleTapScale, fitted, zoomAbout, ImageViewerScreen} from '../src/competitions/ZoomImage';
 import {Navigator} from '../src/nav';
 import ProjectScreen from '../src/screens/ProjectScreen';
@@ -64,20 +64,33 @@ const competitor = (round: number, judged: boolean) => ({
 let competitions: any[] = [summary, setup];
 let board: any = full;
 let calls: string[] = [];
+let posts: {path: string; method: string; body: any}[] = [];
+const notes = [
+  {index: 1, ts: '2026-12-06T18:10:00Z', to: 'judge', text: 'Weigh smoothness more than colour.', applies: {builds: null, judging: 2, seen: false}},
+  {index: 0, ts: '2026-12-06T17:10:00Z', to: 'P1', text: 'Loosen the shoulders.', applies: {builds: 2, judging: null, seen: true}},
+];
 
 beforeEach(async () => {
   calls = [];
+  posts = [];
   competitions = [summary, setup];
   board = full;
   await saveConnection({url: 'http://srv:8140', token: 'tok', demo: false});
-  (globalThis as any).fetch = jest.fn(async (url: string) => {
+  (globalThis as any).fetch = jest.fn(async (url: string, init: any) => {
     const path = url.replace('http://srv:8140', '').split('?')[0];
     calls.push(path);
+    const method = init?.method ?? 'GET';
+    if (method !== 'GET') posts.push({path: url.replace('http://srv:8140', ''), method, body: init?.body ? JSON.parse(init.body) : undefined});
+    if (path.endsWith('/feedback') && method === 'POST') {
+      const b = JSON.parse(init.body);
+      return {ok: true, status: 200, text: async () => JSON.stringify({index: 2, ts: '2026-12-06T19:00:00Z', ...b, applies: {builds: 3, judging: null, seen: false}})};
+    }
     const body =
       path === '/projects' ? [project]
       : path === '/projects/p1' ? {project, chats: [], requests: [], secrets: [], drops: [], agents: []}
       : path === '/projects/p1/loops' ? []
       : path === '/projects/p1/competitions' ? competitions
+      : path === '/projects/p1/competitions/fig/feedback' ? {targets: ['all', 'judge', 'P1', 'P2-with-a-long-label'], notes}
       : path === '/projects/p1/competitions/fig' ? board
       : path.startsWith('/projects/p1/competitions/fig/rounds/') ? competitor(Number(path.split('/')[6]), path.split('/')[6] !== '3')
       : path === '/projects/p1/competitions/new' ? {...setup, spec: {}, leaderboard: null, brief: '', rubric: '', events: []}
@@ -307,6 +320,46 @@ test('the viewer pages through the grid with n / total', async () => {
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
+test('feedback: the board lists your notes and sends a new one', async () => {
+  board = {...full, spec: {roster: [{label: 'P1', model: 'opus'}]}};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  let s = texts(r);
+  expect(s).toContain('Your feedback · 2');
+  expect(s).toContain('To Judge');
+  expect(s).toContain('To P1 (opus)');
+  expect(s).toContain("applies from round 2's judging");
+  expect(s).toContain("reached round 2's build");
+  // Below the events.
+  expect(s.indexOf('Round 2 judged')).toBeLessThan(s.indexOf('Your feedback'));
+  await press(r, 'Feedback');
+  await press(r, 'To P1 (opus)');
+  const box = r.root.findAll(n => n.props.accessibilityLabel === 'Feedback text' && typeof n.props.onChangeText === 'function');
+  await ReactTestRenderer.act(async () => box[box.length - 1].props.onChangeText('Try a thinner neck.'));
+  await press(r, 'Send');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/feedback', method: 'POST', body: {to: 'P1', text: 'Try a thinner neck.'}});
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('a competitor page messages that competitor', async () => {
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r, 'Rank 1, P1, 8.6 out of 10');
+  await press(r, 'Message P1');
+  const chip = r.root.findAll(n => n.props.accessibilityLabel === 'To P1 (opus)' && n.props.accessibilityState);
+  expect(chip[chip.length - 1].props.accessibilityState.selected).toBe(true);
+  const box = r.root.findAll(n => n.props.accessibilityLabel === 'Feedback text' && typeof n.props.onChangeText === 'function');
+  await ReactTestRenderer.act(async () => box[box.length - 1].props.onChangeText('Keep going.'));
+  await press(r, 'Send');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/feedback', method: 'POST', body: {to: 'P1', text: 'Keep going.'}});
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('a restarted competitor and where a note applies, in words', () => {
+  expect(eventSentence({kind: 'resumed', who: 'P3', text: 'after an error: rate limited'}, {P3: 'local'}))
+    .toBe('P3 (local) hit an error and was restarted: rate limited');
+  expect(appliesText({applies: {builds: 3, judging: 2, seen: false}})).toBe("applies from round 3's build and round 2's judging");
+  expect(appliesText({applies: {builds: null, judging: null, seen: false}})).toBe('no round left to see it');
+});
+
 describe('at 340 px with text at 1.3x', () => {
   beforeEach(() => {
     jest.spyOn(Dimensions, 'get').mockReturnValue({width: 340, height: 760, scale: 2.625, fontScale: 1.3});
@@ -331,6 +384,8 @@ describe('at 340 px with text at 1.3x', () => {
     await check(r, 'board');
     await press(r, 'Brief and rubric');
     await check(r, 'brief and rubric sheet');
+    await press(r, 'Feedback');
+    await check(r, 'feedback sheet');
     await press(r, 'Rank 2, P2-with-a-long-label, disqualified');
     await check(r, 'competitor');
     await ReactTestRenderer.act(async () => r.unmount());

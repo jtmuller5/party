@@ -107,6 +107,32 @@ export type CompetitorRound = {
   submission: string;
 };
 
+/** One of your notes to the competitors or the judges (feedback.jsonl). */
+export type Note = {
+  index: number;
+  ts: string;
+  /** "all", "judge" or a competitor's label. */
+  to: string;
+  text: string;
+  /** Which round's builds and judging first see it; null for none. */
+  applies: {builds: number | null; judging: number | null; seen: boolean};
+};
+
+/** "Everyone", "Judge", "P1 (opus)". */
+export function toName(to: string, models: Record<string, string> = {}): string {
+  if (to === 'all') return 'Everyone';
+  if (to === 'judge') return 'Judge';
+  return models[to] ? `${to} (${models[to]})` : to;
+}
+
+/** When a note takes effect: "from round 3's build", "at round 2's judging", or both. */
+export function appliesText(n: Pick<Note, 'applies'>): string {
+  const {builds, judging, seen} = n.applies;
+  const what = [builds ? `round ${builds}'s build` : null, judging ? `round ${judging}'s judging` : null].filter(Boolean).join(' and ');
+  if (!what) return 'no round left to see it';
+  return `${seen ? 'reached' : 'applies from'} ${what}`;
+}
+
 export type Competition = CompetitionSummary & {
   rounds?: number[];
   live?: Live[];
@@ -122,6 +148,15 @@ const enc = encodeURIComponent;
 export const competitionsApi = {
   list: (projectId: string) => call<CompetitionSummary[]>('GET', `/projects/${enc(projectId)}/competitions`),
   get: (projectId: string, slug: string) => call<Competition>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}`),
+  feedback: (projectId: string, slug: string) =>
+    call<{targets: string[]; notes: Note[]}>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/feedback`),
+  sendFeedback: (projectId: string, slug: string, to: string, text: string) =>
+    call<Note>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/feedback`, {to, text}),
+  deleteFeedback: (projectId: string, slug: string, note: Pick<Note, 'index' | 'ts'>) =>
+    call<{deleted: Note}>(
+      'DELETE',
+      `/projects/${enc(projectId)}/competitions/${enc(slug)}/feedback/${note.index}?ts=${enc(note.ts)}`,
+    ),
   round: (projectId: string, slug: string, round: number, label: string) =>
     call<CompetitorRound>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/${enc(label)}`),
 };
@@ -232,6 +267,8 @@ export function eventSentence(e: CompetitionEvent, models: Record<string, string
         ? `The last round is done. Best entry: ${who(m[1], models)} with ${parseFloat(m[2])} / 10`
         : 'The last round is done';
     }
+    case 'resumed':
+      return `${me} hit an error and was restarted: ${text.replace(/^after an error:\s*/i, '')}`;
     case 'stopped':
       return 'The competition was stopped';
     case 'error':

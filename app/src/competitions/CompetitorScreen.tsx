@@ -12,9 +12,12 @@ import {
   seconds,
   stateText,
 } from '../api/competitions';
-import {ErrorNote, Header, Loading} from '../components/ui';
+import {MessageSquarePlus} from 'lucide-react-native';
+
+import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
+import {FeedbackSheet, useFeedback} from './Feedback';
 import {ImageGrid, Section, Verdict} from './parts';
 
 const STEPS_SHOWN = 25;
@@ -49,6 +52,7 @@ export default function CompetitorScreen({
   title,
   rounds,
   round: first,
+  models = {},
 }: {
   projectId: string;
   slug: string;
@@ -58,6 +62,8 @@ export default function CompetitorScreen({
   title: string;
   rounds: number[];
   round: number;
+  /** label → model, for the feedback's To picker. */
+  models?: Record<string, string>;
 }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -66,6 +72,8 @@ export default function CompetitorScreen({
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [all, setAll] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const feedback = useFeedback(projectId, slug);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
@@ -108,7 +116,11 @@ export default function CompetitorScreen({
 
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
-      <Header title={[label, shown?.model || model].filter(Boolean).join(' · ')} subtitle={subtitle} />
+      <Header
+        title={[label, shown?.model || model].filter(Boolean).join(' · ')}
+        subtitle={subtitle}
+        actions={<IconAction icon={MessageSquarePlus} label={`Message ${label}`} onPress={() => setWriting(true)} />}
+      />
       {rounds.length > 1 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{flexGrow: 0, flexShrink: 0}} contentContainerStyle={{paddingHorizontal: 12, paddingVertical: 8, gap: 8}}>
           {rounds.map(r => (
@@ -211,6 +223,16 @@ export default function CompetitorScreen({
           ) : null}
         </ScrollView>
       )}
+      <FeedbackSheet
+        open={writing}
+        onClose={() => setWriting(false)}
+        projectId={projectId}
+        slug={slug}
+        targets={feedback.targets.includes(label) ? feedback.targets : [...feedback.targets, label]}
+        models={{...models, ...(shown?.model || model ? {[label]: (shown?.model || model)!} : {})}}
+        to={label}
+        onSent={feedback.load}
+      />
     </View>
   );
 }
