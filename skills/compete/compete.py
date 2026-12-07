@@ -330,7 +330,10 @@ def rubric_weights(c):
 
 def compete_round(c, s, rnd):
     rdir = c.dir / "rounds" / str(rnd)
-    roster = s["roster"]
+    # A benched competitor sits this round out; its earlier rounds stay on the board.
+    roster = [w for w in s["roster"] if not w.get("benched")]
+    if not roster:
+        raise RuntimeError("every competitor is benched: bring one back")
     timeout = int(s.get("timeout_min", 60)) * 60
 
     def one(i, who):

@@ -16,6 +16,7 @@ reads again every round.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -24,6 +25,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -70,7 +72,8 @@ def options(gateway: str) -> dict:
                     if c["model"] == alias and m.get("label"):
                         c["label"] = str(m["label"])
         elif m.get("kind") == "openai" and mid:
-            local.append({"kind": "gateway", "model": mid, "label": str(m.get("label") or mid)})
+            local.append({"kind": "gateway", "model": mid, "label": str(m.get("label") or mid),
+                          "context": int(m["context"]) if m.get("context") else None})
     return {"competitors": claude + local, "judges": [{"model": c["model"], "label": c["label"]} for c in claude],
             "defaults": {"judge": "fable", "rounds": 3, "target": 9.0, "minutes": 60}}
 
@@ -360,3 +363,123 @@ def ship_winner(project_id: str, slug: str, app: Party = Depends(party)):
     text = ship_prompt(entry, str(spec.get("base") or "main"), slug)
     chat = chatmod.create_chat(chatmod.ChatIn(project_id=project_id, text=text), app)
     return {"chat_id": chat["id"], "branch": entry.get("branch"), "label": entry.get("label")}
+
+
+# --- The roster, mid-competition -------------------------------------------------------------
+
+MAX_COMPETITORS = 8
+
+
+@contextmanager
+def _roster_lock(folder: str):
+    with open(os.path.join(folder, ".roster.lock"), "a") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lf, fcntl.LOCK_UN)
+
+
+def _event(folder: str, rnd: int, kind: str, who: str, text: str) -> None:
+    line = json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "round": rnd,
+                       "kind": kind, "who": who, "text": text})
+    with open(os.path.join(folder, "events.jsonl"), "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def next_round(spec: dict) -> int:
+    """The first round a roster change reaches: the runner reads the roster when a round starts,
+    so a change made now counts from the round after the current one (round 1 before any)."""
+    return comp._int(spec.get("round")) + 1
+
+
+def _choice(model: str, gateway: str) -> dict:
+    """A model id from the picker as a roster entry's kind and model, with the gateway's limits."""
+    m = (model or "").strip()
+    alias = m.split(":", 1)[1] if m.startswith("claude:") else m
+    if alias in CLAUDE_ALIASES:
+        return {"kind": "claude", "model": alias}
+    for g in _gateway_models(gateway):
+        if g.get("kind") == "openai" and g.get("id") == m:
+            out = {"kind": "gateway", "model": m}
+            if g.get("context"):
+                out["context"] = int(g["context"])
+            if g.get("max_output"):
+                out["max_output"] = int(g["max_output"])
+            return out
+    raise HTTPException(400, f"{m or 'that'} is neither a Claude model nor on the gateway's list")
+
+
+class JoinIn(BaseModel):
+    model: str
+    lean: Optional[bool] = None
+    context: Optional[int] = None
+    max_output: Optional[int] = None
+
+
+@router.post("/projects/{project_id}/competitions/{slug}/roster")
+def add_competitor(project_id: str, slug: str, body: JoinIn, app: Party = Depends(party)):
+    """One more competitor, from the next round: the next free label, the model's kind, and
+    (for a gateway model) the gateway's context and output limits unless given."""
+    folder = comp._folder(app, project_id, slug)
+    entry = _choice(body.model, app.config.gateway)
+    if body.context:
+        entry["context"] = int(body.context)
+    if body.max_output:
+        entry["max_output"] = int(body.max_output)
+    lean = body.lean if body.lean is not None else (entry["kind"] == "gateway" and int(entry.get("context") or 10**9) <= 65536)
+    if lean:
+        entry["lean"] = True
+    with _roster_lock(folder):
+        spec = comp._spec(folder)
+        if not spec:
+            raise HTTPException(409, "its competition.yaml does not read: fix it first")
+        roster = spec.get("roster") if isinstance(spec.get("roster"), list) else []
+        labels = [str(r.get("label")) for r in roster if isinstance(r, dict)]
+        if len(labels) != len(set(labels)):
+            raise HTTPException(409, "the roster has duplicate labels: fix competition.yaml first")
+        if len(labels) >= MAX_COMPETITORS:
+            raise HTTPException(409, f"it already has {MAX_COMPETITORS} competitors")
+        n = 1
+        while f"P{n}" in labels:
+            n += 1
+        label = f"P{n}"
+        rnd = next_round(spec)
+        new = {"label": label, **entry}
+        if comp._int(spec.get("round")) > 0:
+            new["joined"] = rnd
+        spec["roster"] = roster + [new]
+        _write_yaml(folder, spec)
+        _event(folder, comp._int(spec.get("round")), "joined", label,
+               f"{entry['kind']}:{entry['model']} joins from round {rnd}")
+    return {**new, "joins": rnd}
+
+
+class BenchIn(BaseModel):
+    benched: bool
+
+
+@router.patch("/projects/{project_id}/competitions/{slug}/roster/{label}")
+def bench(project_id: str, slug: str, label: str, body: BenchIn, app: Party = Depends(party)):
+    """Sit a competitor out from the next round, or bring it back. Its history stays."""
+    folder = comp._folder(app, project_id, slug)
+    with _roster_lock(folder):
+        spec = comp._spec(folder)
+        roster = spec.get("roster") if isinstance(spec.get("roster"), list) else []
+        hit = next((r for r in roster if isinstance(r, dict) and str(r.get("label")) == label), None)
+        if hit is None:
+            raise HTTPException(404, "no such competitor")
+        if bool(hit.get("benched")) == body.benched:
+            return {"label": label, "benched": body.benched, "from": None}
+        active = [r for r in roster if isinstance(r, dict) and not r.get("benched")]
+        if body.benched and len(active) <= 2:
+            raise HTTPException(409, "at least two competitors must keep playing")
+        if body.benched:
+            hit["benched"] = True
+        else:
+            hit.pop("benched", None)
+        rnd = next_round(spec)
+        _write_yaml(folder, spec)
+        _event(folder, comp._int(spec.get("round")), "benched" if body.benched else "unbenched", label,
+               f"sits out from round {rnd}" if body.benched else f"is back from round {rnd}")
+    return {"label": label, "benched": body.benched, "from": rnd}

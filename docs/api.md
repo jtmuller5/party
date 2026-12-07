@@ -306,6 +306,20 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   "max_rounds"}`: more rounds for a finished or stopped competition, started at once.
   `max_rounds` goes up by `rounds` (1–10) and the runner carries on from the next round on the
   same branches, with each competitor's last verdict and your feedback in its prompt.
+- `POST /projects/{id}/competitions/{slug}/roster` `{"model", "lean"?, "context"?, "max_output"?}`
+  → the new roster entry (`label`, `kind`, `model`, limits, `joined`) and `joins`: one more
+  competitor, from the next round (the runner reads the roster when a round starts; on a
+  finished competition, when you keep going). It takes the next free label; `model` is a
+  Claude alias (or `claude:<alias>`) or a gateway id, whose listed `context` and `max_output`
+  are the defaults. `lean` (a small context window) defaults to on for a gateway model of 64k
+  or less. A `joined` event says from which round. 409 at 8 competitors or with duplicate
+  labels in the yaml; 400 for an unknown model.
+- `PATCH /projects/{id}/competitions/{slug}/roster/{label}` `{"benched": true|false}` →
+  `{"label", "benched", "from"}`: sit a competitor out from the next round, or bring it back
+  (`benched` / `unbenched` events). Its earlier rounds stay on the board. 409 if fewer than
+  two would keep playing.
+- `live` rows and a competitor's round carry `benched` and `joined` (the round a late joiner
+  started in, from the roster or its `joined` event).
 - `POST /projects/{id}/competitions/{slug}/ship-winner` → `{"chat_id", "branch", "label"}`: a
   chat in the project asked to open a pull request from the winner's branch (the spec's
   `winner`, else the best entry not disqualified) to `base`, with the leaderboard and the

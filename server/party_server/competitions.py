@@ -210,7 +210,8 @@ def _roster(spec: dict) -> list[dict]:
     roster = spec.get("roster")
     for r in roster if isinstance(roster, list) else []:
         if isinstance(r, dict) and r.get("label"):
-            out.append({"label": str(r["label"]), "model": str(r.get("model") or ""), "kind": str(r.get("kind") or "")})
+            out.append({"label": str(r["label"]), "model": str(r.get("model") or ""), "kind": str(r.get("kind") or ""),
+                        "benched": bool(r.get("benched")), "joined": _int(r.get("joined")) or None})
     return out
 
 
@@ -266,8 +267,17 @@ def _rounds(folder: str, current: int) -> list[int]:
 def _live(folder: str, spec: dict, events: list[dict]) -> list[dict]:
     """Each competitor's state in the current round, with when its log last moved."""
     rnd = _int(spec.get("round"))
+    # Added by hand: the `joined` event says from which round.
+    joined_at = {}
+    for e in events:
+        if e.get("kind") == "joined":
+            m = re.search(r"round (\d+)", str(e.get("text") or ""))
+            if m:
+                joined_at[str(e.get("who", ""))] = int(m.group(1))
     out = []
     for r in _roster(spec):
+        if not r["joined"] and r["label"] in joined_at:
+            r = {**r, "joined": joined_at[r["label"]]}
         base = os.path.join(folder, "rounds", str(rnd), r["label"])
         selfcheck = os.path.join(base, "selfcheck")
         out.append({**r, **_state_of(events, rnd, r["label"]), "round": rnd,
@@ -470,6 +480,7 @@ def read_competitor_round(project_id: str, slug: str, rnd: int, label: str, limi
     submission = _text(os.path.join(base, "submission.md"))
     return {
         "round": rnd, "label": label, "model": (who or {}).get("model", ""), "kind": (who or {}).get("kind", ""),
+        "benched": bool((who or {}).get("benched")), "joined": (who or {}).get("joined"),
         "current": rnd == _int(spec.get("round")), "status": _summary(slug, folder, spec, None)["status"],
         **_state_of(_events(folder, keep=5000), rnd, label),
         "activity": competition_logs.activity(os.path.join(base, "agent.log"), limit),

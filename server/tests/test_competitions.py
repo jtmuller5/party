@@ -411,8 +411,8 @@ def test_the_options_are_claude_and_the_gateways_local_models(client, project, m
         {"id": "local", "kind": "openai", "label": "Local"}, {"id": "role:smart", "kind": "openai"}])
     o = client.get(f"/projects/{project['id']}/competitions-options").json()
     assert {"kind": "claude", "model": "opus", "label": "Opus"} in o["competitors"]
-    assert {"kind": "gateway", "model": "local", "label": "Local"} in o["competitors"]
-    assert {"kind": "gateway", "model": "role:smart", "label": "role:smart"} in o["competitors"]
+    assert {"kind": "gateway", "model": "local", "label": "Local", "context": None} in o["competitors"]
+    assert {"kind": "gateway", "model": "role:smart", "label": "role:smart", "context": None} in o["competitors"]
     assert not any(x["model"] == "gemini:pro" for x in o["competitors"])
     assert [j["model"] for j in o["judges"]] == ["opus", "sonnet", "fable", "haiku"]
     assert o["defaults"]["judge"] == "fable"
@@ -639,3 +639,88 @@ def test_ship_the_winner_starts_a_chat_with_its_branch(client, project, env):
     text = client.get(f"/chats/{got['chat_id']}").json()["messages"][0]["text"]
     assert "Open a pull request from compete/sample/p1 to main" in text and "aaa1111" in text
     assert "don't merge without my approval" in text
+
+
+# --- Joining and sitting out mid-competition --------------------------------------------------
+
+def test_a_competitor_joins_from_the_next_round(client, project, env, monkeypatch):
+    d = _with_sample(env)
+    monkeypatch.setattr(cc, "_gateway_models", lambda g: [
+        {"id": "local:small", "kind": "openai", "context": 32768, "max_output": 4000},
+        {"id": "local:big", "kind": "openai", "context": 200000, "max_output": 16000}])
+    url = f"/projects/{project['id']}/competitions/sample/roster"
+    r = client.post(url, json={"model": "local:small"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"label": "P4", "kind": "gateway", "model": "local:small", "context": 32768,
+                        "max_output": 4000, "lean": True, "joined": 3, "joins": 3}
+    r = client.post(url, json={"model": "local:big", "max_output": 32000}).json()
+    assert (r["label"], r.get("lean"), r["max_output"]) == ("P5", None, 32000)
+    assert client.post(url, json={"model": "claude:sonnet"}).json()["label"] == "P6"
+    assert client.post(url, json={"model": "gpt-9"}).status_code == 400
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    assert [x["label"] for x in spec["roster"]] == ["P1", "P2", "P3", "P4", "P5", "P6"]
+    assert spec["roster"][5] == {"label": "P6", "kind": "claude", "model": "sonnet", "joined": 3}
+    ev = [json.loads(l) for l in (d / "events.jsonl").read_text().splitlines() if l.strip().startswith("{") and '"joined"' in l]
+    assert ev[0]["who"] == "P4" and ev[0]["text"] == "gateway:local:small joins from round 3"
+    live = {x["label"]: x for x in client.get(f"/projects/{project['id']}/competitions/sample").json()["live"]}
+    assert live["P4"]["joined"] == 3 and live["P1"]["joined"] is None
+    client.post(url, json={"model": "opus"})
+    client.post(url, json={"model": "haiku"})
+    assert client.post(url, json={"model": "opus"}).status_code == 409             # 8 at most
+
+
+def test_a_hand_added_competitor_gets_its_round_from_the_event(client, project, env):
+    d = _with_sample(env)
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    spec["roster"].append({"label": "P5", "kind": "gateway", "model": "local:qwen"})
+    (d / "competition.yaml").write_text(_yaml.safe_dump(spec))
+    with open(d / "events.jsonl", "a") as f:
+        f.write(json.dumps({"round": 2, "kind": "joined", "who": "P5", "text": "gateway:local:qwen joins from round 3"}) + "\n")
+    live = {x["label"]: x for x in client.get(f"/projects/{project['id']}/competitions/sample").json()["live"]}
+    assert live["P5"]["joined"] == 3
+
+
+def test_duplicate_labels_are_refused(client, project, env):
+    d = _with_sample(env)
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    spec["roster"].append({"label": "P1", "kind": "claude", "model": "opus"})
+    (d / "competition.yaml").write_text(_yaml.safe_dump(spec))
+    assert client.post(f"/projects/{project['id']}/competitions/sample/roster", json={"model": "opus"}).status_code == 409
+
+
+def test_benching_sits_one_out_and_back(client, project, env):
+    d = _with_sample(env)
+    url = f"/projects/{project['id']}/competitions/sample/roster"
+    assert client.patch(f"{url}/P3", json={"benched": True}).json() == {"label": "P3", "benched": True, "from": 3}
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    assert spec["roster"][2]["benched"] is True
+    assert client.patch(f"{url}/P2", json={"benched": True}).status_code == 409    # two must keep playing
+    r = client.get(f"/projects/{project['id']}/competitions/sample/rounds/2/P3").json()
+    assert r["benched"] is True
+    assert client.patch(f"{url}/P3", json={"benched": False}).json()["benched"] is False
+    assert "benched" not in _yaml.safe_load((d / "competition.yaml").read_text())["roster"][2]
+    def parsed(line):
+        try:
+            return json.loads(line)
+        except ValueError:
+            return None
+    kinds = [e["kind"] for e in map(parsed, (d / "events.jsonl").read_text().splitlines()) if e]
+    assert kinds[-2:] == ["benched", "unbenched"]
+    assert client.patch(f"{url}/P9", json={"benched": True}).status_code == 404
+
+
+def test_the_runner_skips_benched_competitors(tmp_path):
+    import importlib.util
+    src = Path(__file__).resolve().parents[2] / "skills" / "compete" / "compete.py"
+    spec = importlib.util.spec_from_file_location("compete_under_test", src)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    c = mod.Comp(str(tmp_path), "x")
+    s = {"roster": [{"label": "P1", "kind": "claude", "model": "opus", "benched": True}]}
+    try:
+        mod.compete_round(c, s, 1)
+    except RuntimeError as e:
+        assert "benched" in str(e)
+    else:
+        raise AssertionError("an all-benched round should refuse to run")
+    assert "if not w.get(\"benched\")" in src.read_text()
