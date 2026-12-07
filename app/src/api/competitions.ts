@@ -238,7 +238,11 @@ export type JudgeNow = {
 
 export type Judging = {round: number; active: boolean; done: boolean; judges: JudgeNow[]};
 
+/** The winner's PR under way: the chat Ship the winner started, and for which entry. */
+export type Shipping = {chat?: string | null; label?: string; sha?: string | null; branch?: string | null; started?: string};
+
 export type Competition = CompetitionSummary & {
+  shipping?: Shipping | null;
   /** While its status is judging: each judge at work. */
   judging?: Judging | null;
   rounds?: number[];
@@ -297,7 +301,7 @@ export const competitionsApi = {
   keepGoing: (projectId: string, slug: string, rounds: number) =>
     call<{started: boolean; pid: number; max_rounds: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/keep-going`, {rounds}),
   shipWinner: (projectId: string, slug: string) =>
-    call<{chat_id: string; branch: string; label: string}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/ship-winner`),
+    call<{chat_id: string; branch: string; label: string; shipping?: Shipping; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/ship-winner`),
   addRound: (projectId: string, slug: string) =>
     call<{max_rounds: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/add-round`),
   board: (projectId: string, slug: string) => call<Board>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/board`),
@@ -498,4 +502,14 @@ export function resultLine(c: Pick<Competition, 'winner' | 'round' | 'target' | 
     return `Winner: ${who(w)}, ${fmtScore(w.score)} / 10${where ? `, branch ${where}` : ''}`;
   }
   return `Finished after ${c.round} ${c.round === 1 ? 'round' : 'rounds'}; best: ${who(best)} ${fmtScore(best.score)} / 10, target ${fmtScore(c.target)} not reached`;
+}
+
+/** The outcome in one line, for the leaderboard's heading once it is handled:
+ * "Winner: P1 (opus) 9.2" or "Best: P1 (opus) 8.6 · target not reached". */
+export function shortResult(c: Pick<Competition, 'target' | 'leaderboard'>): string {
+  const best = (c.leaderboard?.entries ?? []).find(e => !e.dq);
+  if (!best) return 'Every entry was disqualified';
+  const who = best.model ? `${best.label} (${best.model})` : best.label;
+  const reached = c.target == null || (best.score ?? 0) >= c.target;
+  return reached ? `Winner: ${who} ${fmtScore(best.score)}` : `Best: ${who} ${fmtScore(best.score)} · target not reached`;
 }

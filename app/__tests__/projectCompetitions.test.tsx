@@ -93,6 +93,8 @@ const judgingNow = {round: 2, active: true, done: false, judges: [{
 let competitions: any[] = [summary, setup];
 // What keep-going answers: the competition as the server reads it right after (or an error).
 let keepGoingAnswer: any = null;
+// What ship-winner answers as the competition right after (null: none).
+let shipAnswer: any = null;
 let board: any = full;
 let calls: string[] = [];
 let posts: {path: string; method: string; body: any}[] = [];
@@ -134,7 +136,7 @@ beforeEach(async () => {
       : path === '/projects/p1/competitions/fig/roster' ? {label: 'P5', joins: 3}
       : path.startsWith('/projects/p1/competitions/fig/roster/') ? {label: path.split('/')[6], benched: JSON.parse(init.body).benched, from: 3}
       : path === '/projects/p1/competitions/fig/keep-going' ? (keepGoingAnswer ?? {started: true, pid: 7, max_rounds: 5})
-      : path === '/projects/p1/competitions/fig/ship-winner' ? {chat_id: 'c42', branch: 'compete/x/p1', label: 'P1'}
+      : path === '/projects/p1/competitions/fig/ship-winner' ? {chat_id: 'c42', branch: 'compete/x/p1', label: 'P1', competition: shipAnswer ?? undefined}
       : path === '/chats/c42' ? {chat: {id: 'c42', project_id: 'p1', title: 'Ship P1', busy: true, archived: false, created_at: 0, updated_at: 0, last_text: '', error: ''}, messages: [], steps: []}
       : path === '/projects/p1/competitions-options' ? options
       : path === '/projects/p1/competitions' && method === 'POST' ? {slug: 'new-one', setup_chat: 'c9'}
@@ -976,6 +978,41 @@ test('a running competition does not show an old winner under its goal', async (
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
+test('once the winner is shipping, the outcome moves to the leaderboard heading', async () => {
+  const done = {...full, status: 'done', round: 3, max_rounds: 3, winner: 'P1', target: 9, runner: {alive: false, pid: null, stopping: false},
+    leaderboard: {...full.leaderboard, entries: [{...entries[0], score: 8.6}, entries[1]]}};
+  board = done;
+  shipAnswer = {...done, shipping: {chat: 'c42', label: 'P1', sha: 'abc1234', branch: 'compete/x/p1', started: '2026-12-07T10:00:00Z'}};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  expect(texts(r)).toContain('Ship the winner');
+  board = shipAnswer;
+  await press(r, 'Ship the winner');
+  await ReactTestRenderer.act(async () => r.unmount());
+  // Back on the board (the ship chat was pushed over it): the handled layout.
+  const r2 = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  let s = texts(r2);
+  expect(s).not.toContain("Winner's branch");
+  expect(s).toContain('Shipping P1 →');
+  expect(s).toContain('Best: P1 (opus) 8.6 · target not reached');
+  expect(s).toContain('Keep going:');
+  expect(s).not.toContain('more rounds on the same branches');            // the compact row, not the card
+  await press(r2, 'Shipping P1: open its chat');
+  expect(calls).toContain('/chats/c42');
+  await ReactTestRenderer.act(async () => r2.unmount());
+  const r3 = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r3, 'More');
+  expect(texts(r3)).toContain('Ship the winner again');
+  await ReactTestRenderer.act(async () => r3.unmount());
+  // A new winner: the big card is back for it.
+  board = {...shipAnswer, winner: 'P2-with-a-long-label', leaderboard: {...full.leaderboard, entries: [{...entries[1], dq: false, score: 9.3, sha: 'fff9999', branch: 'compete/x/p2'}, entries[0]]}};
+  const r4 = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  s = texts(r4);
+  expect(s).toContain("Winner's branch: compete/x/p2 · fff9999");
+  expect(s).not.toContain('Shipping P1');
+  shipAnswer = null;
+  await ReactTestRenderer.act(async () => r4.unmount());
+});
+
 describe('at 340 px with text at 1.3x', () => {
   beforeEach(() => {
     jest.spyOn(Dimensions, 'get').mockReturnValue({width: 340, height: 760, scale: 2.625, fontScale: 1.3});
@@ -1069,6 +1106,16 @@ describe('at 340 px with text at 1.3x', () => {
     }
     const r = await mount(<Tab />);
     await check(r, 'finished competitions');
+    await ReactTestRenderer.act(async () => r.unmount());
+  });
+
+  test('a finished competition whose winner is shipping fits', async () => {
+    board = {...full, title: LONG, status: 'done', round: 3, max_rounds: 3, winner: 'P2-with-a-long-label', runner: {alive: false, pid: null, stopping: false},
+      leaderboard: {...full.leaderboard, entries: [{...entries[1], dq: false, score: 7.4, sha: 'abcdef1'}]},
+      shipping: {chat: 'c42', label: 'P2-with-a-long-label', sha: 'abcdef1'}};
+    const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
+    expect(texts(r)).toContain('Shipping P2-with-a-long-label →');
+    await check(r, 'shipping');
     await ReactTestRenderer.act(async () => r.unmount());
   });
 
