@@ -76,7 +76,7 @@ const boardPosts = [
 ];
 
 const claude = ['opus', 'sonnet', 'fable', 'haiku'].map(m => ({kind: 'claude', model: m, label: `Claude ${m}`}));
-const options = {competitors: [...claude, {kind: 'gateway', model: 'local:a-local-model-with-a-long-name', label: 'A local model with a rather long label'}],
+const options = {competitors: [...claude, {kind: 'gateway', model: 'local:a-local-model-with-a-long-name', label: 'A local model with a rather long label', context: 32768}],
   judges: claude.map(c => ({model: c.model, label: c.label})), defaults: {judge: 'fable', rounds: 3, target: 9, minutes: 60}};
 
 const judgingNow = {round: 2, active: true, done: false, judges: [{
@@ -125,6 +125,8 @@ beforeEach(async () => {
       : path === '/projects/p1/competitions/fig/rounds/2/judging' ? judgingNow
       : path === '/projects/p1/competitions/fig/rounds/2/judge/Fable' ? {...competitor(2, false), label: 'Fable', model: 'fable', kind: 'judge', state: 'judging', status: 'judging',
           progress: judgingNow.judges[0].progress}
+      : path === '/projects/p1/competitions/fig/roster' ? {label: 'P5', joins: 3}
+      : path.startsWith('/projects/p1/competitions/fig/roster/') ? {label: path.split('/')[6], benched: JSON.parse(init.body).benched, from: 3}
       : path === '/projects/p1/competitions/fig/keep-going' ? {started: true, pid: 7, max_rounds: 5}
       : path === '/projects/p1/competitions/fig/ship-winner' ? {chat_id: 'c42', branch: 'compete/x/p1', label: 'P1'}
       : path === '/chats/c42' ? {chat: {id: 'c42', project_id: 'p1', title: 'Ship P1', busy: true, archived: false, created_at: 0, updated_at: 0, last_text: '', error: ''}, messages: [], steps: []}
@@ -665,6 +667,43 @@ test('the result says when the target was not reached, and the list row names th
   expect(leaderLine({...summary, status: 'done', winner: 'P1'})).toBe('Winner: P1 · opus · 8.6');
 });
 
+test('add a competitor mid-competition, sit one out, and their chips', async () => {
+  board = {...full, round: 2, live: [
+    {...live[0], round: 2, joined: 2},
+    {...live[1], round: 2, benched: true},
+  ]};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  let s = texts(r);
+  expect(s).toContain('joined round 2');
+  expect(s).toContain('benched');
+  await press(r, 'More');
+  expect(texts(r)).toContain('Joins from round 3');
+  await press(r, 'Add a competitor');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
+  expect(texts(r)).toContain('Joins from round 3, on its own branch');
+  await press(r, 'A local model with a rather long label');
+  const lean = r.root.findAll(n => n.props.accessibilityLabel === 'Lean mode (for small context windows)' && 'value' in n.props);
+  expect(lean[lean.length - 1].props.value).toBe(true);                // a 32k model: lean by default
+  await press(r, 'Add');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/roster', method: 'POST', body: {model: 'local:a-local-model-with-a-long-name', lean: true}});
+  await ReactTestRenderer.act(async () => r.unmount());
+
+  // Sit one out, from its page.
+  const r2 = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r2, 'Rank 1, P1, 8.6 out of 10');
+  await press(r2, 'Sit out from next round');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/roster/P1', method: 'PATCH', body: {benched: true}});
+  await ReactTestRenderer.act(async () => r2.unmount());
+});
+
+test('joining and sitting out read as sentences', () => {
+  const say = (kind: string, text: string) => eventSentence({kind, who: 'P5', text, round: 2}, {P5: 'local:qwen'});
+  expect(say('joined', 'gateway:local:qwen joins from round 3')).toBe('P5 (local:qwen) joined the competition, from round 3');
+  expect(say('benched', 'sits out from round 3')).toBe('P5 (local:qwen) sits out from round 3');
+  expect(say('unbenched', 'is back from round 4')).toBe('P5 (local:qwen) is back from round 4');
+});
+
 describe('at 340 px with text at 1.3x', () => {
   beforeEach(() => {
     jest.spyOn(Dimensions, 'get').mockReturnValue({width: 340, height: 760, scale: 2.625, fontScale: 1.3});
@@ -714,6 +753,18 @@ describe('at 340 px with text at 1.3x', () => {
       leaderboard: {...full.leaderboard, entries: [{...entries[1], dq: false, score: 9.4, branch: 'compete/a-very-long-competition-slug/p2-with-a-long-label', sha: 'abcdef1'}]}};
     const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
     await check(r, 'finished');
+    await ReactTestRenderer.act(async () => r.unmount());
+  });
+
+  test('the add-competitor sheet and the roster chips fit', async () => {
+    board = {...full, title: LONG, round: 2, live: [{...live[0], round: 2, joined: 2, benched: true}, live[1]]};
+    const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
+    await check(r, 'chips');
+    await press(r, 'More');
+    await press(r, 'Add a competitor');
+    await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+    await flush();
+    await check(r, 'add a competitor');
     await ReactTestRenderer.act(async () => r.unmount());
   });
 

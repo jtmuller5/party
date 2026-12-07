@@ -1,6 +1,7 @@
 import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
-import {AppState, FlatList, Platform, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
-import {MessageSquarePlus} from 'lucide-react-native';
+import {Alert, AppState, FlatList, Platform, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
+import {MessageSquarePlus, UserMinus, UserPlus} from 'lucide-react-native';
+import {toast} from '../components/Toast';
 
 import {errorText} from '../api/client';
 import {CompetitorRound, JudgeProgress, Step, competitionsApi, fmtScore, isLive, pulse, seconds, stateText} from '../api/competitions';
@@ -250,7 +251,27 @@ export default function CompetitorScreen({
       <Header
         title={judge ? [`Judge ${label}`, shown?.model || model].filter(Boolean).join(' · ') : [label, shown?.model || model].filter(Boolean).join(' · ')}
         subtitle={subtitle}
-        actions={<IconAction icon={MessageSquarePlus} label={judge ? 'Message the judge' : `Message ${label}`} onPress={() => setWriting(true)} />}
+        actions={
+          <>
+            {!judge && shown && (
+              <IconAction
+                icon={shown.benched ? UserPlus : UserMinus}
+                label={shown.benched ? 'Bring back' : 'Sit out from next round'}
+                onPress={async () => {
+                  try {
+                    const got = await competitionsApi.bench(projectId, slug, label, !shown.benched);
+                    toast(got.benched ? `${label} sits out from round ${got.from}` : `${label} is back from round ${got.from}`);
+                    seen.current = '';
+                    load();
+                  } catch (e) {
+                    Alert.alert('Party', errorText(e));
+                  }
+                }}
+              />
+            )}
+            <IconAction icon={MessageSquarePlus} label={judge ? 'Message the judge' : `Message ${label}`} onPress={() => setWriting(true)} />
+          </>
+        }
       />
       {rounds.length > 1 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{flexGrow: 0, flexShrink: 0}} contentContainerStyle={{paddingHorizontal: 12, paddingVertical: 8, gap: 8}}>

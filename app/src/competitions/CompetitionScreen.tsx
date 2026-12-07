@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, AppState, Pressable, RefreshControl, ScrollView, Text, TextInput, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {toast} from '../components/Toast';
-import {CirclePlus, EllipsisVertical, FileText, ListChecks, MessageSquarePlus, OctagonPause} from 'lucide-react-native';
+import {CirclePlus, EllipsisVertical, UserPlus, FileText, ListChecks, MessageSquarePlus, OctagonPause} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {
@@ -32,6 +32,7 @@ import CompetitorScreen from './CompetitorScreen';
 import {FeedbackSheet, NotesList, useFeedback} from './Feedback';
 import {PostList, Sort, sortPosts, useBoard} from './Board';
 import {JudgingPanel} from './Judging';
+import {AddCompetitorSheet} from './Roster';
 import {Bar, Section} from './parts';
 
 const EVENTS_SHOWN = 8;
@@ -65,16 +66,18 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   // drew the rubric for a frame while a dismissed menu slid away (2026-12-06).
   const [menu, setMenu] = useState(false);
   const [doc, setDoc] = useState<null | 'brief' | 'rubric'>(null);
+  const [adding, setAdding] = useState(false);
   const shownDoc = useLast(doc);
   const menuTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
     if (menuTimer.current) clearTimeout(menuTimer.current);
   }, []);
   /** Close the menu, then open the brief or rubric once it is gone. */
-  const openDoc = (d: 'brief' | 'rubric') => {
+  const openDoc = (d: 'brief' | 'rubric') => afterMenu(() => setDoc(d));
+  const afterMenu = (f: () => void) => {
     setMenu(false);
     if (menuTimer.current) clearTimeout(menuTimer.current);
-    menuTimer.current = setTimeout(() => setDoc(d), SHEET_CLOSE_MS);
+    menuTimer.current = setTimeout(f, SHEET_CLOSE_MS);
   };
   const [allEvents, setAllEvents] = useState(false);
   const [writing, setWriting] = useState(false);
@@ -330,7 +333,9 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
               {c.status === 'setup' ? 'Not started yet. The board fills in after the first round is judged.' : 'No scores yet. The board fills in after the first judging pass.'}
             </Text>
           ) : (
-            entries.map(e => <EntryRow key={e.label} entry={e} target={c.target} onPress={() => openEntry(e)} />)
+            entries.map(e => (
+              <EntryRow key={e.label} entry={e} target={c.target} onPress={() => openEntry(e)} roster={c.live?.find(x => x.label === e.label)} />
+            ))
           )}
 
           {/* Afterwards, how a round was judged stays one tap away. */}
@@ -450,9 +455,28 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                 onPress={() => act(() => competitionsApi.addRound(projectId, slug))}
               />
             )}
+            {c?.status !== 'setup' && (
+              <SheetRow
+                icon={UserPlus}
+                label="Add a competitor"
+                detail={c?.status === 'done' ? 'Joins when you keep going' : `Joins from round ${(c?.round ?? 0) + 1}`}
+                onPress={() => afterMenu(() => setAdding(true))}
+              />
+            )}
             <SheetRow icon={FileText} label="Brief" detail="The problem the entries solve" onPress={() => openDoc('brief')} />
             <SheetRow icon={ListChecks} label="Rubric" detail="What disqualifies an entry, and how it is scored" onPress={() => openDoc('rubric')} />
       </Sheet>
+      <AddCompetitorSheet
+        open={adding}
+        onClose={() => setAdding(false)}
+        projectId={projectId}
+        slug={slug}
+        joinsFrom={(c?.round ?? 0) + 1}
+        onAdded={label => {
+          toast(`${label} joins from round ${(c?.round ?? 0) + 1}`);
+          load();
+        }}
+      />
       <Sheet open={doc !== null} onClose={() => setDoc(null)} title={shownDoc === 'brief' ? 'Brief' : 'Rubric'}>
         <View style={{paddingHorizontal: 16, paddingBottom: 12}}>
           {(shownDoc === 'brief' ? c?.brief : c?.rubric)?.trim() ? (
@@ -467,7 +491,18 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
 }
 
 /** One ranked entry: rank, label and model, its score out of 10 with a bar, DQ and change. */
-export function EntryRow({entry: e, target, onPress}: {entry: Entry; target: number | null; onPress: () => void}) {
+export function EntryRow({
+  entry: e,
+  target,
+  onPress,
+  roster,
+}: {
+  entry: Entry;
+  target: number | null;
+  onPress: () => void;
+  /** Its place on the roster: benched, or joined late. */
+  roster?: {benched?: boolean; joined?: number | null};
+}) {
   const t = useTheme();
   const delta = fmtDelta(e.delta);
   const lead = e.rank === 1 && !e.dq;
@@ -533,6 +568,7 @@ export function EntryRow({entry: e, target, onPress}: {entry: Entry; target: num
           </Text>
         </View>
         <Bar value={e.dq ? 0 : e.score ?? 0} target={target} dq={e.dq} />
+        <RosterChips benched={roster?.benched} joined={roster?.joined} />
       </View>
     </Pressable>
   );
@@ -635,9 +671,10 @@ export function LiveRow({live: x, running, onPress}: {live: Live; running: boole
             {[x.model, x.kind].filter(Boolean).join(' · ')}
           </Text>
           <Text numberOfLines={1} style={{flexShrink: 0, maxWidth: '50%', marginLeft: 8, color, fontSize: 13, fontWeight: '600'}}>
-            {state}
+            {x.benched ? 'sits out' : state}
           </Text>
         </View>
+        <RosterChips benched={x.benched} joined={x.joined} />
         <Text numberOfLines={1} style={{color: t.faint, fontSize: 12, marginTop: 2}}>
           {[beat, x.selfchecks ? `${x.selfchecks} self-check ${x.selfchecks === 1 ? 'image' : 'images'}` : null].filter(Boolean).join(' · ') ||
             (x.state === 'waiting' ? 'not started' : 'tap for its activity')}
@@ -697,4 +734,23 @@ export function boardEmpty(c: Pick<Competition, 'round' | 'status'>): string {
     ? `from round ${c.round + 1} (a competitor that starts or rebuilds its round ${c.round} build now can post already)`
     : 'as they build';
   return `No posts yet. Competitors post findings and dead ends about the problem ${when}; the judge reviews each post and adds open problems at every scoring pass. Like the ones you rate.`;
+}
+
+/** "joined round 3", "benched": a competitor's place on the roster, when it is not the usual. */
+export function RosterChips({benched, joined}: {benched?: boolean; joined?: number | null}) {
+  const t = useTheme();
+  if (!benched && !joined) return null;
+  const chip = (text: string, color: string) => (
+    <View key={text} style={{borderRadius: 6, borderWidth: 1, borderColor: color, paddingHorizontal: 6, paddingVertical: 1}}>
+      <Text numberOfLines={1} style={{color, fontSize: 11, fontWeight: '700'}}>
+        {text}
+      </Text>
+    </View>
+  );
+  return (
+    <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4}}>
+      {!!joined && chip(`joined round ${joined}`, t.accent)}
+      {!!benched && chip('benched', t.warn)}
+    </View>
+  );
 }

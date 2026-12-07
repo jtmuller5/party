@@ -26,7 +26,7 @@ export type CompetitionSummary = {
 
 export type Runner = {alive: boolean; pid: number | null; stopping: boolean};
 
-export type ModelChoice = {kind: 'claude' | 'gateway'; model: string; label: string};
+export type ModelChoice = {kind: 'claude' | 'gateway'; model: string; label: string; context?: number | null};
 export type CompetitionOptions = {
   competitors: ModelChoice[];
   judges: {model: string; label: string}[];
@@ -84,6 +84,9 @@ export type Live = {
   /** When its agent.log last changed (epoch seconds). */
   active_at: number | null;
   selfchecks: number;
+  benched?: boolean;
+  /** Added late: the round it joined from. */
+  joined?: number | null;
 };
 
 export type Step = {
@@ -112,6 +115,8 @@ export type Activity = {
 
 /** One competitor in one round: what it is doing, its self-checks, and its verdict once judged. */
 export type CompetitorRound = {
+  benched?: boolean;
+  joined?: number | null;
   round: number;
   label: string;
   model: string;
@@ -261,6 +266,14 @@ export const competitionsApi = {
     call<{slug: string; setup_chat: string | null}>('POST', `/projects/${enc(projectId)}/competitions`, body),
   start: (projectId: string, slug: string) => call<{started: boolean; pid: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start`),
   stop: (projectId: string, slug: string) => call<{stopping: boolean}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/stop`),
+  addCompetitor: (projectId: string, slug: string, body: {model: string; lean?: boolean}) =>
+    call<{label: string; joins: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/roster`, body),
+  bench: (projectId: string, slug: string, label: string, benched: boolean) =>
+    call<{label: string; benched: boolean; from: number | null}>(
+      'PATCH',
+      `/projects/${enc(projectId)}/competitions/${enc(slug)}/roster/${enc(label)}`,
+      {benched},
+    ),
   keepGoing: (projectId: string, slug: string, rounds: number) =>
     call<{started: boolean; pid: number; max_rounds: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/keep-going`, {rounds}),
   shipWinner: (projectId: string, slug: string) =>
@@ -392,6 +405,18 @@ export function eventSentence(e: CompetitionEvent, models: Record<string, string
       return m
         ? `The last round is done. Best entry: ${who(m[1], models)} with ${parseFloat(m[2])} / 10`
         : 'The last round is done';
+    }
+    case 'joined': {
+      const r = text.match(/round (\d+)/);
+      return r ? `${me} joined the competition, from round ${r[1]}` : `${me} joined the competition`;
+    }
+    case 'benched': {
+      const r = text.match(/round (\d+)/);
+      return r ? `${me} sits out from round ${r[1]}` : `${me} sits out`;
+    }
+    case 'unbenched': {
+      const r = text.match(/round (\d+)/);
+      return r ? `${me} is back from round ${r[1]}` : `${me} is back`;
     }
     case 'resumed':
       return `${me} hit an error and was restarted: ${text.replace(/^after an error:\s*/i, '')}`;
