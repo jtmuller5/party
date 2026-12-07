@@ -738,7 +738,12 @@ export function EntryRow({
   );
 }
 
-/** Each label's score round by round, ranked as the board is: a small bar per round. */
+/**
+ * Each label's score round by round, ranked as the board is: a small bar per round. The
+ * model sits under the label on the left, so every row is one height (2026-12-07); a round
+ * whose model changed marks its score with ↻. A round started from best ball says whose
+ * entry under its number.
+ */
 function History({c}: {c: Competition}) {
   const t = useTheme();
   const history = c.leaderboard?.history ?? [];
@@ -747,49 +752,73 @@ function History({c}: {c: Competition}) {
   const order = (c.leaderboard?.entries ?? []).map(e => e.label);
   const labels = [...new Set([...order, ...history.map(h => h.label)])];
   const score = (label: string, r: number) => history.find(h => h.label === label && h.round === r);
+  const modelBefore = (label: string, r: number) =>
+    [...history].filter(h => h.label === label && h.round < r && h.model).sort((a, b) => b.round - a.round)[0]?.model;
   /** Its model differs from the round before: the model was changed. */
   const changed = (label: string, r: number) => {
     const now = score(label, r)?.model;
-    const before = [...history].filter(h => h.label === label && h.round < r && h.model).sort((a, b) => b.round - a.round)[0]?.model;
+    const before = modelBefore(label, r);
     return !!now && !!before && now !== before;
   };
+  const bestBall = new Map<number, string>();
+  for (const e of c.events ?? []) if (e.kind === 'best_ball' && e.round && e.who) bestBall.set(e.round, e.who);
   return (
     <View style={{paddingHorizontal: 4, marginTop: 10}}>
       <Section text="Score by round" />
-      <View style={{flexDirection: 'row', marginBottom: 4}}>
-        <View style={{width: 48}} />
+      <View style={{flexDirection: 'row', alignItems: 'flex-end', marginBottom: 4}}>
+        <View style={{width: LABEL_W}} />
         {rounds.map(r => (
-          <Text key={r} numberOfLines={1} style={{flex: 1, color: t.faint, fontSize: 11, textAlign: 'center'}}>
-            {`R${r}`}
-          </Text>
+          <View key={r} style={{flex: 1, alignItems: 'center'}} accessible accessibilityLabel={bestBall.has(r) ? `Round ${r}, started from ${bestBall.get(r)}'s entry` : `Round ${r}`}>
+            {bestBall.has(r) && (
+              <Text numberOfLines={1} style={{color: t.accent, fontSize: 10}}>
+                {`from ${bestBall.get(r)}`}
+              </Text>
+            )}
+            <Text numberOfLines={1} style={{color: bestBall.has(r) ? t.accent : t.faint, fontSize: 11}}>
+              {`R${r}`}
+            </Text>
+          </View>
         ))}
       </View>
-      {labels.map(label => (
-        <View key={label} style={{flexDirection: 'row', alignItems: 'center', paddingVertical: 4}}>
-          <Text numberOfLines={1} style={{width: 48, color: t.text, fontSize: 13, fontWeight: '600'}}>
-            {label}
-          </Text>
-          {rounds.map(r => {
-            const h = score(label, r);
-            return (
-              <View key={r} style={{flex: 1, paddingHorizontal: 4}}>
-                <Text numberOfLines={1} style={{color: h?.dq ? t.error : h ? t.text : t.faint, fontSize: 12, textAlign: 'center'}}>
-                  {!h ? '–' : h.dq ? 'DQ' : fmtScore(h.score)}
+      {labels.map(label => {
+        const model = modelBefore(label, Infinity);
+        return (
+          <View key={label} style={{flexDirection: 'row', alignItems: 'center', paddingVertical: 4}}>
+            <View style={{width: LABEL_W}}>
+              <Text numberOfLines={1} style={{color: t.text, fontSize: 13, fontWeight: '600'}}>
+                {label}
+              </Text>
+              {!!model && (
+                <Text numberOfLines={1} style={{color: t.faint, fontSize: 10}}>
+                  {model}
                 </Text>
-                {!!h?.model && (
-                  <Text numberOfLines={1} style={{color: changed(label, r) ? t.accent : t.faint, fontSize: 10, textAlign: 'center'}}>
-                    {changed(label, r) ? `↻ ${h.model}` : h.model}
+              )}
+            </View>
+            {rounds.map(r => {
+              const h = score(label, r);
+              const moved = changed(label, r);
+              return (
+                <View
+                  key={r}
+                  style={{flex: 1, paddingHorizontal: 4}}
+                  accessible
+                  accessibilityLabel={`${label} round ${r}: ${!h ? 'no entry' : h.dq ? 'disqualified' : fmtScore(h.score)}${moved ? `, now ${h?.model}` : ''}`}>
+                  <Text numberOfLines={1} style={{color: h?.dq ? t.error : h ? t.text : t.faint, fontSize: 12, textAlign: 'center'}}>
+                    {moved && <Text style={{color: t.accent}}>{'↻ '}</Text>}
+                    {!h ? '–' : h.dq ? 'DQ' : fmtScore(h.score)}
                   </Text>
-                )}
-                <Bar value={h && !h.dq ? h.score : 0} target={c.target} />
-              </View>
-            );
-          })}
-        </View>
-      ))}
+                  <Bar value={h && !h.dq ? h.score : 0} target={c.target} />
+                </View>
+              );
+            })}
+          </View>
+        );
+      })}
     </View>
   );
 }
+
+const LABEL_W = 76;
 
 /** One event as a sentence, its time small at the right. */
 function EventRow({event: e, models}: {event: CompetitionEvent; models: Record<string, string>}) {

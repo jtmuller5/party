@@ -753,12 +753,18 @@ test('competition settings, best ball by hand with undo, and model changes in th
   board = {...full, spec: {timeout_min: 60, start_from: 'P1'},
     leaderboard: {...full.leaderboard, history: [
       {round: 1, label: 'P1', score: 7.9, model: 'opus'}, {round: 2, label: 'P1', score: 8.6, model: 'sonnet'},
-      {round: 1, label: 'P2-with-a-long-label', score: 6, model: 'local'}, {round: 2, label: 'P2-with-a-long-label', score: 0, dq: true, model: 'local'}]}};
+      {round: 1, label: 'P2-with-a-long-label', score: 6, model: 'local'}, {round: 2, label: 'P2-with-a-long-label', score: 0, dq: true, model: 'local'}]},
+    events: [...(full.events ?? []), {round: 2, kind: 'best_ball', who: 'P1', text: "everyone starts round 2 from P1's entry (7.9)"}]};
   const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
   let s = texts(r);
   expect(s).toContain('Next round starts everyone from P1 (opus): the others');
-  expect(s).toContain('↻ sonnet');
-  expect(s).not.toContain('↻ local');
+  // The model under the label, a change marked on its round, best ball under the round's number.
+  const labelled = (l: string) => r.root.findAll(n => n.props.accessibilityLabel === l).length > 0;
+  expect(labelled('P1 round 2: 8.6, now sonnet')).toBe(true);
+  expect(labelled('P1 round 1: 7.9')).toBe(true);
+  expect(labelled('P2-with-a-long-label round 2: disqualified')).toBe(true);
+  expect(labelled("Round 2, started from P1's entry")).toBe(true);
+  expect(s).toContain('from P1');
   await press(r, 'Undo');
   expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/start-from', method: 'DELETE', body: undefined});
   await press(r, 'More');
