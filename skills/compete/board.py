@@ -129,13 +129,15 @@ class Board:
 
     def contribution(self, labels):
         """Confirmed uses of each label's posts by OTHER competitors, all rounds so far."""
-        authors = {p["id"]: p["author"] for p in self.posts()}
+        posts = {p["id"]: p for p in self.posts()}
+        authors = {i: p["author"] for i, p in posts.items()}
         n = {l: 0 for l in labels}
         seen = set()
         for c in self.credits():
             a = authors.get(c["post"])
             key = (c["post"], c["by"])
-            if c["kind"] == "confirmed" and a in n and c["by"] != a and key not in seen:
+            shared = c["post"] in posts and int(c.get("round", 0)) > int(posts[c["post"]]["round"])
+            if c["kind"] == "confirmed" and a in n and c["by"] != a and key not in seen and shared:
                 seen.add(key)
                 n[a] += 1
         return n
@@ -169,6 +171,8 @@ def main():
     elif o.op == "used":
         if any(p["id"] == o.post and p["author"] == o.who for p in b.posts()):
             raise SystemExit("you cannot credit your own post")
+        if o.post not in {p["id"] for p in b.visible_before(b.current_round())}:
+            raise SystemExit("that post is not on the board yet: only posts from earlier rounds count")
         b.credit(o.post, o.who, "used", o.how)
         print("credited; the judge confirms it against your diff")
     else:

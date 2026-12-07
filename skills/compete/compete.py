@@ -276,8 +276,10 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
         "rubric (`finding`), and things you tried that failed and why (`dead_end`). No code, "
         "no description of your own approach: the judge removes or rewrites posts that give a "
         "solution away. The others see your posts from the next round. If a post here helps "
-        "you, say so: the judge confirms it against your diff, and confirmed uses of a "
-        f"competitor's posts by others score its {CONTRIBUTION} axis. Up to 5 posts a round.\n\n"
+        "you, say so: the judge confirms it against your diff (and spots uses you don't claim), "
+        f"and confirmed uses of a competitor's posts by others score its {CONTRIBUTION} axis. "
+        "Read the board only through the list below or the `list` command: reading board.jsonl "
+        "directly for posts not yet shared is against the rules. Up to 5 posts a round.\n\n"
         f"    {cli} post --as {label} --kind finding \"...\"\n"
         f"    {cli} post --as {label} --kind dead_end \"...\"\n"
         f"    {cli} used --as {label} <post id> \"how it helped\"\n\n"
@@ -311,8 +313,15 @@ def judge_board(c, rnd):
         out.append("Moderate these new posts: keep, rewrite (keep the fact, drop any solution "
                    "detail) or remove (no value, or a solution):\n"
                    + "\n".join(f"- [{p['id']}] {p['kind']} by {p['author']}: {p['text']}" for p in pending))
+    readable = [p for p in bd.visible_before(rnd) if not p["author"].startswith("judge")]
+    if readable:
+        out.append("Competitors could read these posts this round. Crediting a rival costs a "
+                   "competitor points, so do not wait for claims: for each entry, find the posts "
+                   "whose fact its diff clearly acts on, and list them in confirmed_uses. Only a "
+                   "clear, specific use counts, never a vague resemblance:\n" + "\n".join(
+                       f"- [{p['id']}] {p['kind']} by {p['author']}: {p['text']}" for p in readable))
     if claims:
-        out.append("Competitors say they used these posts this round. Confirm a claim only if the "
+        out.append("Competitors also say they used these posts. Confirm a claim only if the "
                    "entry's diff really shows it:\n" + "\n".join(
                        f"- {x['by']} used [{x['post']}] ({ids[x['post']]['text'][:200]}): {x['how']}" for x in claims))
     out.append("Also post up to 3 open problems: what no entry gets right yet, stated as the "
