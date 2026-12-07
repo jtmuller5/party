@@ -218,6 +218,25 @@ def run_agent(argv, env, cwd, log, timeout, append=False, bail=None):
     return result, session, error, timed_out, bailed
 
 
+HARNESS_LOCK = pathlib.Path(os.environ.get("COMPETE_HARNESS_LOCK", "~/.cache/compete/harness.lock")).expanduser()
+CRASH_SIGNS = ("Target crashed", "Page crashed", "Browser closed", "out of memory", "Killed")
+
+
+def run_harness(cmd, cwd):
+    """Run the harness one at a time across every competition on this machine (a browser per
+    entry at once ran the machine out of memory), and once more if it crashed rather than failed."""
+    import fcntl
+    HARNESS_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    with open(HARNESS_LOCK, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for attempt in range(2):
+            h = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=1800)
+            if h.returncode == 0 or not any(x in h.stdout + h.stderr for x in CRASH_SIGNS):
+                return h
+            time.sleep(20)
+        return h
+
+
 # -- prompts -------------------------------------------------------------------
 
 def feedback(c, to):
@@ -514,7 +533,7 @@ def compete_round(c, s, rnd):
         c.event(rnd, "submitted", label, f"{sha}" + (" (no new commits)" if git(wt, "rev-parse", "HEAD") == before else ""))
         port = 18700 + rnd * 10 + i
         cmd = s["harness"].format(worktree=wt, out=out / "evidence", port=port)
-        h = subprocess.run(cmd, shell=True, cwd=c.project, capture_output=True, text=True, timeout=1800)
+        h = run_harness(cmd, c.project)
         (out / "harness.log").write_text(f"$ {cmd}\nexit {h.returncode}\n{h.stdout}\n{h.stderr}")
         c.event(rnd, "harness", label, f"exit {h.returncode}")
         return {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
