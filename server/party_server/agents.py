@@ -196,17 +196,56 @@ def _alive_here(claude_dir: str) -> Optional[set]:
     return alive
 
 
+ARCHIVED_MARK = "archived from another device or app"
+_archived_seen: dict[str, tuple[float, bool]] = {}  # transcript path -> (mtime, archived)
+
+
+def _archived(claude_dir: str, cwd: str, session_id: str) -> bool:
+    """Whether a Remote Control session was archived in the Claude app and nothing has
+    happened in it since. Archiving does not stop the process on this machine, so it still
+    counts as alive (2026-12-07: "the chat that says it's waiting on me has been archived");
+    its transcript, though, ends with "Remote Control disconnected — this session was ended
+    or archived from another device or app (code 4090)"."""
+    if not cwd:
+        return False
+    slug = "".join(ch if ch.isalnum() else "-" for ch in cwd)
+    path = Path(claude_dir or os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude").expanduser() / "projects" / slug / f"{session_id}.jsonl"
+    try:
+        mtime = path.stat().st_mtime
+        if (cached := _archived_seen.get(str(path))) and cached[0] == mtime:
+            return cached[1]
+        with path.open("rb") as f:
+            f.seek(max(0, path.stat().st_size - 65536))
+            tail = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return False
+    archived = False
+    # The last message in the conversation decides; bookkeeping lines don't count.
+    for line in reversed(tail):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if entry.get("type") in ("user", "assistant", "system"):
+            archived = entry.get("type") == "system" and ARCHIVED_MARK in str(entry.get("content", ""))
+            break
+    _archived_seen[str(path)] = (mtime, archived)
+    return archived
+
+
 def end_gone(app: Party, conn, rows: list, now: float) -> set:
     """Mark as ended the sessions on this machine whose process is gone. A session killed,
     or closed from the Claude app, sends no SessionEnd hook, so it stayed listed for three
     days (2026-12-03: "a bunch of sessions, but all these sessions are archived"). A
-    hook from it later brings it back, as for any ended session."""
+    session archived in the Claude app whose process lives on is ended too. A hook from
+    it later brings it back, as for any ended session."""
     alive = _alive_here(app.config.claude_dir)
     if alive is None:
         return set()
     gone = {r["session_id"] for r in rows
             if r["status"] != "ended" and r["machine"] == app.config.machine
-            and now - r["seen_at"] > GONE_AFTER and r["session_id"] not in alive}
+            and now - r["seen_at"] > GONE_AFTER
+            and (r["session_id"] not in alive or _archived(app.config.claude_dir, r["cwd"], r["session_id"]))}
     for sid in gone:
         conn.execute("UPDATE agents SET status = 'ended', ended_at = ? WHERE session_id = ?", (now, sid))
     return gone

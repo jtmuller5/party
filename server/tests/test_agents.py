@@ -163,3 +163,27 @@ def test_a_session_whose_process_is_gone_is_ended(client, env, project):
     conn.commit()
     shown = {a["session_id"] for a in client.get("/agents").json()["agents"]}
     assert shown == {"alive", "fresh", "elsewhere"}
+
+
+def test_a_session_archived_in_the_claude_app_is_ended_though_its_process_lives(client, env, project):
+    """Archiving a Remote Control session leaves its process running; its transcript says."""
+    import json
+    import os
+    claude = env.tmp / "claude"
+    (claude / "sessions").mkdir(parents=True)
+    cwd = str(env.project_dir)
+    slug = "".join(ch if ch.isalnum() else "-" for ch in cwd)
+    (claude / "projects" / slug).mkdir(parents=True)
+    note = {"type": "system", "content": "Remote Control disconnected — this session was ended or archived from another device or app (code 4090)"}
+    lines = {"archived": [{"type": "assistant"}, note, {"type": "bridge-session"}],
+             "resumed": [note, {"type": "user"}], "working": [{"type": "assistant"}]}
+    for n, sid in enumerate(lines):
+        (claude / "sessions" / f"{os.getpid() if n == 0 else os.getppid() if n == 1 else 1}.json").write_text(json.dumps({"sessionId": sid}))
+        (claude / "projects" / slug / f"{sid}.jsonl").write_text("\n".join(json.dumps(x) for x in lines[sid]) + "\n")
+        client.post("/agents/hook", json={"session_id": sid, "hook_event_name": "Notification", "cwd": cwd,
+                                          "machine": "testbox", "message": "Claude is waiting for your input"})
+    conn = sqlite3.connect(env.db)
+    conn.execute("UPDATE agents SET seen_at = seen_at - 600")
+    conn.commit()
+    shown = {a["session_id"] for a in client.get("/agents").json()["agents"]}
+    assert shown == {"resumed", "working"}
