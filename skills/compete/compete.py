@@ -53,6 +53,17 @@ class Comp:
             tmp.write_text(yaml.safe_dump(s, sort_keys=False, allow_unicode=True))
             tmp.replace(self.dir / "competition.yaml")
 
+    def unset(self, key):
+        """Take a key out of competition.yaml (a one-shot setting once it is used)."""
+        with LOCK:
+            s = self.spec()
+            if key in s:
+                s.pop(key)
+                s["updated"] = now()
+                tmp = self.dir / "competition.yaml.tmp"
+                tmp.write_text(yaml.safe_dump(s, sort_keys=False, allow_unicode=True))
+                tmp.replace(self.dir / "competition.yaml")
+
     def event(self, rnd, kind, who, text):
         line = json.dumps({"ts": now(), "round": rnd, "kind": kind, "who": who, "text": text})
         with LOCK, open(self.dir / "events.jsonl", "a") as f:
@@ -190,7 +201,7 @@ def feedback(c, to):
     return "\n".join(lines)
 
 
-def competitor_prompt(c, s, label, rnd, wt, out, who=None):
+def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
     who = who or {}
     b = c.board()
     mine = next((e for e in b["entries"] if e["label"] == label), None)
@@ -218,6 +229,8 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None):
         parts.append("Judges' nudges (act on every one):\n" + "\n".join(f"- {n}" for n in mine.get("nudges", [])))
     if others:
         parts.append("\n## The rest of the board\n" + "\n".join(others))
+    if bb:
+        parts.append(best_ball_note(bb, label))
     bd = Board(c.dir)
     cli = f"python3 {pathlib.Path(__file__).resolve().parent / 'board.py'} {c.dir}"
     seen = bd.render(bd.visible_before(rnd))
@@ -328,12 +341,89 @@ def rubric_weights(c):
 
 # -- a round -------------------------------------------------------------------
 
+# -- best ball ------------------------------------------------------------------
+
+def own_tag(c, label, rnd):
+    return f"compete/{c.slug}/{label.lower()}/r{rnd}-own"
+
+
+def best_ball(c, s, rnd, roster):
+    """Before a round's builds: start every other active competitor from one entry's code.
+
+    The source is `start_from` (a one-shot choice, removed once used), else with
+    `best_ball: true` the top entry of the last leaderboard not disqualified. Each other
+    competitor's head is tagged `compete/<slug>/<label>/r<N>-own` (stray changes committed
+    first), then its worktree is reset to the source branch's head. Applied once per round,
+    before anyone builds: `rounds/<n>/best_ball.json` records it, so a restart reuses it.
+    Returns that record, or None.
+    """
+    rdir = c.dir / "rounds" / str(rnd)
+    mark = rdir / "best_ball.json"
+    if mark.exists():
+        return json.loads(mark.read_text())
+    if rdir.exists() and any((rdir / w["label"] / "agent.log").exists() for w in s["roster"]):
+        return None  # builds already began: never reset work mid-round
+    labels = [w["label"] for w in roster]
+    board = c.board()
+    entries = board.get("entries", [])
+    source, manual = s.get("start_from"), True
+    if source not in labels:
+        source, manual = None, False
+        if s.get("best_ball"):
+            top = next((e for e in entries if not e.get("dq")), None)
+            source = top["label"] if top and top["label"] in labels else None
+    if not source:
+        return None
+    br = c.branch(source)
+    if subprocess.run(["git", "-C", c.project, "rev-parse", "--verify", br], capture_output=True).returncode:
+        return None  # it has no branch yet (round 1): nothing to start from
+    sha = git(c.project, "rev-parse", br)
+    entry = next((e for e in entries if e["label"] == source), {})
+    tags = {}
+    for w in roster:
+        label = w["label"]
+        if label == source:
+            continue
+        wt = c.ensure_worktree(label, s.get("base", "main"))
+        if git(wt, "status", "--porcelain"):
+            git(wt, "add", "-A")
+            git(wt, "commit", "-qm", f"compete {c.slug} {label}: kept before round {rnd} started from {source}")
+        tag = own_tag(c, label, rnd)
+        if subprocess.run(["git", "-C", wt, "rev-parse", "--verify", f"refs/tags/{tag}"], capture_output=True).returncode:
+            git(wt, "tag", tag, "HEAD")
+        git(wt, "reset", "-q", "--hard", sha)
+        tags[label] = tag
+    rec = {"round": rnd, "source": source, "manual": manual, "sha": sha, "score": entry.get("score"),
+           "summary": entry.get("summary", ""), "tags": tags}
+    rdir.mkdir(parents=True, exist_ok=True)
+    mark.write_text(json.dumps(rec, indent=1))
+    if manual:
+        c.unset("start_from")
+    score = f" ({entry['score']:.1f})" if isinstance(entry.get("score"), (int, float)) else ""
+    c.event(rnd, "best_ball", source, f"everyone starts round {rnd} from {source}'s entry{score}")
+    return rec
+
+
+def best_ball_note(bb, label):
+    """The prompt's section about this round's common start."""
+    if not bb:
+        return ""
+    if label == bb["source"]:
+        return ("\n## Best ball\nYour entry is the starting point for everyone this round; stay ahead.")
+    score = f", which scored {bb['score']:.1f}" if isinstance(bb.get("score"), (int, float)) else ""
+    summary = f" (the judge's summary: {bb['summary']})" if bb.get("summary") else ""
+    return (f"\n## Best ball\nThis round every competitor starts from {bb['source']}'s entry{score}{summary}. "
+            f"Your branch now holds that code; your own previous version is tagged {bb['tags'].get(label, '')}. "
+            "Improve on it: fix what the judges' nudges say, and take it further than the others will.")
+
+
 def compete_round(c, s, rnd):
     rdir = c.dir / "rounds" / str(rnd)
     # A benched competitor sits this round out; its earlier rounds stay on the board.
     roster = [w for w in s["roster"] if not w.get("benched")]
     if not roster:
         raise RuntimeError("every competitor is benched: bring one back")
+    bb = best_ball(c, s, rnd, roster)
     timeout = int(s.get("timeout_min", 60)) * 60
 
     def one(i, who):
@@ -349,7 +439,7 @@ def compete_round(c, s, rnd):
         before = git(wt, "rev-parse", "HEAD")
         c.event(rnd, "start", label, f"{who['kind']}:{who['model']} building")
         app = f"compete-{c.slug}-{label.lower()}"
-        argv, env = claude_cmd(competitor_prompt(c, s, label, rnd, wt, out, who), who["model"], who["kind"],
+        argv, env = claude_cmd(competitor_prompt(c, s, label, rnd, wt, out, who, bb), who["model"], who["kind"],
                                app, wt, add_dirs=[out, c.dir], max_output=who.get("max_output"), lean=bool(who.get("lean")), context=who.get("context"))
         deadline = time.time() + timeout
         res, session, error, timed_out = run_agent(argv, env, wt, out / "agent.log", timeout)
@@ -460,7 +550,9 @@ def compete_round(c, s, rnd):
                      "branch": e["branch"], "sha": e["sha"], "evidence": ev})
         (pathlib.Path(e["dir"]) / "judge.json").write_text(json.dumps(rows[-1], indent=1))
     rows.sort(key=lambda r: -r["score"])
-    hist = board.get("history", []) + [{"round": rnd, "label": r["label"], "score": r["score"], "dq": r["dq"]}
+    # Which model produced each round's score: a competitor's model can change between rounds.
+    hist = board.get("history", []) + [{"round": rnd, "label": r["label"], "score": r["score"], "dq": r["dq"],
+                                        "model": r["model"], "kind": r["kind"]}
                                        for r in rows]
     c.write_board({"round": rnd, "updated": now(), "target": s["target"], "entries": rows, "history": hist})
     for r in rows:

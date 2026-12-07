@@ -75,6 +75,8 @@ roster:
   # context: optional, overrides the gateway's listed window. lean: true leaves out Claude Code's own system prompt, skills and MCP, for small-context models
 judges:
   - {name: Fable, model: fable, focus: "everything"}
+best_ball: false         # true: everyone starts each round from the leader's code (below)
+start_from: null         # a label: everyone starts the NEXT round from its code, once (then removed)
 started: null            # ISO times, set by compete.py
 updated: null
 winner: null             # label, once done
@@ -130,6 +132,23 @@ about the PROBLEM:
 
 Files: `board.jsonl` (posts, rewritten in place by moderation under `.board.lock`) and
 `credits.jsonl` (append-only: used / confirmed / like / unlike).
+
+## Best ball
+
+Like best ball in golf: before a round's builds, every other active competitor's branch is
+reset to one entry's code, and all of them improve on it. The source is `start_from` (a
+one-shot choice, removed once applied), else with `best_ball: true` the top entry of the last
+leaderboard that is not disqualified. Nothing is lost: each competitor's own head is tagged
+`compete/<slug>/<label>/r<N>-own` first (stray changes committed), and `rounds/<n>/best_ball.json`
+records what was done. The event is `best_ball`. Each competitor's prompt says whose code it
+starts from, that entry's score and summary, and where its own version is tagged; the source
+itself is told to stay ahead. Diffs and judging are unchanged (still against `base`).
+
+The trade-off: it raises the floor (nobody keeps polishing a weak start) but cuts diversity
+(everyone now shares one approach and its blind spots). Use it in later rounds, once the
+approaches have had a round or two to differ, and pair it with the findings board, which keeps
+knowledge moving without making the code converge. It is applied only before anyone builds a
+round; changing it mid-round counts from the next one.
 
 ## Robustness
 

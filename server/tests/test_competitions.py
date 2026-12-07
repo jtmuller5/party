@@ -691,7 +691,8 @@ def test_duplicate_labels_are_refused(client, project, env):
 def test_benching_sits_one_out_and_back(client, project, env):
     d = _with_sample(env)
     url = f"/projects/{project['id']}/competitions/sample/roster"
-    assert client.patch(f"{url}/P3", json={"benched": True}).json() == {"label": "P3", "benched": True, "from": 3}
+    got = client.patch(f"{url}/P3", json={"benched": True}).json()
+    assert (got["label"], got["benched"], got["from"]) == ("P3", True, 3)
     spec = _yaml.safe_load((d / "competition.yaml").read_text())
     assert spec["roster"][2]["benched"] is True
     assert client.patch(f"{url}/P2", json={"benched": True}).status_code == 409    # two must keep playing
@@ -724,3 +725,57 @@ def test_the_runner_skips_benched_competitors(tmp_path):
     else:
         raise AssertionError("an all-benched round should refuse to run")
     assert "if not w.get(\"benched\")" in src.read_text()
+
+
+
+# --- Competitor config, competition settings, best ball by hand ---------------------------
+
+def test_a_competitor_changes_model_from_the_next_round(client, project, env, monkeypatch):
+    d = _with_sample(env)
+    monkeypatch.setattr(cc, "_gateway_models", lambda g: [{"id": "local:qwen", "kind": "openai", "context": 131072, "max_output": 8000}])
+    url = f"/projects/{project['id']}/competitions/sample/roster/P2"
+    got = client.patch(url, json={"model": "claude:sonnet"}).json()
+    assert got["changes"] == ["model local → claude:sonnet"] and got["from"] == 3
+    assert got["entry"] == {"label": "P2", "kind": "claude", "model": "sonnet"}
+    got = client.patch(url, json={"model": "local:qwen", "lean": True, "max_output": 16000}).json()
+    assert got["entry"] == {"label": "P2", "kind": "gateway", "model": "local:qwen", "context": 131072, "max_output": 16000, "lean": True}
+    assert got["changes"] == ["model claude:sonnet → local:qwen", "max output 8000 → 16000", "lean on"]
+    assert client.patch(url, json={"context": 10}).status_code == 400
+    assert client.patch(url, json={"lean": True}).json()["changes"] == []            # nothing new
+    texts = [json.loads(l)["text"] for l in (d / "events.jsonl").read_text().splitlines() if '"config"' in l]
+    assert texts == ["model local → claude:sonnet from round 3",
+                     "model claude:sonnet → local:qwen; max output 8000 → 16000; lean on from round 3"]
+    # The board still knows P2's earlier rounds; the live row shows its model now.
+    live = {x["label"]: x for x in client.get(f"/projects/{project['id']}/competitions/sample").json()["live"]}
+    assert live["P2"]["model"] == "local:qwen"
+
+
+def test_competition_settings_apply_from_the_next_round(client, project, env):
+    d = _with_sample(env)
+    url = f"/projects/{project['id']}/competitions/sample"
+    got = client.patch(url, json={"timeout_min": 90, "target": 8.5, "max_rounds": 4, "best_ball": True}).json()
+    assert got["changes"] == ["minutes per round 60 → 90", "target 9.0 → 8.5", "rounds 3 → 4", "best ball on"]
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    assert (spec["timeout_min"], spec["target"], spec["max_rounds"], spec["best_ball"]) == (90, 8.5, 4, True)
+    assert client.patch(url, json={"timeout_min": 5}).status_code == 400
+    assert client.patch(url, json={"timeout_min": 241}).status_code == 400
+    assert client.patch(url, json={"target": 11}).status_code == 400
+    assert client.patch(url, json={"max_rounds": 1}).status_code == 400          # 2 played already
+    assert client.patch(url, json={"best_ball": False}).json()["changes"] == ["best ball off"]
+    assert "best_ball" not in _yaml.safe_load((d / "competition.yaml").read_text())
+
+
+def test_everyone_can_start_next_round_from_one_entry(client, project, env):
+    d = _with_sample(env)
+    url = f"/projects/{project['id']}/competitions/sample/start-from"
+    assert client.post(url, json={"label": "P2"}).json() == {"start_from": "P2", "round": 3}
+    assert _yaml.safe_load((d / "competition.yaml").read_text())["start_from"] == "P2"
+    assert client.get(f"/projects/{project['id']}/competitions/sample").json()["spec"]["start_from"] == "P2"
+    assert client.post(url, json={"label": "P9"}).status_code == 400
+    assert client.delete(url).json() == {"start_from": None}
+    assert "start_from" not in _yaml.safe_load((d / "competition.yaml").read_text())
+
+
+def test_a_new_competition_can_play_best_ball(client, project, env):
+    slug = _create(client, project, best_ball=True).json()["slug"]
+    assert _yaml.safe_load((_comps(env) / slug / "competition.yaml").read_text())["best_ball"] is True

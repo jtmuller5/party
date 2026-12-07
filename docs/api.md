@@ -291,7 +291,7 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   alias: opus, sonnet, fable, haiku); every local or role model on the server's gateway runs
   through it (`kind: gateway`, the gateway's id). Judges are Claude only.
 - `POST /projects/{id}/competitions` `{"title", "build", "judge_by", "competitors": [{"kind",
-  "model"}] (2–4), "judge", "rounds", "target", "minutes"}` → `{"slug", "setup_chat"}`.
+  "model"}] (2–4), "judge", "rounds", "target", "minutes", "best_ball"?}` → `{"slug", "setup_chat"}`.
   Scaffolds `.party/competitions/<slug>/` (as `compete.py init` does) with the spec filled in
   and `status: setup`, writes `build` and `judge_by` into `brief.md` and `rubric.md` as
   drafts, and starts a chat in the project that finishes the setup with the compete skill
@@ -314,10 +314,24 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   are the defaults. `lean` (a small context window) defaults to on for a gateway model of 64k
   or less. A `joined` event says from which round. 409 at 8 competitors or with duplicate
   labels in the yaml; 400 for an unknown model.
-- `PATCH /projects/{id}/competitions/{slug}/roster/{label}` `{"benched": true|false}` →
-  `{"label", "benched", "from"}`: sit a competitor out from the next round, or bring it back
-  (`benched` / `unbenched` events). Its earlier rounds stay on the board. 409 if fewer than
-  two would keep playing.
+- `PATCH /projects/{id}/competitions/{slug}/roster/{label}` `{"model"?, "lean"?, "context"?,
+  "max_output"?, "benched"?}` → `{"label", "benched", "from", "changes", "entry"}`: change a
+  competitor from the next round. A new model keeps the label, branch and history and carries
+  on from the branch as it stands (a gateway model brings its listed limits; `context` and
+  `max_output` apply to gateway models only, 1024–2000000). `benched` sits it out or brings it
+  back. Events: `config` listing what changed ("model local → claude:sonnet from round 4"),
+  `benched` / `unbenched`. 409 if fewer than two would keep playing.
+- `PATCH /projects/{id}/competitions/{slug}` `{"timeout_min"?, "target"?, "max_rounds"?,
+  "best_ball"?}` → `{"changes", ...}`: settings from the next round. Minutes 10–240, target
+  1–10, rounds from those played to 50. A `settings` event lists what changed.
+- `POST /projects/{id}/competitions/{slug}/start-from` `{"label"}` → `{"start_from", "round"}`
+  and `DELETE …/start-from`: best ball by hand. Before its next round's builds the runner
+  resets every other playing competitor to that entry's code (each one's own head tagged
+  `compete/<slug>/<label>/r<N>-own` first) and removes `start_from`. With `best_ball: true`
+  in the yaml it does that every round, from the leader. Event `best_ball`; the record is
+  `rounds/<n>/best_ball.json`. See the compete skill's SKILL.md.
+- `history` rows on the leaderboard carry each round's `model` and `kind` (rounds judged
+  since 2026-12-07), so a model change shows where it happened.
 - `live` rows and a competitor's round carry `benched` and `joined` (the round a late joiner
   started in, from the roster or its `joined` event).
 - `POST /projects/{id}/competitions/{slug}/ship-winner` → `{"chat_id", "branch", "label"}`: a

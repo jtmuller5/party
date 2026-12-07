@@ -100,6 +100,7 @@ class CompetitionIn(BaseModel):
     rounds: int = 3
     target: float = 9.0
     minutes: int = 60
+    best_ball: bool = False
 
 
 def slugify(title: str) -> str:
@@ -183,6 +184,8 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
         "judges": [{"name": body.judge.capitalize(), "model": body.judge, "focus": judge_by[:500] or "everything"}],
         "started": None, "updated": None, "winner": None,
     }
+    if body.best_ball:
+        spec["best_ball"] = True
     _write_yaml(folder, spec)
     with open(os.path.join(folder, "brief.md"), "w", encoding="utf-8") as f:
         f.write(f"# {title}\n\n## What to build (draft, to be finished during setup)\n\n{build or '(not given)'}\n")
@@ -455,13 +458,24 @@ def add_competitor(project_id: str, slug: str, body: JoinIn, app: Party = Depend
     return {**new, "joins": rnd}
 
 
-class BenchIn(BaseModel):
-    benched: bool
+class CompetitorPatch(BaseModel):
+    benched: Optional[bool] = None
+    model: Optional[str] = None
+    lean: Optional[bool] = None
+    context: Optional[int] = None
+    max_output: Optional[int] = None
+
+
+def _name(entry: dict) -> str:
+    return entry["model"] if entry.get("kind") == "gateway" else f"claude:{entry['model']}"
 
 
 @router.patch("/projects/{project_id}/competitions/{slug}/roster/{label}")
-def bench(project_id: str, slug: str, label: str, body: BenchIn, app: Party = Depends(party)):
-    """Sit a competitor out from the next round, or bring it back. Its history stays."""
+def configure(project_id: str, slug: str, label: str, body: CompetitorPatch, app: Party = Depends(party)):
+    """Change a competitor from the next round: its model (the label, branch and history stay;
+    the new model carries on from the branch as it stands), lean mode, its limits, or sit it
+    out / bring it back. Each change is an event: `config` for its setup, `benched` or
+    `unbenched` for sitting out."""
     folder = comp._folder(app, project_id, slug)
     with _roster_lock(folder):
         spec = comp._spec(folder)
@@ -469,17 +483,131 @@ def bench(project_id: str, slug: str, label: str, body: BenchIn, app: Party = De
         hit = next((r for r in roster if isinstance(r, dict) and str(r.get("label")) == label), None)
         if hit is None:
             raise HTTPException(404, "no such competitor")
-        if bool(hit.get("benched")) == body.benched:
-            return {"label": label, "benched": body.benched, "from": None}
-        active = [r for r in roster if isinstance(r, dict) and not r.get("benched")]
-        if body.benched and len(active) <= 2:
-            raise HTTPException(409, "at least two competitors must keep playing")
-        if body.benched:
-            hit["benched"] = True
-        else:
-            hit.pop("benched", None)
         rnd = next_round(spec)
+        changes = []
+        before = dict(hit)
+        if body.model is not None:
+            got = _choice(body.model, app.config.gateway)
+            if (got["kind"], got["model"]) != (hit.get("kind"), hit.get("model")):
+                for k in ("kind", "model", "context", "max_output"):
+                    hit.pop(k, None)
+                hit.update(got)
+                if got["kind"] == "claude":
+                    hit.pop("lean", None)
+                changes.append(f"model {_name(before) if before.get('model') else '?'} → {_name(hit)}")
+        if hit.get("kind") == "gateway":
+            for key in ("context", "max_output"):
+                v = getattr(body, key)
+                if v is not None:
+                    if not 1024 <= int(v) <= 2_000_000:
+                        raise HTTPException(400, f"{key} must be between 1024 and 2000000")
+                    prev = hit.get(key)
+                    if int(v) != prev:
+                        hit[key] = int(v)
+                        changes.append(f"{key.replace('_', ' ')} {prev or 'default'} → {int(v)}")
+        if body.lean is not None and hit.get("kind") == "gateway" and bool(hit.get("lean")) != body.lean:
+            if body.lean:
+                hit["lean"] = True
+            else:
+                hit.pop("lean", None)
+            changes.append("lean on" if body.lean else "lean off")
+        bench_event = None
+        if body.benched is not None and bool(hit.get("benched")) != body.benched:
+            active = [r for r in roster if isinstance(r, dict) and not r.get("benched")]
+            if body.benched and len(active) <= 2:
+                raise HTTPException(409, "at least two competitors must keep playing")
+            if body.benched:
+                hit["benched"] = True
+            else:
+                hit.pop("benched", None)
+            bench_event = ("benched", f"sits out from round {rnd}") if body.benched else ("unbenched", f"is back from round {rnd}")
+        if changes or bench_event:
+            _write_yaml(folder, spec)
+        now_rnd = comp._int(spec.get("round"))
+        if changes:
+            _event(folder, now_rnd, "config", label, f"{'; '.join(changes)} from round {rnd}")
+        if bench_event:
+            _event(folder, now_rnd, bench_event[0], label, bench_event[1])
+    return {"label": label, "benched": bool(hit.get("benched")), "from": rnd if (changes or bench_event) else None,
+            "changes": changes, "entry": hit}
+
+
+# --- Competition settings and best ball ---------------------------------------------------------
+
+class SettingsPatch(BaseModel):
+    best_ball: Optional[bool] = None
+    timeout_min: Optional[int] = None
+    target: Optional[float] = None
+    max_rounds: Optional[int] = None
+
+
+@router.patch("/projects/{project_id}/competitions/{slug}")
+def settings(project_id: str, slug: str, body: SettingsPatch, app: Party = Depends(party)):
+    """Minutes per round, target, rounds and best ball, each from the next round (the runner
+    reads them when a round starts). A `settings` event lists what changed."""
+    folder = comp._folder(app, project_id, slug)
+    with _roster_lock(folder):
+        spec = comp._spec(folder)
+        if not spec:
+            raise HTTPException(409, "its competition.yaml does not read: fix it first")
+        changes = []
+        if body.timeout_min is not None:
+            if not 10 <= body.timeout_min <= 240:
+                raise HTTPException(400, "minutes per round must be between 10 and 240")
+            if body.timeout_min != comp._int(spec.get("timeout_min"), 60):
+                changes.append(f"minutes per round {comp._int(spec.get('timeout_min'), 60)} → {body.timeout_min}")
+                spec["timeout_min"] = body.timeout_min
+        if body.target is not None:
+            if not 1 <= body.target <= 10:
+                raise HTTPException(400, "the target must be between 1 and 10")
+            if body.target != comp._num(spec.get("target")):
+                changes.append(f"target {comp._num(spec.get('target'))} → {body.target:g}")
+                spec["target"] = float(body.target)
+        if body.max_rounds is not None:
+            low = max(1, comp._int(spec.get("round")))
+            if not low <= body.max_rounds <= 50:
+                raise HTTPException(400, f"rounds must be between {low} (played so far) and 50")
+            if body.max_rounds != comp._int(spec.get("max_rounds")):
+                changes.append(f"rounds {comp._int(spec.get('max_rounds'))} → {body.max_rounds}")
+                spec["max_rounds"] = body.max_rounds
+        if body.best_ball is not None and bool(spec.get("best_ball")) != body.best_ball:
+            changes.append("best ball on" if body.best_ball else "best ball off")
+            if body.best_ball:
+                spec["best_ball"] = True
+            else:
+                spec.pop("best_ball", None)
+        if changes:
+            _write_yaml(folder, spec)
+            _event(folder, comp._int(spec.get("round")), "settings", "you", f"{'; '.join(changes)} from round {next_round(spec)}")
+    return {"changes": changes, "best_ball": bool(spec.get("best_ball")), "timeout_min": spec.get("timeout_min"),
+            "target": spec.get("target"), "max_rounds": spec.get("max_rounds")}
+
+
+class StartFromIn(BaseModel):
+    label: str
+
+
+@router.post("/projects/{project_id}/competitions/{slug}/start-from")
+def set_start_from(project_id: str, slug: str, body: StartFromIn, app: Party = Depends(party)):
+    """Everyone starts the next round from this competitor's code, once (best ball by hand).
+    Each other competitor's own version is kept as a tag."""
+    folder = comp._folder(app, project_id, slug)
+    with _roster_lock(folder):
+        spec = comp._spec(folder)
+        roster = [r for r in comp._roster(spec) if not r["benched"]]
+        if body.label not in {r["label"] for r in roster}:
+            raise HTTPException(400, "pick a competitor that is playing")
+        spec["start_from"] = body.label
         _write_yaml(folder, spec)
-        _event(folder, comp._int(spec.get("round")), "benched" if body.benched else "unbenched", label,
-               f"sits out from round {rnd}" if body.benched else f"is back from round {rnd}")
-    return {"label": label, "benched": body.benched, "from": rnd}
+    return {"start_from": body.label, "round": next_round(spec)}
+
+
+@router.delete("/projects/{project_id}/competitions/{slug}/start-from")
+def clear_start_from(project_id: str, slug: str, app: Party = Depends(party)):
+    folder = comp._folder(app, project_id, slug)
+    with _roster_lock(folder):
+        spec = comp._spec(folder)
+        if "start_from" in spec:
+            spec.pop("start_from")
+            _write_yaml(folder, spec)
+    return {"start_from": None}
