@@ -93,7 +93,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const board = useBoard(projectId, slug);
   const boardLoad = board.load;
   const [tab, setTab] = useState<'board' | 'events' | null>(null);
-  const [sort, setSort] = useState<Sort>('newest');
+  const [sort, setSort] = useState<Sort>('used');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
@@ -461,11 +461,11 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             <View style={{flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 4, paddingTop: 8}}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={sort === 'newest' ? 'Sort by most liked' : 'Sort by newest'}
-                onPress={() => setSort(x => (x === 'newest' ? 'liked' : 'newest'))}
+                accessibilityLabel={sort === 'used' ? 'Sort by newest' : 'Sort by most used'}
+                onPress={() => setSort(x => (x === 'used' ? 'newest' : 'used'))}
                 hitSlop={8}>
                 <Text numberOfLines={1} style={{color: t.accent, fontWeight: '600', fontSize: 13}}>
-                  {sort === 'newest' ? 'Newest first' : 'Most liked first'}
+                  {sort === 'used' ? 'Most used first' : 'Newest first'}
                 </Text>
               </Pressable>
             </View>
@@ -919,7 +919,7 @@ export function boardEmpty(c: Pick<Competition, 'round' | 'status'>): string {
   const when = moving && c.round > 0
     ? `from round ${c.round + 1} (a competitor that starts or rebuilds its round ${c.round} build now can post already)`
     : 'as they build';
-  return `No posts yet. Competitors post findings and dead ends about the problem ${when}; the judge reviews each post and adds open problems at every scoring pass. Like the ones you rate.`;
+  return `No posts yet. Competitors post findings and dead ends about the problem ${when}; the judge reviews each post and adds open problems at every scoring pass. Each post shows who a judge found using it.`;
 }
 
 /** "joined round 3", "benched": a competitor's place on the roster, when it is not the usual. */

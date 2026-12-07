@@ -153,6 +153,7 @@ export type PostUse = {
   claimed: boolean;
   confirmed: boolean;
   confirmed_by: string;
+  confirmed_round?: number | null;
 };
 
 /** One post on the findings board (board.jsonl), with its likes and uses. */
@@ -189,12 +190,8 @@ export function authorName(p: Pick<Post, 'author' | 'author_model' | 'judge'>): 
   return p.author_model ? `${p.author} (${p.author_model})` : p.author;
 }
 
-/** "used by 2 · 1 confirmed", or null when nobody did. */
-export function usedText(p: Pick<Post, 'used' | 'confirmed' | 'uses'>): string | null {
-  const n = p.uses.length;
-  if (!n) return null;
-  return p.confirmed ? `used by ${n} · ${p.confirmed} confirmed` : `used by ${n} · unconfirmed`;
-}
+/** The competitors a judge found using the post, from their diffs. */
+export const confirmedUsers = (p: Pick<Post, 'uses'>) => p.uses.filter(u => u.confirmed).map(u => u.by);
 
 /** One of your notes to the competitors or the judges (feedback.jsonl). */
 export type Note = {

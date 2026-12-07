@@ -338,7 +338,7 @@ export default function CompetitorScreen({
         <>
           <Section text={`Board posts · ${mine.length}`} />
           <Text numberOfLines={2} style={{color: contribution ? t.ok : t.muted, fontSize: 13, marginBottom: 4}}>
-            {`Contribution: ${contribution} confirmed ${contribution === 1 ? 'use' : 'uses'} of its posts by others`}
+            {`Contribution: its posts were used ${contribution} ${contribution === 1 ? 'time' : 'times'} by others`}
           </Text>
           <PostList posts={mine} models={models} onLike={board.toggle} empty="" />
         </>

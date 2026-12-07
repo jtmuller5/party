@@ -424,7 +424,7 @@ test('a restarted competitor and where a note applies, in words', () => {
   expect(appliesText({applies: {builds: null, judging: null, seen: false}})).toBe('no round left to see it');
 });
 
-test('the findings board: kinds, moderation, likes, uses and sorting', async () => {
+test('the findings board: kinds, moderation, who used each post, and sorting', async () => {
   const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
   let s = texts(r);
   expect(s).toContain('Findings board · 5');
@@ -432,28 +432,33 @@ test('the findings board: kinds, moderation, likes, uses and sorting', async () 
   expect(s).toContain('Awaiting judge review');
   expect(s).toContain('Dead end');
   expect(s).toContain('Open problem|Judge Fable · round 1');
-  expect(s).toContain('used by 2 · 1 confirmed');
+  // Used by: only what a judge confirmed, its users as chips; a claim alone is not on the card.
+  expect(s).toContain('Used by 1|P2-with-a-long-label');
+  expect(s).not.toContain('claimed');
   expect(s).toContain('Removed by judge: About another entry.');
   expect(s).not.toContain('Copy P1.');
+  // No hearts.
+  expect(r.root.findAll(n => /^(Un)?[Ll]ike/.test(n.props.accessibilityLabel ?? '')).length).toBe(0);
   await press(r, 'Show the removed text');
   expect(texts(r)).toContain('Copy P1.');
   await press(r, 'Show the original');
   expect(texts(r)).toContain('My moving average in figure.js lags.');
   expect(texts(r)).toContain('Why: Named its own approach.');
-  // Like: drawn at once, then sent.
-  await press(r, 'Like, 0 likes');
-  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/board/p5/like', method: 'POST', body: undefined});
-  // Most liked first.
-  await press(r, 'Sort by most liked');
+  // Most used first by default (the only used post on top), Newest on a tap.
   s = texts(r);
-  expect(s.indexOf('Moving averages lag.')).toBeLessThan(s.indexOf('Clamp the bone lengths.'));
-  expect(s.indexOf('Copy P1') === -1 || s.indexOf('Copy P1') > s.indexOf('Nobody handles the hips.')).toBe(true);
-  // A card's uses.
+  expect(s).toContain('Most used first');
+  expect(s.indexOf('The z axis is right-handed.')).toBeLessThan(s.indexOf('Clamp the bone lengths.'));
+  await press(r, 'Sort by newest');
+  s = texts(r);
+  expect(s.indexOf('Clamp the bone lengths.')).toBeLessThan(s.indexOf('The z axis is right-handed.'));
+  // A card's sheet: the confirmed use with the judge's note and round, the bare claim apart.
   await press(r, 'Finding by P1 (opus)');
   s = texts(r);
-  expect(s).toContain('Confirmed by judge');
-  expect(s).toContain('Claimed');
-  expect(s).toContain('Dropped the flip.');
+  expect(s).toContain('Used by 1');
+  expect(s).toContain('confirmed by Judge');
+  expect(s).toContain('round 2');
+  expect(s).toContain('Claimed, not confirmed');
+  expect(s).toContain('Tried it.');
   // Events still a tap away.
   await press(r, 'Events');
   expect(texts(r)).toContain('Round 2 judged: P1 leads');
@@ -465,7 +470,7 @@ test("a competitor's page shows its posts and its contribution", async () => {
   await press(r, 'Rank 1, P1, 8.6 out of 10');
   const s = texts(r);
   expect(s).toContain('Board posts · 2');
-  expect(s).toContain('Contribution: 2 confirmed uses of its posts by others');
+  expect(s).toContain('Contribution: its posts were used 2 times by others');
   await ReactTestRenderer.act(async () => r.unmount());
 });
 

@@ -1,9 +1,8 @@
 import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, Pressable, Text, View} from 'react-native';
-import {Heart} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
-import {Board, KIND_NAMES, Post, authorName, competitionsApi, seconds, usedText} from '../api/competitions';
+import {Board, KIND_NAMES, Post, authorName, competitionsApi, confirmedUsers, seconds} from '../api/competitions';
 import {Sheet} from '../components/Sheet';
 import {Theme, useTheme} from '../theme';
 
@@ -56,14 +55,15 @@ export function useBoard(projectId: string, slug: string) {
   return {board, load, toggle};
 }
 
-export type Sort = 'newest' | 'liked';
+export type Sort = 'used' | 'newest';
 
+/** Most used first (confirmed uses by others: the board's signal since the judge finds them
+ * itself), a removed post last; ties stay newest first. */
 export function sortPosts(posts: Post[], sort: Sort): Post[] {
   if (sort === 'newest') return posts;
-  // Most liked first; a removed post last whatever its likes; ties stay newest first.
   return [...posts]
     .map((p, i) => ({p, i}))
-    .sort((a, b) => Number(a.p.status === 'removed') - Number(b.p.status === 'removed') || b.p.likes - a.p.likes || a.i - b.i)
+    .sort((a, b) => Number(a.p.status === 'removed') - Number(b.p.status === 'removed') || b.p.confirmed - a.p.confirmed || a.i - b.i)
     .map(x => x.p);
 }
 
@@ -72,11 +72,11 @@ function kindColor(t: Theme, kind: Post['kind']) {
 }
 
 /** One post: its kind, who and when, the text, and at the right your heart and its uses. */
-export const PostCard = memo(function PostCard({post: p, onLike, onOpen}: {post: Post; onLike: (p: Post) => void; onOpen: (p: Post) => void}) {
+export const PostCard = memo(function PostCard({post: p, onOpen}: {post: Post; onOpen: (p: Post) => void}) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const removed = p.status === 'removed';
-  const used = usedText(p);
+  const users = confirmedUsers(p);
   return (
     <View style={{flexDirection: 'row', paddingVertical: 8, paddingHorizontal: 4, opacity: removed ? 0.6 : 1}}>
       <Pressable
@@ -129,23 +129,24 @@ export const PostCard = memo(function PostCard({post: p, onLike, onOpen}: {post:
             )}
           </>
         )}
-        {!!used && (
-          <Text numberOfLines={1} style={{color: p.confirmed ? t.ok : t.muted, fontSize: 12, marginTop: 4}}>
-            {used}
+        {/* Used by: the competitors a judge found using it in their diffs. */}
+        <View style={{flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 6}}>
+          <Text numberOfLines={1} style={{color: users.length ? t.ok : t.faint, fontSize: 12, fontWeight: users.length ? '700' : '400'}}>
+            {`Used by ${users.length}`}
           </Text>
-        )}
-      </Pressable>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={p.liked ? `Unlike, ${p.likes} likes` : `Like, ${p.likes} likes`}
-        accessibilityState={{selected: p.liked}}
-        onPress={() => onLike(p)}
-        hitSlop={8}
-        style={{width: 44, alignItems: 'center', paddingTop: 2}}>
-        <Heart color={p.liked ? t.error : t.faint} fill={p.liked ? t.error : 'transparent'} size={20} strokeWidth={2} />
-        <Text numberOfLines={1} style={{color: p.liked ? t.error : t.faint, fontSize: 12, marginTop: 2}}>
-          {p.likes}
-        </Text>
+          {users.map(u => (
+            <View key={u} style={{borderRadius: 6, backgroundColor: t.surfaceHigh, paddingHorizontal: 6, paddingVertical: 1}}>
+              <Text numberOfLines={1} style={{color: t.text, fontSize: 11, fontWeight: '700'}}>
+                {u}
+              </Text>
+            </View>
+          ))}
+          {p.liked && (
+            <Text numberOfLines={1} style={{color: t.faint, fontSize: 11}}>
+              liked by you
+            </Text>
+          )}
+        </View>
       </Pressable>
     </View>
   );
@@ -173,25 +174,46 @@ export function PostSheet({post, models, onClose}: {post: Post | null; models: R
               .filter(Boolean)
               .join(' · ')}
           </Text>
-          <Text style={{color: t.muted, fontSize: 12, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', marginTop: 16, marginBottom: 6}}>
-            {p.uses.length ? `Used by ${p.uses.length}` : 'Uses'}
-          </Text>
-          {p.uses.length === 0 && <Text style={{color: t.faint, fontSize: 13}}>Nobody has used it yet.</Text>}
-          {p.uses.map(u => (
-            <View key={u.by} style={{paddingVertical: 6}}>
-              <View style={{flexDirection: 'row', alignItems: 'center'}}>
-                <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 14, fontWeight: '600'}}>
-                  {models[u.by] ? `${u.by} (${models[u.by]})` : u.by}
-                </Text>
-                <Text numberOfLines={1} style={{flexShrink: 0, marginLeft: 8, color: u.confirmed ? t.ok : t.muted, fontSize: 12, fontWeight: '700'}}>
-                  {u.confirmed ? 'Confirmed by judge' : 'Claimed'}
-                </Text>
-              </View>
-              <Text style={{color: t.muted, fontSize: 13, lineHeight: 18, marginTop: 2}}>
-                {u.how || (u.claimed ? 'No note on how.' : 'Found by the judge in its diff.')}
+          {(() => {
+            const confirmed = p.uses.filter(u => u.confirmed);
+            const claimed = p.uses.filter(u => !u.confirmed);
+            const heading = (text: string) => (
+              <Text style={{color: t.muted, fontSize: 12, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', marginTop: 16, marginBottom: 6}}>
+                {text}
               </Text>
-            </View>
-          ))}
+            );
+            const who = (by: string) => (models[by] ? `${by} (${models[by]})` : by);
+            return (
+              <>
+                {heading(confirmed.length ? `Used by ${confirmed.length}` : 'Used by')}
+                {confirmed.length === 0 && <Text style={{color: t.faint, fontSize: 13}}>No judge has found it used yet.</Text>}
+                {confirmed.map(u => (
+                  <View key={`c-${u.by}`} style={{paddingVertical: 6}}>
+                    <View style={{flexDirection: 'row', alignItems: 'center'}}>
+                      <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 14, fontWeight: '600'}}>
+                        {who(u.by)}
+                      </Text>
+                      <Text numberOfLines={1} style={{flexShrink: 0, marginLeft: 8, color: t.ok, fontSize: 12, fontWeight: '700'}}>
+                        {u.confirmed_round ?? u.round ? `round ${u.confirmed_round ?? u.round}` : 'confirmed'}
+                      </Text>
+                    </View>
+                    <Text style={{color: t.muted, fontSize: 13, lineHeight: 18, marginTop: 2}}>
+                      {u.confirmed_by || u.how || 'Found by the judge in its diff.'}
+                    </Text>
+                  </View>
+                ))}
+                {claimed.length > 0 && heading('Claimed, not confirmed')}
+                {claimed.map(u => (
+                  <View key={`u-${u.by}`} style={{paddingVertical: 6}}>
+                    <Text numberOfLines={1} style={{color: t.text, fontSize: 14, fontWeight: '600'}}>
+                      {who(u.by)}
+                    </Text>
+                    <Text style={{color: t.muted, fontSize: 13, lineHeight: 18, marginTop: 2}}>{u.how || 'No note on how.'}</Text>
+                  </View>
+                ))}
+              </>
+            );
+          })()}
         </View>
       )}
     </Sheet>
@@ -202,12 +224,12 @@ export function PostSheet({post, models, onClose}: {post: Post | null; models: R
 export function PostList({
   posts,
   models,
-  onLike,
   empty,
 }: {
   posts: Post[];
   models: Record<string, string>;
-  onLike: (p: Post) => void;
+  /** Kept for callers; likes are no longer shown or made here. */
+  onLike?: (p: Post) => void;
   empty: string;
 }) {
   const t = useTheme();
@@ -217,7 +239,7 @@ export function PostList({
     <View>
       {posts.length === 0 && <Text style={{color: t.faint, fontSize: 13, paddingHorizontal: 4}}>{empty}</Text>}
       {posts.map(p => (
-        <PostCard key={p.id} post={p} onLike={onLike} onOpen={setOpen} />
+        <PostCard key={p.id} post={p} onOpen={setOpen} />
       ))}
       <PostSheet post={shown} models={models} onClose={() => setOpen(null)} />
     </View>
