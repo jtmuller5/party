@@ -4,7 +4,7 @@ import {MessageSquarePlus, Settings as SettingsIcon} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {CompetitorRound, JudgeProgress, Step, competitionsApi, fmtScore, isLive, pulse, seconds, stateText} from '../api/competitions';
-import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
+import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import {PostList, useBoard} from './Board';
@@ -475,17 +475,24 @@ export const StepRow = memo(function StepRow({step: s, compact}: {step: Step; co
           {clock(s.ts)}
         </Text>
       </View>
-      <Text
-        numberOfLines={compact ? 1 : open ? undefined : CLAMP[s.kind] ?? 3}
-        style={{
-          color: s.kind === 'result' ? t.muted : t.text,
-          fontSize: compact ? 12 : s.kind === 'tool' || s.kind === 'result' ? 13 : 14,
-          lineHeight: s.kind === 'tool' || s.kind === 'result' ? 18 : 20,
-          fontFamily: s.kind === 'tool' || s.kind === 'raw' ? MONO : undefined,
-          marginTop: 1,
-        }}>
-        {s.text}
-      </Text>
+      {/* What the agent said, opened: Markdown. Clipped, or a tool's call or answer: plain. */}
+      {open && !compact && (s.kind === 'text' || s.kind === 'final') ? (
+        <View style={{marginTop: 1}}>
+          <Md text={s.text} />
+        </View>
+      ) : (
+        <Text
+          numberOfLines={compact ? 1 : open ? undefined : CLAMP[s.kind] ?? 3}
+          style={{
+            color: s.kind === 'result' ? t.muted : t.text,
+            fontSize: compact ? 12 : s.kind === 'tool' || s.kind === 'result' ? 13 : 14,
+            lineHeight: s.kind === 'tool' || s.kind === 'result' ? 18 : 20,
+            fontFamily: s.kind === 'tool' || s.kind === 'raw' ? MONO : undefined,
+            marginTop: 1,
+          }}>
+          {s.kind === 'text' || s.kind === 'final' ? plainMarkdown(s.text) : s.text}
+        </Text>
+      )}
     </Pressable>
   );
 });
@@ -496,15 +503,38 @@ function progressFor(name: string, p: JudgeProgress, label: string) {
   return {name, seen: e?.seen ?? 0, total: e?.total ?? 0};
 }
 
-/** A competitor's final reply: about eight lines until tapped. */
+/** A competitor's final reply, as Markdown (2026-12-07: "add markdown formatting in the app for
+ * the agent messages"): about eight lines high until tapped. Markdown has no line clamp, so the
+ * closed reply is cut by height, with "Show all" when there is more. */
+const FINAL_CLOSED_HEIGHT = 168;
+
 function FinalReply({text}: {text: string}) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
+  const [height, setHeight] = useState(0);
+  const more = height > FINAL_CLOSED_HEIGHT;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={open ? 'Final reply, shown in full' : 'Final reply'} onPress={() => setOpen(o => !o)}>
-      <Text numberOfLines={open ? undefined : 8} style={{color: t.text, fontSize: 14, lineHeight: 20, marginBottom: 8}}>
-        {text}
-      </Text>
+      <View style={{maxHeight: open ? undefined : FINAL_CLOSED_HEIGHT, overflow: 'hidden'}}>
+        <View onLayout={e => setHeight(e.nativeEvent.layout.height)}>
+          <Md text={text} />
+        </View>
+      </View>
+      {more && (
+        <Text numberOfLines={1} style={{color: t.accent, fontSize: 13, fontWeight: '600', marginTop: 2, marginBottom: 8}}>
+          {open ? 'Show less' : 'Show all'}
+        </Text>
+      )}
     </Pressable>
   );
+}
+
+/** A clipped step's text without Markdown's markers, which read as noise until it is opened. */
+export function plainMarkdown(text: string): string {
+  return text
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/__(.+?)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*]\s+/gm, '• ');
 }

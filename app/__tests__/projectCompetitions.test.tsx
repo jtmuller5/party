@@ -1301,3 +1301,10 @@ describe('at 340 px with text at 1.3x', () => {
     await ReactTestRenderer.act(async () => r.unmount());
   });
 });
+
+test('agent messages: clipped steps drop Markdown markers, opened ones render it', () => {
+  const {plainMarkdown} = require('../src/competitions/CompetitorScreen');
+  expect(plainMarkdown('**P2 — round 1**\n\n**Approach.** Cut churn in `World.cs`.\n## Results\n- faster\n* steadier')).toBe(
+    'P2 — round 1\n\nApproach. Cut churn in World.cs.\nResults\n• faster\n• steadier',
+  );
+});
