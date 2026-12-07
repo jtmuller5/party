@@ -1,5 +1,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {Alert, AppState, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
+import {Alert, AppState, Pressable, RefreshControl, ScrollView, Text, TextInput, View} from 'react-native';
+import Clipboard from '@react-native-clipboard/clipboard';
+import {toast} from '../components/Toast';
 import {CirclePlus, EllipsisVertical, FileText, ListChecks, MessageSquarePlus, OctagonPause} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
@@ -15,6 +17,7 @@ import {
   eventsByRound,
   isLive,
   pulse,
+  resultLine,
   seconds,
   stateText,
   statusLine,
@@ -141,6 +144,9 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const runnerNote = dead ? 'runner not running' : runner?.alive && runner.stopping ? 'stopping after this round' : null;
   const startable = !!c && !runner?.alive && (dead || c.status === 'ready' || c.status === 'stopped' || c.status === 'failed');
   const [acting, setActing] = useState(false);
+  const [more, setMore] = useState('1');
+  const done = c?.status === 'done';
+  const winner = done ? (c?.leaderboard?.entries ?? []).find(e => e.label === c?.winner) ?? (c?.leaderboard?.entries ?? []).find(e => !e.dq) : undefined;
   const act = async (f: () => Promise<unknown>) => {
     setMenu(false);
     setActing(true);
@@ -221,6 +227,76 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
               action={acting ? 'Starting…' : 'Start'}
               onPress={acting ? undefined : () => act(() => competitionsApi.start(projectId, slug))}
             />
+          )}
+          {/* FINISHED (2026-12-06: "Can I give more feedback and add rounds?"): how it came out,
+              the winner's branch and a way to ship it, and Keep going for more rounds. */}
+          {done && (
+            <View style={{backgroundColor: t.accentSoft, borderRadius: 12, padding: 12, marginHorizontal: 4, marginBottom: 10}}>
+              <Text style={{color: t.text, fontSize: 15, fontWeight: '700', lineHeight: 21}}>{resultLine(c)}</Text>
+              {!!winner?.branch && (
+                <>
+                  <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 8}}>
+                    <Text numberOfLines={2} style={{flex: 1, color: t.text, fontSize: 13}}>
+                      {`Winner's branch: ${winner.branch}${winner.sha ? ` · ${winner.sha}` : ''}`}
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Copy the branch"
+                      hitSlop={8}
+                      onPress={() => {
+                        Clipboard.setString(winner.branch ?? '');
+                        toast('Branch copied');
+                      }}
+                      style={{flexShrink: 0, marginLeft: 8}}>
+                      <Text style={{color: t.accent, fontWeight: '700', fontSize: 13}}>Copy</Text>
+                    </Pressable>
+                  </View>
+                  <Text style={{color: t.muted, fontSize: 12, marginTop: 4}}>
+                    To ship it, ask a chat in this project to open a PR from this branch, or tap Ship the winner.
+                  </Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="Ship the winner"
+                    disabled={acting}
+                    onPress={() =>
+                      act(async () => {
+                        const got = await competitionsApi.shipWinner(projectId, slug);
+                        openLoopChat(nav, got.chat_id, `Ship ${got.label}`);
+                      })
+                    }
+                    style={({pressed}) => ({alignSelf: 'flex-start', marginTop: 8, paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: t.accent, opacity: pressed || acting ? 0.7 : 1})}>
+                    <Text numberOfLines={1} style={{color: t.onAccent, fontWeight: '700', fontSize: 14}}>Ship the winner</Text>
+                  </Pressable>
+                </>
+              )}
+            </View>
+          )}
+          {done && !runner?.alive && (
+            <View style={{backgroundColor: t.surfaceHigh, borderRadius: 12, padding: 12, marginHorizontal: 4, marginBottom: 10}}>
+              <Text style={{color: t.text, fontSize: 14, lineHeight: 19}}>
+                Keep going: more rounds on the same branches, with each competitor's last verdict and your feedback.
+              </Text>
+              <View style={{flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8}}>
+                <TextInput
+                  accessibilityLabel="More rounds"
+                  value={more}
+                  onChangeText={v => setMore(v.replace(/[^0-9]/g, '').slice(0, 2))}
+                  keyboardType="number-pad"
+                  style={{width: 56, color: t.text, backgroundColor: t.surface, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 7, fontSize: 15, textAlign: 'center'}}
+                />
+                <Text numberOfLines={1} style={{color: t.muted, fontSize: 14}}>
+                  {(parseInt(more, 10) || 1) === 1 ? 'more round' : 'more rounds'}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Keep going"
+                  disabled={acting}
+                  onPress={() => act(() => competitionsApi.keepGoing(projectId, slug, Math.max(1, parseInt(more, 10) || 1)))}
+                  style={({pressed}) => ({paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: t.accent, opacity: pressed || acting ? 0.7 : 1})}>
+                  <Text numberOfLines={1} style={{color: t.onAccent, fontWeight: '700', fontSize: 14}}>{acting ? 'Starting…' : 'Keep going'}</Text>
+                </Pressable>
+              </View>
+            </View>
           )}
           {!!c.judging?.active && c.judging.judges.length > 0 && (
             <JudgingPanel judging={c.judging} onOpen={j => openJudge(j.name, c.judging!.round)} />
@@ -355,6 +431,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
         targets={feedback.targets}
         models={models}
         onSent={feedback.load}
+        ended={done}
       />
       <Sheet open={menu} onClose={() => setMenu(false)} title={name}>
             {runner?.alive && !runner.stopping && (

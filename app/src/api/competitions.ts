@@ -261,6 +261,10 @@ export const competitionsApi = {
     call<{slug: string; setup_chat: string | null}>('POST', `/projects/${enc(projectId)}/competitions`, body),
   start: (projectId: string, slug: string) => call<{started: boolean; pid: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start`),
   stop: (projectId: string, slug: string) => call<{stopping: boolean}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/stop`),
+  keepGoing: (projectId: string, slug: string, rounds: number) =>
+    call<{started: boolean; pid: number; max_rounds: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/keep-going`, {rounds}),
+  shipWinner: (projectId: string, slug: string) =>
+    call<{chat_id: string; branch: string; label: string}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/ship-winner`),
   addRound: (projectId: string, slug: string) =>
     call<{max_rounds: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/add-round`),
   board: (projectId: string, slug: string) => call<Board>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/board`),
@@ -420,4 +424,19 @@ export function elapsed(ts: string | null, nowS = Date.now() / 1000): string | n
   if (!s) return null;
   const m = Math.max(0, Math.floor((nowS - s) / 60));
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+/** How a finished competition came out, for the top of its board. */
+export function resultLine(c: Pick<Competition, 'winner' | 'round' | 'target' | 'leaderboard'>): string {
+  const entries = c.leaderboard?.entries ?? [];
+  const best = entries.find(e => !e.dq);
+  const who = (e: Entry) => (e.model ? `${e.label} (${e.model})` : e.label);
+  if (!best) return `Finished after ${c.round} ${c.round === 1 ? 'round' : 'rounds'}; every entry was disqualified`;
+  const reached = c.target == null || (best.score ?? 0) >= c.target;
+  const w = entries.find(e => e.label === c.winner) ?? best;
+  if (reached) {
+    const where = [w.branch, w.sha].filter(Boolean).join(' · ');
+    return `Winner: ${who(w)}, ${fmtScore(w.score)} / 10${where ? `, branch ${where}` : ''}`;
+  }
+  return `Finished after ${c.round} ${c.round === 1 ? 'round' : 'rounds'}; best: ${who(best)} ${fmtScore(best.score)} / 10, target ${fmtScore(c.target)} not reached`;
 }

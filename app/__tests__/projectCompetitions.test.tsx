@@ -8,7 +8,7 @@ import React from 'react';
 import {Dimensions, PixelRatio} from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import {saveConnection} from '../src/api/client';
-import {appliesText, eventSentence, eventsByRound, fmtDelta, pulse, stateText, statusLine} from '../src/api/competitions';
+import {appliesText, resultLine, eventSentence, eventsByRound, fmtDelta, pulse, stateText, statusLine} from '../src/api/competitions';
 import {clampPan, doubleTapScale, fitted, zoomAbout, ImageViewerScreen} from '../src/competitions/ZoomImage';
 import {Navigator} from '../src/nav';
 import ProjectScreen from '../src/screens/ProjectScreen';
@@ -125,6 +125,9 @@ beforeEach(async () => {
       : path === '/projects/p1/competitions/fig/rounds/2/judging' ? judgingNow
       : path === '/projects/p1/competitions/fig/rounds/2/judge/Fable' ? {...competitor(2, false), label: 'Fable', model: 'fable', kind: 'judge', state: 'judging', status: 'judging',
           progress: judgingNow.judges[0].progress}
+      : path === '/projects/p1/competitions/fig/keep-going' ? {started: true, pid: 7, max_rounds: 5}
+      : path === '/projects/p1/competitions/fig/ship-winner' ? {chat_id: 'c42', branch: 'compete/x/p1', label: 'P1'}
+      : path === '/chats/c42' ? {chat: {id: 'c42', project_id: 'p1', title: 'Ship P1', busy: true, archived: false, created_at: 0, updated_at: 0, last_text: '', error: ''}, messages: [], steps: []}
       : path === '/projects/p1/competitions-options' ? options
       : path === '/projects/p1/competitions' && method === 'POST' ? {slug: 'new-one', setup_chat: 'c9'}
       : path === '/projects/p1/competitions/fig/start' ? {started: true, pid: 5}
@@ -627,6 +630,41 @@ test('after judging, how the round was judged is one tap away', async () => {
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
+test('a finished competition: its result, the winner to ship, and keep going', async () => {
+  board = {...full, status: 'done', round: 3, max_rounds: 3, winner: 'P1', runner: {alive: false, pid: null, stopping: false},
+    leaderboard: {...full.leaderboard, entries: [{...entries[0], score: 9.2}, entries[1]]}, target: 9};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  let s = texts(r);
+  expect(s).toContain('Winner: P1 (opus), 9.2 / 10, branch compete/x/p1 · abc1234');
+  expect(s).toContain("Winner's branch: compete/x/p1 · abc1234");
+  await press(r, 'Copy the branch');
+  expect(await require('@react-native-clipboard/clipboard').default.getString()).toBe('compete/x/p1');
+  await press(r, 'Ship the winner');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/ship-winner', method: 'POST', body: undefined});
+  await ReactTestRenderer.act(async () => r.unmount());
+
+  const r2 = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  const f = r2.root.findAll(n => n.props.accessibilityLabel === 'More rounds' && typeof n.props.onChangeText === 'function');
+  await ReactTestRenderer.act(async () => f[f.length - 1].props.onChangeText('2'));
+  await press(r2, 'Keep going');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/keep-going', method: 'POST', body: {rounds: 2}});
+  // Feedback still goes; it says when it applies.
+  await press(r2, 'Feedback');
+  expect(texts(r2)).toContain('The competition has finished: this applies if you keep going.');
+  // Add a round stays in the menu.
+  await press(r2, 'More');
+  expect(texts(r2)).toContain('Add a round');
+  await ReactTestRenderer.act(async () => r2.unmount());
+});
+
+test('the result says when the target was not reached, and the list row names the winner', () => {
+  const lb = {entries: [{rank: 1, label: 'P1', model: 'opus', score: 7.9, dq: false, delta: null}], history: []};
+  expect(resultLine({winner: 'P1', round: 3, target: 9, leaderboard: lb as any}))
+    .toBe('Finished after 3 rounds; best: P1 (opus) 7.9 / 10, target 9.0 not reached');
+  const {leaderLine} = require('../src/competitions/CompetitionsSection');
+  expect(leaderLine({...summary, status: 'done', winner: 'P1'})).toBe('Winner: P1 · opus · 8.6');
+});
+
 describe('at 340 px with text at 1.3x', () => {
   beforeEach(() => {
     jest.spyOn(Dimensions, 'get').mockReturnValue({width: 340, height: 760, scale: 2.625, fontScale: 1.3});
@@ -668,6 +706,14 @@ describe('at 340 px with text at 1.3x', () => {
     await check(r, 'new competition, four competitors');
     await press(r, 'Competitor P2: A local model with a rather long label');
     await check(r, 'model picker');
+    await ReactTestRenderer.act(async () => r.unmount());
+  });
+
+  test('a finished competition fits', async () => {
+    board = {...full, title: LONG, status: 'done', round: 3, max_rounds: 3, winner: 'P2-with-a-long-label', runner: {alive: false, pid: null, stopping: false},
+      leaderboard: {...full.leaderboard, entries: [{...entries[1], dq: false, score: 9.4, branch: 'compete/a-very-long-competition-slug/p2-with-a-long-label', sha: 'abcdef1'}]}};
+    const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
+    await check(r, 'finished');
     await ReactTestRenderer.act(async () => r.unmount());
   });
 

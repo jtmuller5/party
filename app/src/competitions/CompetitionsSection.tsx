@@ -48,6 +48,9 @@ export function statusColor(t: Theme, s: CompetitionStatus): string {
 /** "P1 · opus · 8.6 of 9.0": who leads, for a row's second line. */
 export function leaderLine(c: CompetitionSummary): string {
   if (!c.top) return c.goal || 'No scores yet';
+  if (c.status === 'done' && c.winner) {
+    return `Winner: ${[c.winner, c.top.label === c.winner ? c.top.model : null].filter(Boolean).join(' · ')}${c.top.label === c.winner ? ` · ${fmtScore(c.top.score)}` : ''}`;
+  }
   const target = c.target ? ` of ${fmtScore(c.target)}` : '';
   return [c.top.label, c.top.model || null, `${fmtScore(c.top.score)}${target}`].filter(Boolean).join(' · ');
 }

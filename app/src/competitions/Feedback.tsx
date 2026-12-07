@@ -43,6 +43,7 @@ export function FeedbackSheet({
   models,
   to: initial,
   onSent,
+  ended,
 }: {
   open: boolean;
   onClose: () => void;
@@ -52,6 +53,8 @@ export function FeedbackSheet({
   models: Record<string, string>;
   to?: string;
   onSent?: (n: Note) => void;
+  /** The competition has finished: notes reach it only if it keeps going. */
+  ended?: boolean;
 }) {
   const t = useTheme();
   const [to, setTo] = useState(initial ?? 'all');
@@ -117,7 +120,9 @@ export function FeedbackSheet({
           }}
         />
         <Text style={{color: t.faint, fontSize: 12, marginTop: 6}}>
-          {to === 'judge'
+          {ended
+            ? 'The competition has finished: this applies if you keep going.'
+            : to === 'judge'
             ? 'The judge reads it at the next judging.'
             : to === 'all'
             ? 'Every competitor reads it when its next build starts, and the judge at the next judging.'
