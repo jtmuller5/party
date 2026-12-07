@@ -1,6 +1,6 @@
 import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, AppState, FlatList, Platform, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
-import {MessageSquarePlus, UserMinus, UserPlus} from 'lucide-react-native';
+import {MessageSquarePlus, Settings as SettingsIcon} from 'lucide-react-native';
 import {toast} from '../components/Toast';
 
 import {errorText} from '../api/client';
@@ -11,6 +11,8 @@ import {useTheme} from '../theme';
 import {PostList, useBoard} from './Board';
 import {FeedbackSheet, useFeedback} from './Feedback';
 import {ImageGrid, Section, Verdict} from './parts';
+import {CompetitorSettingsScreen} from './Settings';
+import {useNav} from '../nav';
 
 /** Steps drawn at first, and how many more each "Show older" adds. */
 export const STEPS_PAGE = 60;
@@ -79,6 +81,7 @@ export default function CompetitorScreen({
   judge?: boolean;
 }) {
   const t = useTheme();
+  const nav = useNav();
   const insets = useSafeAreaInsets();
   const [round, setRound] = useState(first);
   const [d, setD] = useState<CompetitorRound | null>(null);
@@ -186,6 +189,36 @@ export default function CompetitorScreen({
               {`Screenshots opened: ${shown.progress.seen} of ${shown.progress.total} · ${shown.progress.entries.map(e => `${e.label} ${e.seen}/${e.total}`).join(' · ')}`}
             </Text>
           )}
+          {!judge && !shown.benched && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Everyone starts next round from ${label}`}
+              onPress={() =>
+                Alert.alert(
+                  `Everyone starts next round from ${label}?`,
+                  `Before the next round, every other competitor's branch is reset to ${label}'s code. Each one's own work is kept as a tag (compete/<slug>/<label>/r<N>-own), so nothing is lost. You can undo it from the board until the round starts.`,
+                  [
+                    {text: 'Cancel', style: 'cancel'},
+                    {
+                      text: `Start from ${label}`,
+                      onPress: async () => {
+                        try {
+                          const got = await competitionsApi.startFrom(projectId, slug, label);
+                          toast(`Round ${got.round} starts everyone from ${label}`);
+                        } catch (e) {
+                          Alert.alert('Party', errorText(e));
+                        }
+                      },
+                    },
+                  ],
+                )
+              }
+              style={{paddingVertical: 6, marginBottom: 6}}>
+              <Text numberOfLines={2} style={{color: t.accent, fontWeight: '600', fontSize: 13}}>
+                {`Everyone starts next round from ${label}`}
+              </Text>
+            </Pressable>
+          )}
           {live && beat && (
             <Text numberOfLines={1} style={{color: beat === 'working…' ? t.accent : t.warn, fontSize: 13, fontWeight: '600', marginBottom: 8}}>
               {beat === 'working…' ? 'Working…' : `${beat[0].toUpperCase()}${beat.slice(1)}`}
@@ -253,20 +286,23 @@ export default function CompetitorScreen({
         subtitle={subtitle}
         actions={
           <>
-            {!judge && shown && (
+            {!judge && (
               <IconAction
-                icon={shown.benched ? UserPlus : UserMinus}
-                label={shown.benched ? 'Bring back' : 'Sit out from next round'}
-                onPress={async () => {
-                  try {
-                    const got = await competitionsApi.bench(projectId, slug, label, !shown.benched);
-                    toast(got.benched ? `${label} sits out from round ${got.from}` : `${label} is back from round ${got.from}`);
-                    seen.current = '';
-                    load();
-                  } catch (e) {
-                    Alert.alert('Party', errorText(e));
-                  }
-                }}
+                icon={SettingsIcon}
+                label="Settings"
+                onPress={() =>
+                  nav.push(`competitor-settings-${label}`, () => (
+                    <CompetitorSettingsScreen
+                      projectId={projectId}
+                      slug={slug}
+                      label={label}
+                      onSaved={() => {
+                        seen.current = '';
+                        load();
+                      }}
+                    />
+                  ))
+                }
               />
             )}
             <IconAction icon={MessageSquarePlus} label={judge ? 'Message the judge' : `Message ${label}`} onPress={() => setWriting(true)} />

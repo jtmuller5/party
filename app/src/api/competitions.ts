@@ -41,7 +41,11 @@ export type NewCompetition = {
   rounds: number;
   target: number;
   minutes: number;
+  best_ball?: boolean;
 };
+
+export type Settings = {timeout_min?: number; target?: number; max_rounds?: number; best_ball?: boolean};
+export type CompetitorConfig = {model?: string; lean?: boolean; context?: number; max_output?: number; benched?: boolean};
 
 export type Axis = {score?: number; weight?: number; why?: string};
 
@@ -64,7 +68,7 @@ export type Entry = {
   delta: number | null;
 };
 
-export type HistoryPoint = {round: number; label: string; score: number; dq?: boolean};
+export type HistoryPoint = {round: number; label: string; score: number; dq?: boolean; model?: string; kind?: string};
 
 export type CompetitionEvent = {ts?: string | number; round?: number; kind?: string; who?: string; text?: string};
 
@@ -274,6 +278,18 @@ export const competitionsApi = {
       `/projects/${enc(projectId)}/competitions/${enc(slug)}/roster/${enc(label)}`,
       {benched},
     ),
+  settings: (projectId: string, slug: string, body: Settings) =>
+    call<{changes: string[]}>('PATCH', `/projects/${enc(projectId)}/competitions/${enc(slug)}`, body),
+  configure: (projectId: string, slug: string, label: string, body: CompetitorConfig) =>
+    call<{label: string; benched: boolean; from: number | null; changes: string[]}>(
+      'PATCH',
+      `/projects/${enc(projectId)}/competitions/${enc(slug)}/roster/${enc(label)}`,
+      body,
+    ),
+  startFrom: (projectId: string, slug: string, label: string) =>
+    call<{start_from: string; round: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start-from`, {label}),
+  clearStartFrom: (projectId: string, slug: string) =>
+    call<{start_from: null}>('DELETE', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start-from`),
   keepGoing: (projectId: string, slug: string, rounds: number) =>
     call<{started: boolean; pid: number; max_rounds: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/keep-going`, {rounds}),
   shipWinner: (projectId: string, slug: string) =>
@@ -418,6 +434,16 @@ export function eventSentence(e: CompetitionEvent, models: Record<string, string
       const r = text.match(/round (\d+)/);
       return r ? `${me} is back from round ${r[1]}` : `${me} is back`;
     }
+    case 'best_ball': {
+      const m = text.match(/round (\d+) from (\S+?)'s entry(?: \(([\d.]+)\))?/);
+      return m
+        ? `Best ball: everyone starts round ${m[1]} from ${who(m[2], models)}'s entry${m[3] ? ` (${parseFloat(m[3])} / 10)` : ''}`
+        : `Best ball: everyone starts from ${me}'s entry`;
+    }
+    case 'config':
+      return `${me} changes: ${text}`;
+    case 'settings':
+      return `Settings changed: ${text}`;
     case 'resumed':
       return `${me} hit an error and was restarted: ${text.replace(/^after an error:\s*/i, '')}`;
     case 'stopped':

@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, AppState, Pressable, RefreshControl, ScrollView, Text, TextInput, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {toast} from '../components/Toast';
-import {CirclePlus, EllipsisVertical, UserPlus, FileText, ListChecks, MessageSquarePlus, OctagonPause} from 'lucide-react-native';
+import {CirclePlus, EllipsisVertical, Settings as SettingsIcon, UserPlus, FileText, ListChecks, MessageSquarePlus, OctagonPause} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {
@@ -33,6 +33,7 @@ import {FeedbackSheet, NotesList, useFeedback} from './Feedback';
 import {PostList, Sort, sortPosts, useBoard} from './Board';
 import {JudgingPanel} from './Judging';
 import {AddCompetitorSheet} from './Roster';
+import {CompetitionSettingsSheet} from './Settings';
 import {Bar, Section} from './parts';
 
 const EVENTS_SHOWN = 8;
@@ -67,6 +68,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const [menu, setMenu] = useState(false);
   const [doc, setDoc] = useState<null | 'brief' | 'rubric'>(null);
   const [adding, setAdding] = useState(false);
+  const [setting, setSetting] = useState(false);
   const shownDoc = useLast(doc);
   const menuTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -149,6 +151,8 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const [acting, setActing] = useState(false);
   const [more, setMore] = useState('1');
   const done = c?.status === 'done';
+  /** Best ball by hand, pending: everyone starts the next round from this one. */
+  const startFrom = (c?.spec as {start_from?: string} | undefined)?.start_from;
   const winner = done ? (c?.leaderboard?.entries ?? []).find(e => e.label === c?.winner) ?? (c?.leaderboard?.entries ?? []).find(e => !e.dq) : undefined;
   const act = async (f: () => Promise<unknown>) => {
     setMenu(false);
@@ -300,6 +304,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                 </Pressable>
               </View>
             </View>
+          )}
+          {!!startFrom && (
+            <Banner
+              tone="info"
+              text={`Next round starts everyone from ${models[startFrom] ? `${startFrom} (${models[startFrom]})` : startFrom}: the others' own work is kept as a tag.`}
+              action={acting ? 'Undoing…' : 'Undo'}
+              onPress={acting ? undefined : () => act(() => competitionsApi.clearStartFrom(projectId, slug))}
+            />
           )}
           {!!c.judging?.active && c.judging.judges.length > 0 && (
             <JudgingPanel judging={c.judging} onOpen={j => openJudge(j.name, c.judging!.round)} />
@@ -455,6 +467,12 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                 onPress={() => act(() => competitionsApi.addRound(projectId, slug))}
               />
             )}
+            <SheetRow
+              icon={SettingsIcon}
+              label="Settings"
+              detail={`${(c?.spec as {timeout_min?: number})?.timeout_min ?? 60} min a round · target ${fmtScore(c?.target)} · best ball ${(c?.spec as {best_ball?: boolean})?.best_ball ? 'on' : 'off'}`}
+              onPress={() => afterMenu(() => setSetting(true))}
+            />
             {c?.status !== 'setup' && (
               <SheetRow
                 icon={UserPlus}
@@ -466,6 +484,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             <SheetRow icon={FileText} label="Brief" detail="The problem the entries solve" onPress={() => openDoc('brief')} />
             <SheetRow icon={ListChecks} label="Rubric" detail="What disqualifies an entry, and how it is scored" onPress={() => openDoc('rubric')} />
       </Sheet>
+      <CompetitionSettingsSheet open={setting} onClose={() => setSetting(false)} competition={c} projectId={projectId} slug={slug} onSaved={load} />
       <AddCompetitorSheet
         open={adding}
         onClose={() => setAdding(false)}
@@ -500,8 +519,8 @@ export function EntryRow({
   entry: Entry;
   target: number | null;
   onPress: () => void;
-  /** Its place on the roster: benched, or joined late. */
-  roster?: {benched?: boolean; joined?: number | null};
+  /** Its place on the roster: benched, joined late, and the model it plays with now. */
+  roster?: {benched?: boolean; joined?: number | null; model?: string};
 }) {
   const t = useTheme();
   const delta = fmtDelta(e.delta);
@@ -568,7 +587,7 @@ export function EntryRow({
           </Text>
         </View>
         <Bar value={e.dq ? 0 : e.score ?? 0} target={target} dq={e.dq} />
-        <RosterChips benched={roster?.benched} joined={roster?.joined} />
+        <RosterChips benched={roster?.benched} joined={roster?.joined} now={roster?.model && e.model && roster.model !== e.model ? roster.model : undefined} />
       </View>
     </Pressable>
   );
@@ -583,6 +602,12 @@ function History({c}: {c: Competition}) {
   const order = (c.leaderboard?.entries ?? []).map(e => e.label);
   const labels = [...new Set([...order, ...history.map(h => h.label)])];
   const score = (label: string, r: number) => history.find(h => h.label === label && h.round === r);
+  /** Its model differs from the round before: the model was changed. */
+  const changed = (label: string, r: number) => {
+    const now = score(label, r)?.model;
+    const before = [...history].filter(h => h.label === label && h.round < r && h.model).sort((a, b) => b.round - a.round)[0]?.model;
+    return !!now && !!before && now !== before;
+  };
   return (
     <View style={{paddingHorizontal: 4, marginTop: 10}}>
       <Section text="Score by round" />
@@ -606,6 +631,11 @@ function History({c}: {c: Competition}) {
                 <Text numberOfLines={1} style={{color: h?.dq ? t.error : h ? t.text : t.faint, fontSize: 12, textAlign: 'center'}}>
                   {!h ? '–' : h.dq ? 'DQ' : fmtScore(h.score)}
                 </Text>
+                {!!h?.model && (
+                  <Text numberOfLines={1} style={{color: changed(label, r) ? t.accent : t.faint, fontSize: 10, textAlign: 'center'}}>
+                    {changed(label, r) ? `↻ ${h.model}` : h.model}
+                  </Text>
+                )}
                 <Bar value={h && !h.dq ? h.score : 0} target={c.target} />
               </View>
             );
@@ -737,9 +767,9 @@ export function boardEmpty(c: Pick<Competition, 'round' | 'status'>): string {
 }
 
 /** "joined round 3", "benched": a competitor's place on the roster, when it is not the usual. */
-export function RosterChips({benched, joined}: {benched?: boolean; joined?: number | null}) {
+export function RosterChips({benched, joined, now}: {benched?: boolean; joined?: number | null; now?: string}) {
   const t = useTheme();
-  if (!benched && !joined) return null;
+  if (!benched && !joined && !now) return null;
   const chip = (text: string, color: string) => (
     <View key={text} style={{borderRadius: 6, borderWidth: 1, borderColor: color, paddingHorizontal: 6, paddingVertical: 1}}>
       <Text numberOfLines={1} style={{color, fontSize: 11, fontWeight: '700'}}>
@@ -751,6 +781,7 @@ export function RosterChips({benched, joined}: {benched?: boolean; joined?: numb
     <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4}}>
       {!!joined && chip(`joined round ${joined}`, t.accent)}
       {!!benched && chip('benched', t.warn)}
+      {!!now && chip(`now ${now}`, t.muted)}
     </View>
   );
 }

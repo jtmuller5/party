@@ -477,7 +477,7 @@ test('a new competition: the form, its defaults, and what Create sends', async (
   expect(sent?.body).toEqual({
     title: 'Human model', build: 'The body the viewer draws.', judge_by: 'smoothness, accuracy',
     competitors: [{kind: 'claude', model: 'opus'}, {kind: 'gateway', model: 'local:a-local-model-with-a-long-name'}, {kind: 'claude', model: 'haiku'}],
-    judge: 'fable', rounds: 4, target: 9, minutes: 60,
+    judge: 'fable', rounds: 4, target: 9, minutes: 60, best_ball: false,
   });
   await ReactTestRenderer.act(async () => r.unmount());
 });
@@ -689,11 +689,19 @@ test('add a competitor mid-competition, sit one out, and their chips', async () 
   expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/roster', method: 'POST', body: {model: 'local:a-local-model-with-a-long-name', lean: true}});
   await ReactTestRenderer.act(async () => r.unmount());
 
-  // Sit one out, from its page.
+  // Sit one out and swap its model, from its settings.
+  board = {...full, spec: {roster: [{label: 'P1', kind: 'claude', model: 'opus'}, {label: 'P2', kind: 'gateway', model: 'local:a-local-model-with-a-long-name', context: 32768, lean: true}]}};
   const r2 = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
   await press(r2, 'Rank 1, P1, 8.6 out of 10');
-  await press(r2, 'Sit out from next round');
-  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/roster/P1', method: 'PATCH', body: {benched: true}});
+  await press(r2, 'Settings');
+  expect(texts(r2)).toContain('Changes apply from round 3');
+  expect(texts(r2)).not.toContain('Context window');                    // a Claude model: no limits to set
+  await press(r2, 'Model: Claude opus');
+  await press(r2, 'Claude sonnet');
+  const sw = r2.root.findAll(n => n.props.accessibilityLabel === 'Sit out' && typeof n.props.onValueChange === 'function');
+  await ReactTestRenderer.act(async () => sw[sw.length - 1].props.onValueChange(true));
+  await press(r2, 'Save');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/roster/P1', method: 'PATCH', body: {model: 'claude:sonnet', benched: true}});
   await ReactTestRenderer.act(async () => r2.unmount());
 });
 
@@ -702,6 +710,52 @@ test('joining and sitting out read as sentences', () => {
   expect(say('joined', 'gateway:local:qwen joins from round 3')).toBe('P5 (local:qwen) joined the competition, from round 3');
   expect(say('benched', 'sits out from round 3')).toBe('P5 (local:qwen) sits out from round 3');
   expect(say('unbenched', 'is back from round 4')).toBe('P5 (local:qwen) is back from round 4');
+});
+
+test('competition settings, best ball by hand with undo, and model changes in the history', async () => {
+  board = {...full, spec: {timeout_min: 60, start_from: 'P1'},
+    leaderboard: {...full.leaderboard, history: [
+      {round: 1, label: 'P1', score: 7.9, model: 'opus'}, {round: 2, label: 'P1', score: 8.6, model: 'sonnet'},
+      {round: 1, label: 'P2-with-a-long-label', score: 6, model: 'local'}, {round: 2, label: 'P2-with-a-long-label', score: 0, dq: true, model: 'local'}]}};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  let s = texts(r);
+  expect(s).toContain('Next round starts everyone from P1 (opus): the others');
+  expect(s).toContain('↻ sonnet');
+  expect(s).not.toContain('↻ local');
+  await press(r, 'Undo');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/start-from', method: 'DELETE', body: undefined});
+  await press(r, 'More');
+  await press(r, 'Settings');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
+  const f = r.root.findAll(n => n.props.accessibilityLabel === 'Minutes a round' && typeof n.props.onChangeText === 'function');
+  await ReactTestRenderer.act(async () => f[f.length - 1].props.onChangeText('90'));
+  const bb = r.root.findAll(n => n.props.accessibilityLabel === 'Best ball: everyone starts each round from the leader' && typeof n.props.onValueChange === 'function');
+  await ReactTestRenderer.act(async () => bb[bb.length - 1].props.onValueChange(true));
+  await press(r, 'Save');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig', method: 'PATCH', body: {timeout_min: 90, target: 9, max_rounds: 3, best_ball: true}});
+  await ReactTestRenderer.act(async () => r.unmount());
+
+  // Best ball by hand, from a competitor's page: it asks first.
+  const {Alert} = require('react-native');
+  const spy = jest.spyOn(Alert, 'alert').mockImplementation((...a: any[]) => a[2][1].onPress());
+  const r2 = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r2, 'Rank 1, P1, 8.6 out of 10');
+  await press(r2, 'Everyone starts next round from P1');
+  expect(spy.mock.calls[0][1]).toContain('kept as a tag');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/start-from', method: 'POST', body: {label: 'P1'}});
+  spy.mockRestore();
+  await ReactTestRenderer.act(async () => r2.unmount());
+});
+
+test('best ball, a changed setup and changed settings read as sentences', () => {
+  const m = {P1: 'opus', P3: 'local'};
+  expect(eventSentence({kind: 'best_ball', who: 'P1', text: "everyone starts round 3 from P1's entry (7.3)", round: 3}, m))
+    .toBe("Best ball: everyone starts round 3 from P1 (opus)'s entry (7.3 / 10)");
+  expect(eventSentence({kind: 'config', who: 'P3', text: 'model local → claude:sonnet from round 4', round: 3}, m))
+    .toBe('P3 (local) changes: model local → claude:sonnet from round 4');
+  expect(eventSentence({kind: 'settings', who: 'you', text: 'minutes per round 60 → 90 from round 4', round: 3}, m))
+    .toBe('Settings changed: minutes per round 60 → 90 from round 4');
 });
 
 describe('at 340 px with text at 1.3x', () => {
@@ -766,6 +820,22 @@ describe('at 340 px with text at 1.3x', () => {
     await flush();
     await check(r, 'add a competitor');
     await ReactTestRenderer.act(async () => r.unmount());
+  });
+
+  test('the settings fit', async () => {
+    board = {...full, title: LONG, spec: {roster: [{label: 'P2-with-a-long-label', kind: 'gateway', model: 'local:a-local-model-with-a-long-name', context: 32768}]}};
+    const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
+    await press(r, 'More');
+    await press(r, 'Settings');
+    await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+    await flush();
+    await check(r, 'competition settings');
+    await ReactTestRenderer.act(async () => r.unmount());
+    const {CompetitorSettingsScreen} = require('../src/competitions/Settings');
+    const r2 = await mount(<CompetitorSettingsScreen projectId="p1" slug="fig" label="P2-with-a-long-label" />);
+    await check(r2, 'competitor settings, a gateway model');
+    expect(texts(r2)).toContain('Context window');
+    await ReactTestRenderer.act(async () => r2.unmount());
   });
 
   test('the judging panel fits', async () => {

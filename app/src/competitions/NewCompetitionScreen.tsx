@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from 'react';
-import {Alert, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
+import {Alert, Pressable, ScrollView, Switch, Text, TextInput, View} from 'react-native';
 import {ChevronDown, Plus, X} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
@@ -39,6 +39,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   const [minutes, setMinutes] = useState('60');
   const [picking, setPicking] = useState<number | 'judge' | null>(null);
   const [busy, setBusy] = useState(false);
+  const [bestBall, setBestBall] = useState(false);
   // What the picker shows while it slides away: the one that was open, not the other.
   const shownPick = useLast(picking);
 
@@ -75,6 +76,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
         rounds: parseInt(rounds, 10) || 3,
         target: parseFloat(target) || 9,
         minutes: parseInt(minutes, 10) || 60,
+        best_ball: bestBall,
       });
       onCreated?.();
       nav.pop();
@@ -208,6 +210,15 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
                 <TextInput accessibilityLabel={f.k} value={f.v} onChangeText={f.set} keyboardType={f.kb} style={field} />
               </View>
             ))}
+          </View>
+          <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 16}}>
+            <View style={{flex: 1}}>
+              <Text style={{color: t.text, fontSize: 14, fontWeight: '700'}}>Best ball</Text>
+              <Text style={{color: t.faint, fontSize: 12, marginTop: 2}}>
+                Everyone starts each round from the leader's code. Raises the floor, cuts diversity: best in later rounds.
+              </Text>
+            </View>
+            <Switch accessibilityLabel="Best ball: everyone starts each round from the leader" value={bestBall} onValueChange={setBestBall} />
           </View>
           <Text style={{color: t.faint, fontSize: 12, marginTop: 14}}>
             Create starts a chat in this project that writes the full brief, the rubric and a harness. Start the competition once it says ready.
