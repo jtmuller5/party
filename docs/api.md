@@ -351,6 +351,10 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   runner stops after the current round.
 - `POST /projects/{id}/competitions/{slug}/add-round` → `{"max_rounds"}`: one more round (the
   runner reads `max_rounds` again every round).
+- Every control call below (start, stop, add-round, keep-going, roster, settings,
+  start-from) also returns `competition`: the full competition as `GET …/{slug}` reads it after
+  the change, so the app can show it at once. `start` sets `status: running` (and clears
+  `winner`) before it starts the runner, so a read in between never shows it finished.
 - The full competition also has `runner`: `{"alive", "pid", "stopping"}`. A runner is alive
   while `runner.pid` names a live `compete.py run` for this competition, or any such process
   runs (one started by hand).

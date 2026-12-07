@@ -210,6 +210,12 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
     return {"slug": slug, "setup_chat": chat_id}
 
 
+def fresh(app: Party, project_id: str, slug: str) -> dict:
+    """The competition as the board reads it, after a change: the app replaces its copy at
+    once instead of waiting for its next poll."""
+    return comp.read_competition(project_id, slug, app)
+
+
 # --- The runner ---------------------------------------------------------------------------
 
 def _cmdline(pid: int) -> list[str]:
@@ -275,6 +281,12 @@ def start(project_id: str, slug: str, app: Party = Depends(party)):
         os.unlink(os.path.join(folder, "STOP"))
     except OSError:
         pass
+    # Running from now: a poll before the runner's first write must not show it finished.
+    with _roster_lock(folder):
+        spec = comp._spec(folder)
+        spec["status"] = "running"
+        spec.pop("winner", None)
+        _write_yaml(folder, spec)
     log = open(os.path.join(folder, "rounds", "run.log"), "ab")
     try:
         log.write(f"\n--- started from Party at {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n".encode())
@@ -285,7 +297,7 @@ def start(project_id: str, slug: str, app: Party = Depends(party)):
     finally:
         log.close()
     Path(folder, "runner.pid").write_text(f"{proc.pid}\n")
-    return {"started": True, "pid": proc.pid}
+    return {"started": True, "pid": proc.pid, "competition": fresh(app, project_id, slug)}
 
 
 @router.post("/projects/{project_id}/competitions/{slug}/stop")
@@ -293,7 +305,7 @@ def stop(project_id: str, slug: str, app: Party = Depends(party)):
     """Stop after this round: the runner checks for STOP after each round."""
     folder = comp._folder(app, project_id, slug)
     Path(folder, "STOP").touch()
-    return {"stopping": True}
+    return {"stopping": True, "competition": fresh(app, project_id, slug)}
 
 
 @router.post("/projects/{project_id}/competitions/{slug}/add-round")
@@ -305,7 +317,7 @@ def add_round(project_id: str, slug: str, app: Party = Depends(party)):
         raise HTTPException(409, "its competition.yaml does not read: fix it first")
     spec["max_rounds"] = comp._int(spec.get("max_rounds")) + 1
     _write_yaml(folder, spec)
-    return {"max_rounds": spec["max_rounds"]}
+    return {"max_rounds": spec["max_rounds"], "competition": fresh(app, project_id, slug)}
 
 
 def runner_state(app: Party, project_path: str, folder: str, slug: str) -> dict:
@@ -459,7 +471,7 @@ def add_competitor(project_id: str, slug: str, body: JoinIn, app: Party = Depend
         _write_yaml(folder, spec)
         _event(folder, comp._int(spec.get("round")), "joined", label,
                f"{entry['kind']}:{entry['model']} joins from round {rnd}")
-    return {**new, "joins": rnd}
+    return {**new, "joins": rnd, "competition": fresh(app, project_id, slug)}
 
 
 class CompetitorPatch(BaseModel):
@@ -532,7 +544,8 @@ def configure(project_id: str, slug: str, label: str, body: CompetitorPatch, app
             _event(folder, now_rnd, "config", label, f"{'; '.join(changes)} from round {rnd}")
         if bench_event:
             _event(folder, now_rnd, bench_event[0], label, bench_event[1])
-    return {"label": label, "benched": bool(hit.get("benched")), "from": rnd if (changes or bench_event) else None,
+    return {"competition": fresh(app, project_id, slug),
+            "label": label, "benched": bool(hit.get("benched")), "from": rnd if (changes or bench_event) else None,
             "changes": changes, "entry": hit}
 
 
@@ -583,7 +596,7 @@ def settings(project_id: str, slug: str, body: SettingsPatch, app: Party = Depen
         if changes:
             _write_yaml(folder, spec)
             _event(folder, comp._int(spec.get("round")), "settings", "you", f"{'; '.join(changes)} from round {next_round(spec)}")
-    return {"changes": changes, "best_ball": bool(spec.get("best_ball")), "timeout_min": spec.get("timeout_min"),
+    return {"competition": fresh(app, project_id, slug), "changes": changes, "best_ball": bool(spec.get("best_ball")), "timeout_min": spec.get("timeout_min"),
             "target": spec.get("target"), "max_rounds": spec.get("max_rounds")}
 
 
@@ -603,7 +616,7 @@ def set_start_from(project_id: str, slug: str, body: StartFromIn, app: Party = D
             raise HTTPException(400, "pick a competitor that is playing")
         spec["start_from"] = body.label
         _write_yaml(folder, spec)
-    return {"start_from": body.label, "round": next_round(spec)}
+    return {"start_from": body.label, "round": next_round(spec), "competition": fresh(app, project_id, slug)}
 
 
 @router.delete("/projects/{project_id}/competitions/{slug}/start-from")
@@ -614,7 +627,7 @@ def clear_start_from(project_id: str, slug: str, app: Party = Depends(party)):
         if "start_from" in spec:
             spec.pop("start_from")
             _write_yaml(folder, spec)
-    return {"start_from": None}
+    return {"start_from": None, "competition": fresh(app, project_id, slug)}
 
 
 # --- Bail: stop a competitor's build now, and hand in what it has -----------------------------

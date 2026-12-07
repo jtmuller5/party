@@ -482,9 +482,9 @@ def test_start_runs_a_detached_runner_once_and_stop_and_add_round(client, projec
                 break
             _time.sleep(0.1)
         assert "started from Party" in (d / "rounds" / "run.log").read_text()
-        assert client.post(f"{base}/stop").json() == {"stopping": True} and (d / "STOP").exists()
+        assert client.post(f"{base}/stop").json()["stopping"] is True and (d / "STOP").exists()
         assert client.get(base).json()["runner"]["stopping"] is True
-        assert client.post(f"{base}/add-round").json() == {"max_rounds": 3}
+        assert client.post(f"{base}/add-round").json()["max_rounds"] == 3
         assert _yaml.safe_load((d / "competition.yaml").read_text())["max_rounds"] == 3
     finally:
         os.kill(pid, 9)
@@ -613,14 +613,18 @@ def test_a_done_competition_can_keep_going(client, project, env, monkeypatch):
     base = f"/projects/{project['id']}/competitions/sample"
     assert client.post(f"{base}/start").status_code == 409                  # no rounds left
     fake = env.tmp / "compete.py"
-    fake.write_text("import time\\ntime.sleep(30)\\n")
+    fake.write_text("import time\ntime.sleep(30)\n")
     monkeypatch.setattr(cc, "runner_argv", lambda p, s: [_sys.executable, str(fake), "run", p, s])
     r = client.post(f"{base}/keep-going", json={"rounds": 2})
     assert r.status_code == 200, r.text
     pid = r.json()["pid"]
     try:
         assert r.json()["max_rounds"] == 5
-        assert _yaml.safe_load((d / "competition.yaml").read_text())["max_rounds"] == 5
+        spec = _yaml.safe_load((d / "competition.yaml").read_text())
+        assert (spec["max_rounds"], spec["status"], spec.get("winner")) == (5, "running", None)
+        # The fresh state comes back with it: running, no winner, its runner alive.
+        c = r.json()["competition"]
+        assert (c["status"], c["winner"], c["max_rounds"], c["runner"]["alive"]) == ("running", None, 5, True)
         assert client.post(f"{base}/keep-going", json={"rounds": 1}).status_code == 409   # already running
     finally:
         os.kill(pid, 9)
@@ -654,7 +658,7 @@ def test_a_competitor_joins_from_the_next_round(client, project, env, monkeypatc
     url = f"/projects/{project['id']}/competitions/sample/roster"
     r = client.post(url, json={"model": "local:small"})
     assert r.status_code == 200, r.text
-    assert r.json() == {"label": "P4", "kind": "gateway", "model": "local:small", "context": 32768,
+    assert {k: v for k, v in r.json().items() if k != "competition"} == {"label": "P4", "kind": "gateway", "model": "local:small", "context": 32768,
                         "max_output": 4000, "lean": True, "joined": 3, "joins": 3}
     r = client.post(url, json={"model": "local:big", "max_output": 32000}).json()
     assert (r["label"], r.get("lean"), r["max_output"]) == ("P5", None, 32000)
@@ -771,11 +775,12 @@ def test_competition_settings_apply_from_the_next_round(client, project, env):
 def test_everyone_can_start_next_round_from_one_entry(client, project, env):
     d = _with_sample(env)
     url = f"/projects/{project['id']}/competitions/sample/start-from"
-    assert client.post(url, json={"label": "P2"}).json() == {"start_from": "P2", "round": 3}
+    got = client.post(url, json={"label": "P2"}).json()
+    assert (got["start_from"], got["round"], got["competition"]["spec"]["start_from"]) == ("P2", 3, "P2")
     assert _yaml.safe_load((d / "competition.yaml").read_text())["start_from"] == "P2"
     assert client.get(f"/projects/{project['id']}/competitions/sample").json()["spec"]["start_from"] == "P2"
     assert client.post(url, json={"label": "P9"}).status_code == 400
-    assert client.delete(url).json() == {"start_from": None}
+    assert client.delete(url).json()["start_from"] is None
     assert "start_from" not in _yaml.safe_load((d / "competition.yaml").read_text())
 
 
