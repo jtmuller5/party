@@ -66,6 +66,9 @@ class Config:
     mailboxes: list = field(default_factory=list)
     config_path: str = ""
     token_path: str = ""
+    # The token apps send with a screenshot report (reports.py), apart from the owner's: it
+    # can only file a report. '' turns /reports off.
+    reports_token: str = ""
 
 
 def hostname() -> str:
@@ -146,6 +149,7 @@ def load(generate_token: bool = True, announce=_stderr) -> Config:
         mailboxes=[m for m in data.get("mailbox", []) if isinstance(m, dict) and m.get("id")],
         config_path=str(path),
         token_path=str(path.parent / "token"),
+        reports_token=(pick("reports_token", str, "") or "").strip(),
     )
     if cfg.permission_mode not in PERMISSION_MODES:
         raise SystemExit(f"permission_mode must be one of {', '.join(PERMISSION_MODES)}")

@@ -25,6 +25,9 @@ HOOK_OPEN = re.compile(r"^/hooks/[A-Za-z0-9_-]{16,}$")
 # A competition's traces zip (competition_traces.py): a one-time link, its token in the path,
 # for a browser that cannot send the bearer token. It lives 30 minutes.
 DOWNLOAD_OPEN = re.compile(r"^/downloads/[A-Za-z0-9_-]{24,}\.zip$")
+# A screenshot report from an app (reports.py): it carries the reports token, not the owner's,
+# which an app built for a phone should never hold. The route checks that token itself.
+REPORTS_OPEN = "/reports"
 
 
 def _same(given: str, token: str) -> bool:
@@ -44,6 +47,8 @@ def require_token(request: Request) -> None:
     if request.method == "POST" and HOOK_OPEN.match(request.url.path):
         return
     if request.method in ("GET", "HEAD") and DOWNLOAD_OPEN.match(request.url.path):
+        return
+    if request.method == "POST" and request.url.path == REPORTS_OPEN:
         return
     cfg = request.app.state.config
     if cfg.trust_local and request.client and request.client.host in _local_addresses(cfg.host):
