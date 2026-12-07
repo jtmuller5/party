@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, AppState, Pressable, RefreshControl, ScrollView, Text, TextInput, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {toast} from '../components/Toast';
-import {CirclePlus, EllipsisVertical, Settings as SettingsIcon, UserPlus, FileText, ListChecks, MessageSquarePlus, OctagonPause} from 'lucide-react-native';
+import {CirclePlus, EllipsisVertical, Hand, MessageSquare, Settings as SettingsIcon, UserMinus, UserPlus, Users, FileText, ListChecks, MessageSquarePlus, OctagonPause} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {
@@ -33,7 +33,8 @@ import {FeedbackSheet, NotesList, useFeedback} from './Feedback';
 import {PostList, Sort, sortPosts, useBoard} from './Board';
 import {JudgingPanel} from './Judging';
 import {AddCompetitorSheet} from './Roster';
-import {CompetitionSettingsSheet} from './Settings';
+import {CompetitionSettingsSheet, CompetitorSettingsScreen} from './Settings';
+import {confirmBail, confirmStartFrom, setBenched} from './actions';
 import {Bar, Section} from './parts';
 
 const EVENTS_SHOWN = 8;
@@ -69,6 +70,10 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const [doc, setDoc] = useState<null | 'brief' | 'rubric'>(null);
   const [adding, setAdding] = useState(false);
   const [setting, setSetting] = useState(false);
+  // A board row's long-press menu: everything one can do to that competitor (2026-12-06).
+  const [rowMenu, setRowMenu] = useState<string | null>(null);
+  const shownRow = useLast(rowMenu);
+  const [writeTo, setWriteTo] = useState<string | undefined>(undefined);
   const shownDoc = useLast(doc);
   const menuTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -331,7 +336,13 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                 <Section text={isLive(c.status) ? `Round ${c.round} · in progress` : `Round ${c.round}`} />
               </View>
               {c.live!.map(x => (
-                <LiveRow key={x.label} live={x} running={isLive(c.status)} onPress={() => openCompetitor(x.label, x.model, c.round)} />
+                <LiveRow
+                  key={x.label}
+                  live={x}
+                  running={isLive(c.status)}
+                  onPress={() => openCompetitor(x.label, x.model, c.round)}
+                  onLongPress={() => setRowMenu(x.label)}
+                />
               ))}
             </>
           )}
@@ -346,7 +357,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             </Text>
           ) : (
             entries.map(e => (
-              <EntryRow key={e.label} entry={e} target={c.target} onPress={() => openEntry(e)} roster={c.live?.find(x => x.label === e.label)} />
+              <EntryRow
+                key={e.label}
+                entry={e}
+                target={c.target}
+                onPress={() => openEntry(e)}
+                onLongPress={() => setRowMenu(e.label)}
+                roster={c.live?.find(x => x.label === e.label)}
+              />
             ))
           )}
 
@@ -442,7 +460,11 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
       )}
       <FeedbackSheet
         open={writing}
-        onClose={() => setWriting(false)}
+        onClose={() => {
+          setWriting(false);
+          setWriteTo(undefined);
+        }}
+        to={writeTo}
         projectId={projectId}
         slug={slug}
         targets={feedback.targets}
@@ -484,6 +506,70 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             <SheetRow icon={FileText} label="Brief" detail="The problem the entries solve" onPress={() => openDoc('brief')} />
             <SheetRow icon={ListChecks} label="Rubric" detail="What disqualifies an entry, and how it is scored" onPress={() => openDoc('rubric')} />
       </Sheet>
+      <Sheet
+        open={rowMenu !== null}
+        onClose={() => setRowMenu(null)}
+        title={shownRow ? (models[shownRow] ? `${shownRow} · ${models[shownRow]}` : shownRow) : ''}>
+        {(() => {
+          const label = shownRow ?? '';
+          const row = c?.live?.find(x => x.label === label);
+          const building = !!c && c.status === 'running' && row?.state === 'building' && row.round === c.round;
+          const closeThen = (f: () => void) => {
+            setRowMenu(null);
+            if (menuTimer.current) clearTimeout(menuTimer.current);
+            menuTimer.current = setTimeout(f, SHEET_CLOSE_MS);
+          };
+          return (
+            <>
+              {building && (
+                <SheetRow
+                  icon={Hand}
+                  label="Bail: stop its build now"
+                  detail="Its work so far is handed in and judged"
+                  danger
+                  onPress={() => closeThen(() => confirmBail(projectId, slug, c!.round, label, load))}
+                />
+              )}
+              <SheetRow
+                icon={SettingsIcon}
+                label="Settings"
+                detail="Model, lean mode, limits"
+                onPress={() =>
+                  closeThen(() =>
+                    nav.push(`competitor-settings-${label}`, () => (
+                      <CompetitorSettingsScreen projectId={projectId} slug={slug} label={label} onSaved={load} />
+                    )),
+                  )
+                }
+              />
+              <SheetRow
+                icon={MessageSquare}
+                label={`Message ${label}`}
+                detail="Read when its next build starts"
+                onPress={() =>
+                  closeThen(() => {
+                    setWriteTo(label);
+                    setWriting(true);
+                  })
+                }
+              />
+              {!row?.benched && (
+                <SheetRow
+                  icon={Users}
+                  label={`Everyone starts next round from ${label}`}
+                  detail="Others' own work is kept as a tag"
+                  onPress={() => closeThen(() => confirmStartFrom(projectId, slug, label, load))}
+                />
+              )}
+              <SheetRow
+                icon={row?.benched ? UserPlus : UserMinus}
+                label={row?.benched ? 'Bring back' : 'Sit out from next round'}
+                onPress={() => closeThen(() => setBenched(projectId, slug, label, !row?.benched, load))}
+              />
+            </>
+          );
+        })()}
+      </Sheet>
       <CompetitionSettingsSheet open={setting} onClose={() => setSetting(false)} competition={c} projectId={projectId} slug={slug} onSaved={load} />
       <AddCompetitorSheet
         open={adding}
@@ -514,11 +600,13 @@ export function EntryRow({
   entry: e,
   target,
   onPress,
+  onLongPress,
   roster,
 }: {
   entry: Entry;
   target: number | null;
   onPress: () => void;
+  onLongPress?: () => void;
   /** Its place on the roster: benched, joined late, and the model it plays with now. */
   roster?: {benched?: boolean; joined?: number | null; model?: string};
 }) {
@@ -530,6 +618,7 @@ export function EntryRow({
       accessibilityRole="button"
       accessibilityLabel={`Rank ${e.rank}, ${e.label}, ${e.dq ? 'disqualified' : `${fmtScore(e.score)} out of 10`}`}
       onPress={onPress}
+      onLongPress={onLongPress}
       style={({pressed}) => ({
         flexDirection: 'row',
         alignItems: 'center',
@@ -664,7 +753,17 @@ function EventRow({event: e, models}: {event: CompetitionEvent; models: Record<s
 }
 
 /** One competitor in the round being built: its state, and whether its agent is at it. */
-export function LiveRow({live: x, running, onPress}: {live: Live; running: boolean; onPress: () => void}) {
+export function LiveRow({
+  live: x,
+  running,
+  onPress,
+  onLongPress,
+}: {
+  live: Live;
+  running: boolean;
+  onPress: () => void;
+  onLongPress?: () => void;
+}) {
   const t = useTheme();
   const state = stateText(x);
   const beat = running && (x.state === 'building' || x.state === 'waiting') ? pulse(x.active_at) : null;
@@ -681,6 +780,7 @@ export function LiveRow({live: x, running, onPress}: {live: Live; running: boole
       accessibilityRole="button"
       accessibilityLabel={`${x.label}, ${state}`}
       onPress={onPress}
+      onLongPress={onLongPress}
       style={({pressed}) => ({
         flexDirection: 'row',
         alignItems: 'center',

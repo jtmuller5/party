@@ -125,6 +125,7 @@ beforeEach(async () => {
       : path === '/projects/p1/competitions/fig/rounds/2/judging' ? judgingNow
       : path === '/projects/p1/competitions/fig/rounds/2/judge/Fable' ? {...competitor(2, false), label: 'Fable', model: 'fable', kind: 'judge', state: 'judging', status: 'judging',
           progress: judgingNow.judges[0].progress}
+      : path.endsWith('/bail') ? {bailing: path.split('/')[7], round: Number(path.split('/')[6]), builds: [123]}
       : path === '/projects/p1/competitions/fig/roster' ? {label: 'P5', joins: 3}
       : path.startsWith('/projects/p1/competitions/fig/roster/') ? {label: path.split('/')[6], benched: JSON.parse(init.body).benched, from: 3}
       : path === '/projects/p1/competitions/fig/keep-going' ? {started: true, pid: 7, max_rounds: 5}
@@ -756,6 +757,52 @@ test('best ball, a changed setup and changed settings read as sentences', () => 
     .toBe('P3 (local) changes: model local → claude:sonnet from round 4');
   expect(eventSentence({kind: 'settings', who: 'you', text: 'minutes per round 60 → 90 from round 4', round: 3}, m))
     .toBe('Settings changed: minutes per round 60 → 90 from round 4');
+});
+
+test('bail: from a building competitor\'s page and from its row\'s long-press menu, asking first', async () => {
+  const {Alert} = require('react-native');
+  const spy = jest.spyOn(Alert, 'alert').mockImplementation((...a: any[]) => a[2][1].onPress());
+  board = {...full, round: 3, rounds: [1, 2, 3], live};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  // The long-press menu on a live row: everything for that competitor.
+  const row = r.root.findAll(n => n.props.accessibilityLabel === 'P1, building' && typeof n.props.onLongPress === 'function');
+  await ReactTestRenderer.act(async () => row[row.length - 1].props.onLongPress());
+  await flush();
+  let s = texts(r);
+  for (const want of ['Bail: stop its build now', 'Settings', 'Message P1', 'Everyone starts next round from P1', 'Sit out from next round']) {
+    expect(s).toContain(want);
+  }
+  await press(r, 'Bail: stop its build now');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
+  expect(spy.mock.calls[0][0]).toBe("Stop P1's build now?");
+  expect(spy.mock.calls[0][1]).toBe('Its work so far is handed in and judged. It is not a disqualification.');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/rounds/3/P1/bail', method: 'POST', body: undefined});
+  // A competitor that is not building has no Bail.
+  const other = r.root.findAll(n => n.props.accessibilityLabel === 'P2-with-a-long-label, harness failed' && typeof n.props.onLongPress === 'function');
+  await ReactTestRenderer.act(async () => other[other.length - 1].props.onLongPress());
+  await flush();
+  expect(texts(r)).toContain('Message P2-with-a-long-label');
+  // Message from the menu: the feedback sheet, to that competitor.
+  await press(r, 'Message P2-with-a-long-label');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
+  const chip = r.root.findAll(n => n.props.accessibilityLabel?.startsWith?.('To P2-with-a-long-label') && n.props.accessibilityState);
+  expect(chip[chip.length - 1].props.accessibilityState.selected).toBe(true);
+  await ReactTestRenderer.act(async () => r.unmount());
+
+  // From the competitor's own page, while it builds.
+  const r2 = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r2, 'P1, building');
+  await press(r2, "Bail: stop P1's build now");
+  expect(posts.filter(p => p.path.endsWith('/rounds/3/P1/bail')).length).toBe(2);
+  spy.mockRestore();
+  await ReactTestRenderer.act(async () => r2.unmount());
+});
+
+test('a bailed build reads as a sentence', () => {
+  expect(eventSentence({kind: 'bailed', who: 'P3', text: 'stopped by the owner after 42 min', round: 3}, {P3: 'local'}))
+    .toBe('P3 (local) was stopped by you after 42 min; its work so far is handed in');
 });
 
 describe('at 340 px with text at 1.3x', () => {

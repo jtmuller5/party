@@ -290,6 +290,8 @@ export const competitionsApi = {
     call<{start_from: string; round: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start-from`, {label}),
   clearStartFrom: (projectId: string, slug: string) =>
     call<{start_from: null}>('DELETE', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start-from`),
+  bail: (projectId: string, slug: string, round: number, label: string) =>
+    call<{bailing: string; round: number; builds: number[]}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/${enc(label)}/bail`),
   keepGoing: (projectId: string, slug: string, rounds: number) =>
     call<{started: boolean; pid: number; max_rounds: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/keep-going`, {rounds}),
   shipWinner: (projectId: string, slug: string) =>
@@ -439,6 +441,10 @@ export function eventSentence(e: CompetitionEvent, models: Record<string, string
       return m
         ? `Best ball: everyone starts round ${m[1]} from ${who(m[2], models)}'s entry${m[3] ? ` (${parseFloat(m[3])} / 10)` : ''}`
         : `Best ball: everyone starts from ${me}'s entry`;
+    }
+    case 'bailed': {
+      const m = text.match(/after (\d+) min/);
+      return `${me} was stopped by you${m ? ` after ${m[1]} min` : ''}; its work so far is handed in`;
     }
     case 'config':
       return `${me} changes: ${text}`;

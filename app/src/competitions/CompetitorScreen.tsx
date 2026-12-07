@@ -1,7 +1,6 @@
 import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
-import {Alert, AppState, FlatList, Platform, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
+import {AppState, FlatList, Platform, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
 import {MessageSquarePlus, Settings as SettingsIcon} from 'lucide-react-native';
-import {toast} from '../components/Toast';
 
 import {errorText} from '../api/client';
 import {CompetitorRound, JudgeProgress, Step, competitionsApi, fmtScore, isLive, pulse, seconds, stateText} from '../api/competitions';
@@ -12,6 +11,7 @@ import {PostList, useBoard} from './Board';
 import {FeedbackSheet, useFeedback} from './Feedback';
 import {ImageGrid, Section, Verdict} from './parts';
 import {CompetitorSettingsScreen} from './Settings';
+import {confirmBail, confirmStartFrom} from './actions';
 import {useNav} from '../nav';
 
 /** Steps drawn at first, and how many more each "Show older" adds. */
@@ -189,30 +189,38 @@ export default function CompetitorScreen({
               {`Screenshots opened: ${shown.progress.seen} of ${shown.progress.total} · ${shown.progress.entries.map(e => `${e.label} ${e.seen}/${e.total}`).join(' · ')}`}
             </Text>
           )}
+          {!judge && live && shown.state === 'building' && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Bail: stop ${label}'s build now`}
+              onPress={() =>
+                confirmBail(projectId, slug, round, label, () => {
+                  seen.current = '';
+                  load();
+                })
+              }
+              style={({pressed}) => ({
+                alignSelf: 'flex-start',
+                flexDirection: 'row',
+                alignItems: 'center',
+                paddingHorizontal: 14,
+                paddingVertical: 7,
+                borderRadius: 16,
+                borderWidth: 1,
+                borderColor: t.error,
+                marginBottom: 8,
+                opacity: pressed ? 0.7 : 1,
+              })}>
+              <Text numberOfLines={1} style={{color: t.error, fontWeight: '700', fontSize: 14}}>
+                Bail: hand in what it has
+              </Text>
+            </Pressable>
+          )}
           {!judge && !shown.benched && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Everyone starts next round from ${label}`}
-              onPress={() =>
-                Alert.alert(
-                  `Everyone starts next round from ${label}?`,
-                  `Before the next round, every other competitor's branch is reset to ${label}'s code. Each one's own work is kept as a tag (compete/<slug>/<label>/r<N>-own), so nothing is lost. You can undo it from the board until the round starts.`,
-                  [
-                    {text: 'Cancel', style: 'cancel'},
-                    {
-                      text: `Start from ${label}`,
-                      onPress: async () => {
-                        try {
-                          const got = await competitionsApi.startFrom(projectId, slug, label);
-                          toast(`Round ${got.round} starts everyone from ${label}`);
-                        } catch (e) {
-                          Alert.alert('Party', errorText(e));
-                        }
-                      },
-                    },
-                  ],
-                )
-              }
+              onPress={() => confirmStartFrom(projectId, slug, label)}
               style={{paddingVertical: 6, marginBottom: 6}}>
               <Text numberOfLines={2} style={{color: t.accent, fontWeight: '600', fontSize: 13}}>
                 {`Everyone starts next round from ${label}`}
