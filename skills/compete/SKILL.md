@@ -28,8 +28,9 @@ Run `run` in the background (`nohup … &` or a background Bash call): a round t
    metrics, test output) in an output folder. Commit it to the project's main branch
    BEFORE the competitors start; it is the same for everyone and competitors may not edit
    it. Competitors run it themselves to see what the judges will see.
-4. **The roster** — 2–4 competitors, each `kind: claude` (a plan model via `claude
-   --model`) or `kind: gateway` (Claude Code driven by a gateway model through the
+4. **The roster** — 2–8 competitors, each one of these kinds (see "Competitor kinds"):
+   `claude` (a plan model via `claude --model`), `codex` (OpenAI's Codex CLI), `antigravity`
+   (Google's Antigravity CLI) or `gateway` (Claude Code driven by a gateway model through the
    Anthropic-compatible door, e.g. `local` = a local model). Judges are always Claude
    models (they must read images); never let a model judge its own entry.
 
@@ -76,6 +77,7 @@ roster:
 judges:
   - {name: Fable, model: fable, focus: "everything"}
 best_ball: false         # true: everyone starts each round from the leader's code (below)
+auto_start: true         # Party starts the runner itself once status goes from setup to ready
 start_from: null         # a label: everyone starts the NEXT round from its code, once (then removed)
 started: null            # ISO times, set by compete.py
 updated: null
@@ -158,6 +160,13 @@ the tools it started (each run has its own process group), and goes on as after 
 stray changes committed, the submission written, the harness run, the entry judged. It is not
 a disqualification and the run is not resumed. Event `bailed`.
 
+## Auto-start
+
+With `auto_start: true` (the default for a competition made in Party), Party starts the runner
+itself when it sees `status: ready` and no live runner: the setup chat sets `ready` when the
+brief, rubric and harness are done, and the competition starts on its own (event `autostart`).
+Party looks at startup and every 15 seconds, so a restart in between loses nothing.
+
 ## Robustness
 
 - A competitor whose run ends in an error (an API error, a reply over the output cap) is
@@ -176,6 +185,25 @@ harness runs, the runner waits until `min_free_gb` (yaml, default 8, or
 minutes regardless. Harnesses take a machine-wide lock (one at a time across every
 competition) and a crashed one is retried once. Competitors' Gradle daemons idle out after
 10 minutes (`GRADLE_OPTS`).
+
+## Competitor kinds
+
+| kind | runs | model | log |
+|---|---|---|---|
+| `claude` | `claude -p` (Claude Code) on its own login | a CLI alias: `opus`, `sonnet`, `fable`, `haiku` | Claude Code's stream-json |
+| `codex` | `codex exec --json` (the Codex CLI) on its own login, no sandbox, in the worktree | a family (`sol`, `astra`, `terra`, `luna`: the newest `gpt-*-<family>` in Codex's model cache) or a slug | translated to Claude Code's stream-json by `agents.py` |
+| `antigravity` | `agy` (the Antigravity CLI) on its own login, permissions skipped, in the worktree | `pro` (newest Gemini at high effort) or `flash` (at low), or a slug from `agy models` | translated by `agents.py` |
+| `gateway` | Claude Code through an Anthropic-compatible gateway | the gateway's model id | Claude Code's stream-json |
+
+`agents.py` (beside this file) runs the Codex and Antigravity CLIs headless with the prompt
+from a file, and prints what `claude -p --output-format stream-json` would: so the final reply,
+resume after an error (`codex exec resume <thread>`, `agy --conversation <id>`), bail, the
+timeout and Party's live feed work the same for every kind. A line a CLI prints that is not
+JSON is kept in the log as it is. These CLIs never pass through the gateway's door, so each
+run's tokens are posted to its `POST /usage/report` under the app `compete-<slug>-<label>`.
+Neither reads `CLAUDE.md` (Codex reads `AGENTS.md`; Antigravity `AGENTS.md` and `GEMINI.md`):
+the competitor prompt carries what they need. Party offers each kind the gateway lists
+(`codex:*`, `gemini:*`), or the ones this machine has installed.
 
 ## Gateway competitors
 

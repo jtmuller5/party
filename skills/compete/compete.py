@@ -16,6 +16,7 @@ import pathlib
 import re
 import signal
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -122,6 +123,11 @@ LEAN_PROMPT = ("You are a coding agent working in a git repository. Use the tool
                "and change files. Make small, targeted edits. Keep your replies short.")
 
 
+# Kinds run by another vendor's own agent CLI (agents.py): `codex` (Codex CLI) and
+# `antigravity` (Antigravity CLI). Their model is a family (`sol`, `pro`) or a slug.
+AGENT_KINDS = ("codex", "antigravity")
+
+
 def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_output=None, resume=None,
                lean=False, context=None):
     """argv + env for one headless Claude Code run.
@@ -129,6 +135,19 @@ def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_outpu
     `lean` is for models with a small context window: Claude Code's own system prompt,
     skills, MCP servers and settings are left out, and only the file tools are offered."""
     env = dict(os.environ)
+    if kind in AGENT_KINDS:
+        # Another vendor's agent CLI, through agents.py, which prints Claude Code's stream.
+        fd, prompt_file = tempfile.mkstemp(prefix="compete-prompt-", suffix=".txt")
+        with os.fdopen(fd, "w") as f:
+            f.write(prompt)
+        argv = [sys.executable, str(pathlib.Path(__file__).resolve().parent / "agents.py"), kind,
+                "--model", model, "--prompt-file", prompt_file, "--app", app or "compete"]
+        if resume:
+            argv += ["--resume", resume]
+        for d in add_dirs:
+            argv += ["--add-dir", str(d)]
+        env["COMPETE_GATEWAY"] = GATEWAY
+        return argv, env
     # A competitor's Gradle daemon (an Android build) otherwise idles for 3 h holding 1-2 GB.
     env["GRADLE_OPTS"] = (env.get("GRADLE_OPTS", "") + " -Dorg.gradle.daemon.idletimeout=600000").strip()
     argv = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
