@@ -384,6 +384,32 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
 - `GET /projects/{id}/competitions/{slug}/rounds/{n}/judge/{name}[?limit=]` → one judge's
   activity in a competitor round's shape (`kind: "judge"`, `state: waiting|judging|scored`,
   `activity`), plus `progress`. 404 for a judge the round does not have.
+- `GET /competitions/models[?since=<ISO date or epoch>&project=<id>&slug=<slug>]` → `{"models":
+  [model], "competitions", "rounds", "note"}`: how each model does across every competition,
+  best beat % first. A model is `<kind>/<model>` (claude/opus, codex/luna, antigravity/pro,
+  gateway/local:qwen). The unit is one entry in one judged round, from each leaderboard's
+  `history`; a row without a model takes the one its label had then (the roster now, walked
+  back through `config` events).
+
+```json
+{"key": "claude/opus", "kind": "claude", "model": "opus", "label": "Opus (latest)", "group": "Claude",
+ "rounds": 8, "competitions": 2, "beat": 0.94, "avg_rank": 1.25, "avg_score": 7.31,
+ "avg_score_with_dqs": 7.31, "best_score": 8.6, "wins": 6, "competitions_won": 1, "dqs": 0, "dq_rate": 0,
+ "improvement": 0.5, "tokens_per_round": {"prompt": 9133097, "completion": 49772, "rounds_measured": 8},
+ "minutes_per_round": 54.7,
+ "per_competition": [{"project_id", "project_name", "slug", "title", "won", "rounds": [{"round", "label",
+   "score", "dq", "rank", "entries", "beat", "ended", "tokens", "minutes"}]}]}
+```
+
+  `beat` is the main number: in each round, the share of the other entries it outscored (a tie
+  counts half, a DQ scores 0), averaged; it does not depend on how a rubric spreads its scores.
+  `avg_score` leaves out rounds it was disqualified in (`avg_score_with_dqs` counts them as 0).
+  `wins` are rounds ranked first; `improvement` the share of rounds it beat its own previous
+  round in that competition. Tokens come from each entry's `agent.log` `result` lines (every
+  CLI and the gateway write them), minutes from its `start` to `submitted` events.
+- `GET /competitions/models/head-to-head?a=<key>&b=<key>[&since&project&slug]` → `{"meetings",
+  "a_wins", "b_wins", "ties", "a_share", "rounds": [...]}`: every round both played in the same
+  competition, and who outscored whom.
 - `GET /projects/{id}/competitions/{slug}/evidence?path=<path>` → one image (PNG, JPEG,
   WebP, GIF), by its path relative to the competition's folder, as an entry's `evidence`
   lists it, or a `selfcheck/` image. The resolved path (symlinks followed) must stay inside the folder; anything

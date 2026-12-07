@@ -999,3 +999,77 @@ def test_a_ready_competition_starts_on_its_own_once(client, project, env, monkey
             os.waitpid(pid, 0)
         except ChildProcessError:
             pass
+
+
+# --- Models across competitions ---------------------------------------------------------------
+
+def _models_fixture(env):
+    """Two competitions. In "alpha", P2 played the gateway's `local` in rounds 1-2 and was
+    switched to Claude Sonnet from round 3 (older history rows carry no model); P3 was
+    disqualified in round 2. In "beta" (newer rows with models), opus meets sonnet again."""
+    root = _comps(env)
+    a = root / "alpha"
+    a.mkdir()
+    (a / "competition.yaml").write_text(_yaml.safe_dump({
+        "title": "Alpha", "status": "done", "round": 3, "max_rounds": 3, "winner": "P1",
+        "roster": [{"label": "P1", "kind": "claude", "model": "opus"}, {"label": "P2", "kind": "claude", "model": "sonnet"},
+                   {"label": "P3", "kind": "gateway", "model": "local:qwen"}]}))
+    hist = [(1, "P1", 7.0, False), (1, "P2", 5.0, False), (1, "P3", 6.0, False),
+            (2, "P1", 8.0, False), (2, "P2", 6.0, False), (2, "P3", 0.0, True),
+            (3, "P1", 8.5, False), (3, "P2", 9.0, False), (3, "P3", 6.0, False)]
+    (a / "leaderboard.json").write_text(json.dumps({"round": 3, "updated": "2026-12-06T10:00:00Z", "entries": [],
+        "history": [{"round": r, "label": l, "score": sc, "dq": dq} for r, l, sc, dq in hist]}))
+    ev = [{"ts": "2026-12-06T08:00:00Z", "round": 2, "kind": "config", "who": "P2", "text": "model local → claude:sonnet from round 3"}]
+    for r, hour in ((1, 1), (2, 3), (3, 5)):
+        ev += [{"ts": f"2026-12-06T0{hour}:00:00Z", "round": r, "kind": "start", "who": "P1", "text": "building"},
+               {"ts": f"2026-12-06T0{hour}:30:00Z", "round": r, "kind": "submitted", "who": "P1", "text": "abc"},
+               {"ts": f"2026-12-06T0{hour + 1}:00:00Z", "round": r, "kind": "scored", "who": "P1", "text": "8.00"}]
+    (a / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in ev))
+    log = a / "rounds" / "1" / "P1"
+    log.mkdir(parents=True)
+    (log / "agent.log").write_text(json.dumps({"type": "result", "result": "done", "usage": {
+        "input_tokens": 100, "cache_read_input_tokens": 900, "output_tokens": 50}}) + "\n")
+    b = root / "beta"
+    b.mkdir()
+    (b / "competition.yaml").write_text(_yaml.safe_dump({"title": "Beta", "status": "running", "round": 1, "max_rounds": 2,
+        "roster": [{"label": "P1", "kind": "claude", "model": "sonnet"}, {"label": "P2", "kind": "claude", "model": "opus"}]}))
+    (b / "leaderboard.json").write_text(json.dumps({"round": 1, "updated": "2026-12-07T10:00:00Z", "entries": [], "history": [
+        {"round": 1, "label": "P1", "score": 7.5, "dq": False, "model": "sonnet", "kind": "claude"},
+        {"round": 1, "label": "P2", "score": 7.0, "dq": False, "model": "opus", "kind": "claude"}]}))
+
+
+def test_models_across_competitions(client, project, env):
+    _models_fixture(env)
+    got = client.get("/competitions/models").json()
+    assert (got["competitions"], got["rounds"]) == (2, 4)
+    m = {x["key"]: x for x in got["models"]}
+    assert set(m) == {"claude/opus", "claude/sonnet", "gateway/local", "gateway/local:qwen"}
+    # P2 in alpha was `local` for rounds 1-2 (from the config event) and sonnet from round 3.
+    assert m["gateway/local"]["rounds"] == 2 and m["claude/sonnet"]["rounds"] == 2
+    o = m["claude/opus"]
+    assert (o["rounds"], o["competitions"], o["wins"], o["competitions_won"], o["dqs"]) == (4, 2, 2, 1, 0)
+    # Beat share: round 1 beat both (1), round 2 beat both (1), round 3 beat qwen not sonnet (.5), beta lost (0).
+    assert o["beat"] == 0.625
+    assert o["avg_score"] == round((7 + 8 + 8.5 + 7) / 4, 2)
+    assert o["improvement"] == 1.0                                          # 7 → 8 → 8.5 in alpha
+    assert o["tokens_per_round"] == {"prompt": 1000, "completion": 50, "rounds_measured": 1}
+    assert o["minutes_per_round"] == 30.0
+    q = m["gateway/local:qwen"]
+    assert (q["dqs"], q["dq_rate"], q["avg_score"], q["avg_score_with_dqs"]) == (1, 0.3333, 6.0, 4.0)
+    assert [x["key"] for x in got["models"]][:2] == ["claude/sonnet", "claude/opus"]   # best beat % first (sonnet won both)
+    alpha = next(c for c in o["per_competition"] if c["slug"] == "alpha")
+    assert alpha["won"] and [(r["round"], r["rank"]) for r in alpha["rounds"]] == [(1, 1), (2, 1), (3, 2)]
+    # Filters.
+    assert client.get("/competitions/models?slug=beta").json()["rounds"] == 1
+    assert client.get("/competitions/models?since=2026-12-07").json()["competitions"] == 1
+    assert client.get(f"/competitions/models?project={project['id']}").json()["competitions"] == 2
+    assert client.get("/competitions/models?project=nope").json()["models"] == []
+
+
+def test_head_to_head(client, project, env):
+    _models_fixture(env)
+    h = client.get("/competitions/models/head-to-head", params={"a": "claude/opus", "b": "claude/sonnet"}).json()
+    assert (h["meetings"], h["a_wins"], h["b_wins"], h["ties"], h["a_share"]) == (2, 0, 2, 0, 0.0)
+    h = client.get("/competitions/models/head-to-head", params={"a": "claude/opus", "b": "gateway/local"}).json()
+    assert (h["meetings"], h["a_wins"]) == (2, 2)
+    assert client.get("/competitions/models/head-to-head", params={"a": "x", "b": "x"}).status_code == 400

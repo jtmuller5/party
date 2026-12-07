@@ -81,6 +81,9 @@ class _Log:
         self.model = ""
         self.seq = 0   # each step's number, in the order read: a stable key for the app
         self.reads: set = set()   # every file a Read call opened (a judge's evidence progress)
+        # Tokens over every run in the log (a resume appends another `result`).
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
 
     def feed(self, o: dict) -> None:
         kind = o.get("type")
@@ -90,6 +93,9 @@ class _Log:
             return
         if kind == "result":
             self.finished = True
+            u = o.get("usage") if isinstance(o.get("usage"), dict) else {}
+            self.prompt_tokens += sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+            self.completion_tokens += int(u.get("output_tokens") or 0)
             text = o.get("result") if isinstance(o.get("result"), str) else ""
             last = self.steps[-1] if self.steps else None
             if last and last["kind"] == "text" and text and _short(text, TEXT_MAX) == last["text"]:
@@ -227,3 +233,13 @@ def reads(path: str) -> set:
     with _lock:
         log, _ = _update(path)
         return set(log.reads) if log else set()
+
+
+def usage(path: str) -> Optional[dict]:
+    """The tokens a log's runs used, from their `result` lines: {prompt_tokens,
+    completion_tokens}, prompt counting cached reads. None when there is no log."""
+    with _lock:
+        log, _ = _update(path)
+        if log is None:
+            return None
+        return {"prompt_tokens": log.prompt_tokens, "completion_tokens": log.completion_tokens}
