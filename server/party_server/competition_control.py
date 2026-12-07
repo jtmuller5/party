@@ -21,8 +21,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from contextlib import contextmanager
@@ -611,3 +613,130 @@ def clear_start_from(project_id: str, slug: str, app: Party = Depends(party)):
             spec.pop("start_from")
             _write_yaml(folder, spec)
     return {"start_from": None}
+
+
+# --- Bail: stop a competitor's build now, and hand in what it has -----------------------------
+
+BAIL_WAIT = 7.0     # a runner that polls for BAIL (every 5 s) gets this long to act on it first
+KILL_GRACE = 10.0   # SIGTERM, then SIGKILL after this
+
+
+def worktree(project_path: str, slug: str, label: str) -> str:
+    p = Path(project_path)
+    return str(p.parent / f"{p.name}-{slug}-{label.lower()}")
+
+
+def _children(pid: int) -> list[int]:
+    out = []
+    try:
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            try:
+                with open(f"/proc/{name}/stat") as f:
+                    ppid = int(f.read().rsplit(")", 1)[1].split()[1])
+            except (OSError, ValueError, IndexError):
+                continue
+            if ppid == pid:
+                out.append(int(name))
+    except OSError:
+        pass
+    return out
+
+
+def _tree(pid: int) -> list[int]:
+    seen, todo = [], [pid]
+    while todo:
+        p = todo.pop()
+        if p in seen:
+            continue
+        seen.append(p)
+        todo.extend(_children(p))
+    return seen
+
+
+def builds(project_path: str, slug: str, label: str) -> list[int]:
+    """The competitor's live `claude -p` processes: those working in its worktree."""
+    wt = os.path.realpath(worktree(project_path, slug, label))
+    out = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            cwd = os.path.realpath(os.readlink(f"/proc/{name}/cwd"))
+        except OSError:
+            continue
+        argv = _cmdline(int(name))
+        # `claude -p …`, or through an interpreter (`node …/claude -p …`).
+        at = next((i for i, x in enumerate(argv[:2]) if os.path.basename(x) == "claude"), None)
+        if cwd == wt and at is not None and "-p" in argv[at + 1:at + 3]:
+            out.append(int(name))
+    return out
+
+
+def stop_build(pid: int) -> None:
+    """End one claude run and the tools it started. A run started by an older runner shares
+    the RUNNER's process group, so its group is never signalled: the process and its
+    descendants are. A run that leads its own group (the current runner's) gets its group."""
+    def signal_all(sig) -> None:
+        try:
+            if os.getpgid(pid) == pid:
+                os.killpg(pid, sig)
+                return
+        except OSError:
+            pass
+        for p in _tree(pid):
+            try:
+                os.kill(p, sig)
+            except OSError:
+                pass
+    signal_all(signal.SIGTERM)
+    deadline = time.time() + KILL_GRACE
+    while time.time() < deadline:
+        if not os.path.exists(f"/proc/{pid}") or _zombie(pid):
+            return
+        time.sleep(0.2)
+    signal_all(signal.SIGKILL)
+
+
+def _zombie(pid: int) -> bool:
+    try:
+        with open(f"/proc/{pid}/stat") as f:
+            return f.read().rsplit(")", 1)[1].split()[0] == "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def _bail_later(folder: str, project_path: str, slug: str, rnd: int, label: str, started: Optional[str]) -> None:
+    """After BAIL_WAIT, stop whatever build is still running (an older runner never looks for
+    BAIL) and say so in the events. A runner that acted on BAIL itself logged it already."""
+    time.sleep(BAIL_WAIT)
+    pids = builds(project_path, slug, label)
+    if not pids:
+        return
+    for pid in pids:
+        stop_build(pid)
+    mins = max(1, round((time.time() - comp._iso_seconds(started or "")) / 60)) if started else None
+    _event(folder, rnd, "bailed", label, f"stopped by the owner after {mins} min" if mins else "stopped by the owner")
+
+
+@router.post("/projects/{project_id}/competitions/{slug}/rounds/{rnd}/{label}/bail")
+def bail(project_id: str, slug: str, rnd: int, label: str, app: Party = Depends(party)):
+    """Stop a competitor's build now, for this round only: its work so far is committed,
+    handed in and judged (not a disqualification). Writes BAIL for the runner; a build still
+    running a few seconds later (an older runner) is stopped from here."""
+    project_path = comp._project_path(app, project_id)
+    folder = comp._folder(app, project_id, slug)
+    spec = comp._spec(folder)
+    if rnd != comp._int(spec.get("round")) or str(spec.get("status") or "") != "running":
+        raise HTTPException(409, "that round is not being built")
+    events = comp._events(folder, keep=5000)
+    st = comp._state_of(events, rnd, label)
+    if st["state"] != "building":
+        raise HTTPException(409, f"{label} is not building (it is {st['state'].replace('_', ' ')})")
+    out = Path(folder, "rounds", str(rnd), label)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "BAIL").write_text(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n")
+    pids = builds(project_path, slug, label)
+    threading.Thread(target=_bail_later, args=(folder, project_path, slug, rnd, label, st["since"]), daemon=True).start()
+    return {"bailing": label, "round": rnd, "builds": pids}

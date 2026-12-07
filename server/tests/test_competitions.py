@@ -779,3 +779,74 @@ def test_everyone_can_start_next_round_from_one_entry(client, project, env):
 def test_a_new_competition_can_play_best_ball(client, project, env):
     slug = _create(client, project, best_ball=True).json()["slug"]
     assert _yaml.safe_load((_comps(env) / slug / "competition.yaml").read_text())["best_ball"] is True
+
+
+# --- Bail, from the server: works on a runner that never looks for BAIL ----------------------
+
+OLD_RUNNER = r'''
+import os, subprocess, sys, time
+# Like an older runner: claude -p runs in the runner's own process group, and nobody polls BAIL.
+wt, claude = sys.argv[1], sys.argv[2]
+p = subprocess.Popen([claude, "-p", "You are competitor P1"], cwd=wt)
+open(os.environ["CLAUDE_PID_FILE"], "w").write(str(p.pid))
+p.wait()
+open(os.environ["CLAUDE_PID_FILE"] + ".done", "w").write("handed in\n")   # it carries on to the harness
+time.sleep(60)
+'''
+
+FAKE_CLAUDE_BIN = "#!/usr/bin/env python3\nimport subprocess, time\nsubprocess.Popen(['sleep', '60'])\ntime.sleep(60)\n"
+
+
+def test_bail_stops_the_build_and_never_the_runner(client, project, env, monkeypatch):
+    import subprocess as sp
+    import time as tm
+    d = _with_sample(env)
+    with open(d / "events.jsonl", "a") as f:
+        f.write(json.dumps({"ts": "2026-12-06T22:00:00Z", "round": 2, "kind": "start", "who": "P1", "text": "claude:opus building"}) + "\n")
+    wt = Path(cc.worktree(str(env.project_dir), "sample", "P1"))
+    wt.mkdir()
+    bindir = env.tmp / "bin"
+    bindir.mkdir()
+    (bindir / "claude").write_text(FAKE_CLAUDE_BIN)
+    (bindir / "claude").chmod(0o755)
+    runner_py = env.tmp / "old_runner.py"
+    runner_py.write_text(OLD_RUNNER)
+    pidfile = env.tmp / "claude.pid"
+    monkeypatch.setenv("CLAUDE_PID_FILE", str(pidfile))
+    monkeypatch.setattr(cc, "BAIL_WAIT", 0.3)
+    monkeypatch.setattr(cc, "KILL_GRACE", 3)
+    runner = sp.Popen([_sys.executable, str(runner_py), str(wt), str(bindir / "claude")], start_new_session=True)
+    try:
+        for _ in range(100):
+            if pidfile.exists() and pidfile.read_text():
+                break
+            tm.sleep(0.05)
+        claude = int(pidfile.read_text())
+        tm.sleep(0.3)
+        assert os.getpgid(claude) == runner.pid                                    # the runner's group
+        url = f"/projects/{project['id']}/competitions/sample/rounds/2/P1/bail"
+        r = client.post(url)
+        assert r.status_code == 200, r.text
+        assert r.json() == {"bailing": "P1", "round": 2, "builds": [claude]}
+        assert (d / "rounds" / "2" / "P1" / "BAIL").exists()
+        for _ in range(100):
+            if Path(f"{pidfile}.done").exists():
+                break
+            tm.sleep(0.1)
+        assert Path(f"{pidfile}.done").exists()                                    # claude ended, the runner went on
+        assert runner.poll() is None                                               # and is still alive
+        for _ in range(50):
+            bailed = [json.loads(l) for l in (d / "events.jsonl").read_text().splitlines() if '"bailed"' in l]
+            if bailed:
+                break
+            tm.sleep(0.1)
+        assert len(bailed) == 1 and bailed[0]["who"] == "P1" and bailed[0]["text"].startswith("stopped by the owner")
+        # Refused for one that is not building, and for a round not being built.
+        assert client.post(f"/projects/{project['id']}/competitions/sample/rounds/2/P2/bail").status_code == 409
+        assert client.post(f"/projects/{project['id']}/competitions/sample/rounds/1/P1/bail").status_code == 409
+    finally:
+        try:
+            os.killpg(runner.pid, 9)
+        except OSError:
+            pass
+        runner.wait()

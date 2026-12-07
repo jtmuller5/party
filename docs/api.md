@@ -330,6 +330,15 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   `compete/<slug>/<label>/r<N>-own` first) and removes `start_from`. With `best_ball: true`
   in the yaml it does that every round, from the leader. Event `best_ball`; the record is
   `rounds/<n>/best_ball.json`. See the compete skill's SKILL.md.
+- `POST /projects/{id}/competitions/{slug}/rounds/{n}/{label}/bail` → `{"bailing", "round",
+  "builds": [pid]}`: stop a competitor's build now, for this round only; its work so far is
+  committed, handed in, harnessed and judged (not a disqualification). It writes
+  `rounds/<n>/<label>/BAIL`, which the runner polls for. A build still running 7 s later (a
+  runner started before bail existed never looks) is stopped from the server: the `claude -p`
+  processes working in the competitor's worktree get SIGTERM, then SIGKILL after 10 s, with
+  their descendants. An older runner's builds share the RUNNER's process group, so a group is
+  only signalled when the build leads it. Event `bailed`. 409 unless that competitor is
+  building in the current round.
 - `history` rows on the leaderboard carry each round's `model` and `kind` (rounds judged
   since 2026-12-07), so a model change shows where it happened.
 - `live` rows and a competitor's round carry `benched` and `joined` (the round a late joiner

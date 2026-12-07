@@ -14,6 +14,7 @@ import json
 import os
 import pathlib
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -153,21 +154,54 @@ def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_outpu
     return argv, env
 
 
-def run_agent(argv, env, cwd, log, timeout, append=False):
+BAIL_POLL = 5        # seconds between looks for a BAIL file
+KILL_GRACE = 10      # seconds between SIGTERM and SIGKILL
+
+
+def _stop(p):
+    """End a claude run and every tool it started: it leads its own process group."""
+    for sig, wait in ((signal.SIGTERM, KILL_GRACE), (signal.SIGKILL, 5)):
+        try:
+            os.killpg(p.pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+        try:
+            p.wait(timeout=wait)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def run_agent(argv, env, cwd, log, timeout, append=False, bail=None):
     """Run one claude -p, streaming its output to `log` as it goes.
 
-    Returns (final result text, session id, whether the run ended in an error, whether it timed out)."""
-    result, session, error, timed_out = "", None, False, False
+    The run has its own process group, so a timeout or a bail ends its tools too. With
+    `bail` (a path), the owner can stop it early: when that file appears the run is ended
+    and its work is handed in as it stands (not a failure, so it is not resumed).
+
+    Returns (final result text, session id, whether the run ended in an error, whether it
+    timed out, whether it was bailed)."""
+    result, session, error, timed_out, bailed = "", None, False, False, False
     start = log.stat().st_size if append and log.exists() else 0
     with open(log, "a" if append else "w") as f:
-        p = subprocess.Popen(argv, env=env, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, text=True)
-        try:
-            p.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
-            f.write("\n[compete] timed out\n")
-            timed_out = True
+        p = subprocess.Popen(argv, env=env, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, text=True,
+                             start_new_session=True)
+        deadline = time.time() + timeout
+        while True:
+            try:
+                p.wait(timeout=max(0.1, min(BAIL_POLL, deadline - time.time())))
+                break
+            except subprocess.TimeoutExpired:
+                if bail is not None and pathlib.Path(bail).exists():
+                    _stop(p)
+                    f.write("\n[compete] bailed by the owner\n")
+                    bailed = True
+                    break
+                if time.time() >= deadline:
+                    _stop(p)
+                    f.write("\n[compete] timed out\n")
+                    timed_out = True
+                    break
     with open(log, errors="replace") as f:
         f.seek(start)
         for line in f:
@@ -179,7 +213,9 @@ def run_agent(argv, env, cwd, log, timeout, append=False):
             if j.get("type") == "result":
                 result = j.get("result") or ""
                 error = bool(j.get("is_error")) or result.startswith("API Error")
-    return result, session, error, timed_out
+    if bailed:
+        error = False  # handed in as it stands, never resumed
+    return result, session, error, timed_out, bailed
 
 
 # -- prompts -------------------------------------------------------------------
@@ -442,10 +478,12 @@ def compete_round(c, s, rnd):
         argv, env = claude_cmd(competitor_prompt(c, s, label, rnd, wt, out, who, bb), who["model"], who["kind"],
                                app, wt, add_dirs=[out, c.dir], max_output=who.get("max_output"), lean=bool(who.get("lean")), context=who.get("context"))
         deadline = time.time() + timeout
-        res, session, error, timed_out = run_agent(argv, env, wt, out / "agent.log", timeout)
+        began = time.time()
+        bail = out / "BAIL"
+        res, session, error, timed_out, bailed = run_agent(argv, env, wt, out / "agent.log", timeout, bail=bail)
         for _ in range(5):  # a crash (an API error, a reply over the cap) is not the end of a round
             left = deadline - time.time()
-            if not error or timed_out or not session or left < 300:
+            if bailed or not error or timed_out or not session or left < 300:
                 break
             c.event(rnd, "resumed", label, f"after an error: {res[:160]}")
             argv, env = claude_cmd(
@@ -453,10 +491,14 @@ def compete_round(c, s, rnd):
                 "changes (small Edit calls, never a whole file at once), then finish as instructed.",
                 who["model"], who["kind"], app, wt, add_dirs=[out, c.dir],
                 max_output=who.get("max_output"), resume=session, lean=bool(who.get("lean")), context=who.get("context"))
-            res, session, error, timed_out = run_agent(argv, env, wt, out / "agent.log", left, append=True)
+            res, session, error, timed_out, bailed = run_agent(argv, env, wt, out / "agent.log", left, append=True, bail=bail)
+        if bailed:
+            c.event(rnd, "bailed", label, f"stopped by the owner after {max(1, round((time.time() - began) / 60))} min")
         if git(wt, "status", "--porcelain"):
             git(wt, "add", "-A")
             git(wt, "commit", "-qm", f"compete {c.slug} {label}: round {rnd} (uncommitted work)")
+        if bailed and not res:
+            res = "(the build was stopped before a final reply: judge the branch as it stands)"
         (out / "submission.md").write_text(res or "(no submission: the agent produced no final reply)")
         sha = git(wt, "rev-parse", "--short", "HEAD")
         (out / "diff.patch").write_text(git(wt, "diff", f"{s.get('base', 'main')}...HEAD"))

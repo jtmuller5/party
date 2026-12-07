@@ -117,3 +117,74 @@ def test_without_a_setting_or_once_builds_began_nothing_moves(mod, repo):
     (c.dir / "rounds" / "2" / "P1" / "agent.log").write_text("{}\n")      # P1 already building round 2
     assert mod.best_ball(c, c.spec(), 2, active(s)) is None
     assert sh(c.worktree("P1"), "rev-parse", "HEAD") == c2_head
+
+
+# --- Bail: the owner stops a build; the work is handed in and judged ----------------------------
+
+FAKE_CLAUDE = r'''
+import json, os, subprocess, sys, time
+prompt = sys.argv[sys.argv.index("-p") + 1]
+if "blind judge" in prompt:
+    v = {"entries": [{"label": l, "dq": False, "dq_reasons": [], "axes": {"Quality": {"score": 6, "why": "ok"}},
+                      "summary": "fine", "nudges": []} for l in ("P1", "P2")]}
+    print(json.dumps({"type": "result", "result": json.dumps(v), "session_id": "j"}), flush=True)
+elif "competitor P1" in prompt:
+    print(json.dumps({"type": "system", "subtype": "init", "session_id": "s1"}), flush=True)
+    open("figure.js", "w").write("p1 half done\n")                # work it never commits itself
+    child = subprocess.Popen(["sleep", "60"])                      # a tool it is running
+    open(os.environ["CHILD_PID_FILE"], "w").write(str(child.pid))
+    time.sleep(60)
+else:
+    open("figure.js", "w").write("p2 done\n")
+    subprocess.run(["git", "commit", "-qam", "p2"], check=True)
+    print(json.dumps({"type": "result", "result": "P2 is done.", "session_id": "s2"}), flush=True)
+'''
+
+
+def test_a_bailed_build_is_handed_in_harnessed_and_judged(mod, repo, tmp_path, monkeypatch):
+    import os
+    import sys
+    import threading
+    import time
+    fake = tmp_path / "claude.py"
+    fake.write_text(FAKE_CLAUDE)
+    child_file = tmp_path / "child.pid"
+    monkeypatch.setenv("CHILD_PID_FILE", str(child_file))
+    monkeypatch.setattr(mod, "claude_cmd", lambda prompt, model, kind, app, cwd, **kw: ([sys.executable, str(fake), "-p", prompt], dict(os.environ)))
+    monkeypatch.setattr(mod, "BAIL_POLL", 0.2)
+    monkeypatch.setattr(mod, "KILL_GRACE", 2)
+    c = mod.Comp(str(repo), "fig")
+    c.dir.mkdir(parents=True)
+    (c.dir / "brief.md").write_text("# Brief\n")
+    (c.dir / "rubric.md").write_text("| Quality | 10 | good |\n")
+    s = {"title": "Fig", "status": "running", "round": 1, "max_rounds": 1, "target": 9, "base": "main",
+         "timeout_min": 5, "harness": "mkdir -p {out} && echo ok > {out}/shot.txt",
+         "roster": [{"label": "P1", "kind": "claude", "model": "opus"}, {"label": "P2", "kind": "claude", "model": "sonnet"}],
+         "judges": [{"name": "J", "model": "opus"}]}
+    (c.dir / "competition.yaml").write_text(yaml.safe_dump(s))
+
+    def bail_soon():
+        for _ in range(100):
+            if child_file.exists():
+                break
+            time.sleep(0.1)
+        (c.dir / "rounds" / "1" / "P1" / "BAIL").write_text("now\n")
+    threading.Thread(target=bail_soon, daemon=True).start()
+    t0 = time.time()
+    rows = mod.compete_round(c, s, 1)
+    assert time.time() - t0 < 40                                       # it did not wait out the 60 s build
+    by = {r["label"]: r for r in rows}
+    assert not by["P1"]["dq"] and by["P1"]["score"] == 6.0             # judged like any entry, not a DQ
+    out = c.dir / "rounds" / "1" / "P1"
+    assert "bailed by the owner" in (out / "agent.log").read_text()
+    assert (out / "submission.md").read_text().startswith("(the build was stopped before a final reply")
+    assert (out / "harness.log").read_text().splitlines()[1] == "exit 0"
+    assert (out / "evidence" / "shot.txt").exists()
+    # Its uncommitted work was committed on its branch, and the tool it ran is gone.
+    assert sh(repo, "show", "compete/fig/p1:figure.js") == "p1 half done"
+    child = int(child_file.read_text())
+    assert not os.path.exists(f"/proc/{child}") or open(f"/proc/{child}/stat").read().rsplit(")", 1)[1].split()[0] == "Z"
+    ev = [json.loads(l) for l in (c.dir / "events.jsonl").read_text().splitlines()]
+    assert [e["kind"] for e in ev if e["who"] == "P1"].count("bailed") == 1
+    assert not [e for e in ev if e["kind"] == "resumed"]
+    assert by["P2"]["score"] == 6.0 and (c.dir / "rounds" / "1" / "P2" / "submission.md").read_text() == "P2 is done."

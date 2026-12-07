@@ -150,6 +150,14 @@ approaches have had a round or two to differ, and pair it with the findings boar
 knowledge moving without making the code converge. It is applied only before anyone builds a
 round; changing it mid-round counts from the next one.
 
+## Bail
+
+The owner can stop one competitor's build early: a `BAIL` file in `rounds/<n>/<label>/`
+(Party's Bail button writes it). The runner looks for it every 5 seconds, ends that run and
+the tools it started (each run has its own process group), and goes on as after a timeout:
+stray changes committed, the submission written, the harness run, the entry judged. It is not
+a disqualification and the run is not resumed. Event `bailed`.
+
 ## Robustness
 
 - A competitor whose run ends in an error (an API error, a reply over the output cap) is
