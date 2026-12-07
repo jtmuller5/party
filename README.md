@@ -162,7 +162,7 @@ seconds, so a server that is down never slows a session.
 
 A project's competitions (agents racing on one task, scored by blind judges) are created,
 started and stopped from its page in the app. The runner is `skills/compete/compete.py`,
-which the server starts from this repository. To run competitions from a Claude Code
+which the server starts from this repository. Restarting the server never stops a competition: on Linux each runner gets its own systemd scope. To run competitions from a Claude Code
 session too, copy the skill (a copy, not a symlink):
 
 ```bash

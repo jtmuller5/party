@@ -298,9 +298,13 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   (`skills/compete/`): a full brief, a weighted rubric with DQ gates, a harness built,
   tested and committed, then `status: ready`. The chat's id is kept as `setup_chat` in the
   yaml, and the summary carries it. The slug comes from the title (`-2`, `-3`... when taken).
-- `POST /projects/{id}/competitions/{slug}/start` → `{"started": true, "pid"}`. Runs
-  `skills/compete/compete.py run <project> <slug>` from this repository, detached (its own
-  session, output appended to `rounds/run.log`), pid in `runner.pid`. 409 while it is being
+- `POST /projects/{id}/competitions/{slug}/start` → `{"started": true, "pid", "scope", "note"}`.
+  Runs `skills/compete/compete.py run <project> <slug>` from this repository, detached (its
+  own session, output appended to `rounds/run.log`), pid in `runner.pid`. **Restarting the
+  server never stops a competition:** with a user systemd the runner gets its own transient
+  scope (`systemd-run --user --scope`, unit `compete-<project>-<slug>-<time>` in `scope`), so it
+  is outside the server's cgroup; without one (macOS, no user bus) it starts as a plain child
+  and `note` says a restart of the server's service would stop it. 409 while it is being
   set up, has no harness, is done with no rounds left, or a runner for it is already alive.
 - `POST /projects/{id}/competitions/{slug}/keep-going` `{"rounds": 1}` → `{"started", "pid",
   "max_rounds"}`: more rounds for a finished or stopped competition, started at once.

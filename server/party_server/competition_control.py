@@ -255,6 +255,31 @@ def runner_argv(project_path: str, slug: str) -> list[str]:
     return [shutil.which("python3") or sys.executable, str(RUNNER), "run", project_path, slug]
 
 
+def _user_bus() -> bool:
+    """A user systemd to ask for a scope: its bus socket in XDG_RUNTIME_DIR."""
+    run = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return os.path.exists(os.path.join(run, "bus"))
+
+
+def scope_unit(project_path: str, slug: str) -> str:
+    name = re.sub(r"[^A-Za-z0-9_.-]+", "-", f"compete-{Path(project_path).name}-{slug}-{int(time.time())}")
+    return name[:200]
+
+
+def spawn_argv(project_path: str, slug: str) -> tuple[list[str], Optional[str]]:
+    """How to start a runner so that RESTARTING THE SERVER NEVER STOPS A COMPETITION
+    (2026-12-07: a restart of party.service killed two runners, which lived in its cgroup;
+    setsid does not leave a cgroup). With a user systemd, the runner gets its own transient
+    scope: systemd-run moves itself into it and then becomes the runner (same pid). Else
+    (macOS, no user bus) the plain spawn, and the scope is None."""
+    argv = runner_argv(project_path, slug)
+    sr = shutil.which("systemd-run")
+    if sys.platform.startswith("linux") and sr and _user_bus():
+        unit = scope_unit(project_path, slug)
+        return [sr, "--user", "--scope", "--quiet", "--collect", f"--unit={unit}", "--", *argv], unit
+    return argv, None
+
+
 def _env(app: Party) -> dict:
     env = dict(os.environ)
     if app.config.gateway:
@@ -291,13 +316,29 @@ def start(project_id: str, slug: str, app: Party = Depends(party)):
     try:
         log.write(f"\n--- started from Party at {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}\n".encode())
         log.flush()
-        proc = subprocess.Popen(runner_argv(project_path, slug), cwd=project_path, env=_env(app),
-                                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                start_new_session=True, close_fds=True)
+        argv, unit = spawn_argv(project_path, slug)
+        env = _env(app)
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+
+        def spawn(a):
+            return subprocess.Popen(a, cwd=project_path, env=env, stdin=subprocess.DEVNULL, stdout=log,
+                                    stderr=subprocess.STDOUT, start_new_session=True, close_fds=True)
+        proc = spawn(argv)
+        note = None
+        if unit:
+            # systemd-run that cannot make the scope exits at once: then the plain spawn.
+            try:
+                if proc.wait(timeout=1.5) != 0:
+                    unit, note = None, "systemd-run could not make a scope: started inside the server's cgroup"
+                    proc = spawn(runner_argv(project_path, slug))
+            except subprocess.TimeoutExpired:
+                pass
+        else:
+            note = "no user systemd here: the runner stops if the server's service is restarted"
     finally:
         log.close()
     Path(folder, "runner.pid").write_text(f"{proc.pid}\n")
-    return {"started": True, "pid": proc.pid, "competition": fresh(app, project_id, slug)}
+    return {"started": True, "pid": proc.pid, "scope": unit, "note": note, "competition": fresh(app, project_id, slug)}
 
 
 @router.post("/projects/{project_id}/competitions/{slug}/stop")

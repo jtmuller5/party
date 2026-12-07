@@ -4,6 +4,8 @@ forgives what is half-written, and serves evidence images from inside the folder
 import json
 import os
 import shutil
+
+import pytest
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -869,3 +871,51 @@ def test_every_projects_competitions_and_only_the_active_ones(client, project, e
     assert {c["slug"] for c in got} == {"sample", "finished"}
     assert all(c["project_id"] == project["id"] and c["project_name"] == project["name"] for c in got)
     assert [c["slug"] for c in client.get("/competitions?active=1").json()] == ["sample"]
+
+
+# --- Restarting the server never stops a competition -----------------------------------------
+
+def test_runners_start_in_their_own_systemd_scope_when_there_is_one(monkeypatch):
+    monkeypatch.setattr(cc.shutil, "which", lambda name: "/usr/bin/systemd-run" if name == "systemd-run" else "/usr/bin/python3")
+    monkeypatch.setattr(cc, "_user_bus", lambda: True)
+    monkeypatch.setattr(cc.sys, "platform", "linux")
+    argv, unit = cc.spawn_argv("/home/me/projects/app", "fig")
+    assert argv[:6] == ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}"]
+    assert unit.startswith("compete-app-fig-")
+    assert argv[6] == "--" and argv[7:] == cc.runner_argv("/home/me/projects/app", "fig")
+    # No user systemd (macOS, a container): the plain spawn.
+    monkeypatch.setattr(cc, "_user_bus", lambda: False)
+    assert cc.spawn_argv("/home/me/projects/app", "fig") == (cc.runner_argv("/home/me/projects/app", "fig"), None)
+    monkeypatch.setattr(cc, "_user_bus", lambda: True)
+    monkeypatch.setattr(cc.sys, "platform", "darwin")
+    assert cc.spawn_argv("/home/me/projects/app", "fig")[1] is None
+
+
+@pytest.mark.skipif(not (shutil.which("systemd-run") and cc._user_bus()), reason="needs a user systemd")
+def test_a_started_runner_lives_outside_the_servers_cgroup(client, project, env, monkeypatch):
+    slug = _create(client, project).json()["slug"]
+    d = _comps(env) / slug
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    spec.update(status="ready", harness="true")
+    (d / "competition.yaml").write_text(_yaml.safe_dump(spec))
+    fake = env.tmp / "compete.py"
+    fake.write_text("import time\ntime.sleep(30)\n")
+    monkeypatch.setattr(cc, "runner_argv", lambda p, s: [_sys.executable, str(fake), "run", p, s])
+    r = client.post(f"/projects/{project['id']}/competitions/{slug}/start").json()
+    pid = r["pid"]
+    try:
+        assert r["scope"] and r["note"] is None
+        for _ in range(30):
+            cg = Path(f"/proc/{pid}/cgroup").read_text()
+            if r["scope"] in cg:
+                break
+            _time.sleep(0.1)
+        assert f"/{r['scope']}.scope" in cg                                     # its own scope
+        assert Path(f"/proc/{os.getpid()}/cgroup").read_text() != cg            # not the server's
+        assert client.get(f"/projects/{project['id']}/competitions/{slug}").json()["runner"]["alive"] is True
+    finally:
+        os.kill(pid, 9)
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
