@@ -23,6 +23,7 @@ class Env:
         monkeypatch.setenv("FAKE_CLAUDE_LOG", str(self.log))
         monkeypatch.setenv("FAKE_CLAUDE_LOCKS", str(tmp_path))
         monkeypatch.setenv("FAKE_CLAUDE_HOME", str(tmp_path / "claude"))
+        monkeypatch.setenv("PARTY_DATA", str(tmp_path / "party-data"))   # never the real archive
         self.clients = []
 
     def config(self, **kw) -> Config:

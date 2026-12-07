@@ -410,6 +410,13 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
 - `GET /competitions/models/head-to-head?a=<key>&b=<key>[&since&project&slug]` → `{"meetings",
   "a_wins", "b_wins", "ties", "a_share", "rounds": [...]}`: every round both played in the same
   competition, and who outscored whom.
+- `POST /projects/{id}/competitions/{slug}/traces` `{"round"?, "label"?}` → `{"url", "name", "size",
+  "expires_in"}`: a zip of the competition's archived traces (or one round's, or one competitor's
+  in one round; `label` needs `round`), from `$PARTY_DATA/competitions/<project>/<slug>/` (see the
+  compete skill's Traces section). `url` is `/downloads/<token>.zip`, which needs no bearer token
+  for 30 minutes (for a browser that cannot send one). 404 before anything is archived.
+  `GET /competitions/models` also returns `traces`, where the archives live, and reads each
+  competition's `manifest.jsonl` where there is one.
 - `GET /projects/{id}/competitions/{slug}/evidence?path=<path>` → one image (PNG, JPEG,
   WebP, GIF), by its path relative to the competition's folder, as an entry's `evidence`
   lists it, or a `selfcheck/` image. The resolved path (symlinks followed) must stay inside the folder; anything

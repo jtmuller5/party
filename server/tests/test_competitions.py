@@ -1073,3 +1073,52 @@ def test_head_to_head(client, project, env):
     h = client.get("/competitions/models/head-to-head", params={"a": "claude/opus", "b": "gateway/local"}).json()
     assert (h["meetings"], h["a_wins"]) == (2, 2)
     assert client.get("/competitions/models/head-to-head", params={"a": "x", "b": "x"}).status_code == 400
+
+
+# --- Traces: the archive, read and downloaded ------------------------------------------------
+
+def _archive(env, slug, rows, files=()):
+    root = env.tmp / "party-data" / "competitions" / env.project_dir.name / slug
+    root.mkdir(parents=True)
+    (root / "manifest.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    for f in files:
+        (root / f).parent.mkdir(parents=True, exist_ok=True)
+        (root / f).write_bytes(b"x" * 10)
+    return root
+
+
+def test_models_read_the_archives_manifest_when_there_is_one(client, project, env):
+    _models_fixture(env)
+    _archive(env, "alpha", [{"round": 3, "label": "P2", "kind": "claude", "model": "sonnet", "score": 9.0, "dq": False,
+                             "tokens": {"prompt_tokens": 777, "completion_tokens": 7}, "minutes": 12.5}])
+    got = client.get("/competitions/models").json()
+    assert got["traces"].endswith("/party-data/competitions")
+    s = next(m for m in got["models"] if m["key"] == "claude/sonnet")
+    alpha = next(c for c in s["per_competition"] if c["slug"] == "alpha")
+    assert alpha["rounds"][0]["tokens"] == {"prompt_tokens": 777, "completion_tokens": 7} and alpha["rounds"][0]["minutes"] == 12.5
+
+
+def test_traces_download_as_a_link_that_needs_no_token(env, project):
+    c = env.clients[0]
+    _with_sample(env)
+    url = f"/projects/{project['id']}/competitions/sample/traces"
+    assert c.post(url, json={}).status_code == 404                          # nothing archived yet
+    _archive(env, "sample", [{"round": 1, "label": "P1"}],
+             files=["rounds/1/P1/agent.log.zst", "rounds/1/P1/evidence/front.png", "rounds/2/P2/agent.log.zst"])
+    got = c.post(url, json={}).json()
+    assert got["name"] == f"{env.project_dir.name}-sample.zip" and got["url"].startswith("/downloads/")
+    bare = TestClient(c.app)
+    r = bare.get(got["url"])                                                 # no token: the link is the secret
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    import io
+    import zipfile
+    names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+    assert sorted(names) == sorted([f"{env.project_dir.name}-sample/manifest.jsonl", f"{env.project_dir.name}-sample/rounds/1/P1/agent.log.zst",
+                                    f"{env.project_dir.name}-sample/rounds/1/P1/evidence/front.png", f"{env.project_dir.name}-sample/rounds/2/P2/agent.log.zst"])
+    one = c.post(url, json={"round": 1, "label": "P1"}).json()
+    names = zipfile.ZipFile(io.BytesIO(bare.get(one["url"]).content)).namelist()
+    assert all("/rounds/1/P1/" in n or n.endswith("manifest.jsonl") for n in names) and len(names) == 3
+    assert c.post(url, json={"label": "P1"}).status_code == 400
+    assert c.post(url, json={"round": 9}).status_code == 404
+    assert bare.get("/downloads/" + "x" * 32 + ".zip").status_code == 404
+    assert bare.get("/downloads/short.zip").status_code == 401                # not a link's shape: the token is needed

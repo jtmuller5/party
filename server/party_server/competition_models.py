@@ -25,7 +25,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from . import competition_logs
+from . import competition_logs, competition_traces
 from . import competitions as comp
 from .state import Party, party
 
@@ -87,6 +87,8 @@ def entries(app: Party, project: str = "", slug: str = "", since: float = 0.0) -
                 continue
             spec = comp._spec(folder)
             events = comp._events(folder, keep=100000)
+            # The archive's manifest, where there is one: its model, tokens and minutes per entry.
+            archived = competition_traces.manifest(p["path"], s)
             scored_at: dict[int, float] = {}
             for e in events:
                 if e.get("kind") == "scored":
@@ -100,23 +102,30 @@ def entries(app: Party, project: str = "", slug: str = "", since: float = 0.0) -
                 ended = scored_at.get(rnd) or comp._iso_seconds(str(board.get("updated") or ""))
                 if since and ended and ended < since:
                     continue
-                if h.get("model"):
+                row = archived.get((rnd, label))
+                if row and row.get("model"):
+                    kind, model = str(row.get("kind") or "claude"), str(row["model"])
+                elif h.get("model"):
                     kind = str(h.get("kind") or model_at(spec, events, label, rnd)[0] or "claude")
                     model = str(h["model"])
                 else:
                     kind, model = model_at(spec, events, label, rnd)
                 if not model:
                     continue
-                start = next((_when(e) for e in events if e.get("kind") == "start" and str(e.get("who")) == label
-                              and comp._int(e.get("round")) == rnd), 0.0)
-                done = next((_when(e) for e in events if e.get("kind") == "submitted" and str(e.get("who")) == label
-                             and comp._int(e.get("round")) == rnd), 0.0)
-                tokens = competition_logs.usage(os.path.join(folder, "rounds", str(rnd), label, "agent.log"))
+                if row:
+                    tokens, minutes = row.get("tokens"), row.get("minutes")
+                else:
+                    start = next((_when(e) for e in events if e.get("kind") == "start" and str(e.get("who")) == label
+                                  and comp._int(e.get("round")) == rnd), 0.0)
+                    done = next((_when(e) for e in events if e.get("kind") == "submitted" and str(e.get("who")) == label
+                                 and comp._int(e.get("round")) == rnd), 0.0)
+                    tokens = competition_logs.usage(os.path.join(folder, "rounds", str(rnd), label, "agent.log"))
+                    minutes = round((done - start) / 60, 1) if start and done > start else None
                 out.append({
                     "project_id": p["id"], "project_name": p["name"], "slug": s, "title": str(spec.get("title") or s),
                     "round": rnd, "label": label, "kind": kind, "model": model, "key": f"{kind}/{model}",
                     "score": 0.0 if h.get("dq") else float(comp._num(h.get("score")) or 0.0), "dq": bool(h.get("dq")),
-                    "ended": ended or None, "minutes": round((done - start) / 60, 1) if start and done > start else None,
+                    "ended": ended or None, "minutes": minutes,
                     "tokens": tokens,
                     "won_competition": str(spec.get("status")) == "done" and str(spec.get("winner") or "") == label
                     and rnd == max(comp._int(x.get("round")) for x in board["history"] if str(x.get("label")) == label),
@@ -225,7 +234,8 @@ def models(since: str = "", project: str = "", slug: str = "", app: Party = Depe
     rows = entries(app, project, slug, _since(since))
     return {"models": summarise(rows, _labels(app)), "rounds": len({(r["project_id"], r["slug"], r["round"]) for r in rows}),
             "competitions": len({(r["project_id"], r["slug"]) for r in rows}),
-            "note": "Rubrics differ between competitions: compare beat % (who outscored whom) before average scores."}
+            "note": "Rubrics differ between competitions: compare beat % (who outscored whom) before average scores.",
+            "traces": str(competition_traces.traces_root())}
 
 
 @router.get("/competitions/models/head-to-head")

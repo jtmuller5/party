@@ -154,6 +154,7 @@ def test_a_bailed_build_is_handed_in_harnessed_and_judged(mod, repo, tmp_path, m
     monkeypatch.setattr(mod, "BAIL_POLL", 0.2)
     # Neither wait for this machine's memory nor queue behind real competitions' harnesses.
     monkeypatch.setenv("COMPETE_MIN_FREE_GB", "0")
+    monkeypatch.setenv("PARTY_DATA", str(tmp_path / "data"))
     monkeypatch.setattr(mod, "HARNESS_LOCK", tmp_path / "harness.lock")
     monkeypatch.setattr(mod, "KILL_GRACE", 2)
     c = mod.Comp(str(repo), "fig")
@@ -191,6 +192,34 @@ def test_a_bailed_build_is_handed_in_harnessed_and_judged(mod, repo, tmp_path, m
     assert [e["kind"] for e in ev if e["who"] == "P1"].count("bailed") == 1
     assert not [e for e in ev if e["kind"] == "resumed"]
     assert by["P2"]["score"] == 6.0 and (c.dir / "rounds" / "1" / "P2" / "submission.md").read_text() == "P2 is done."
+
+    # TRACES: the exact prompts and how each ran, in the round's folder.
+    assert "You are competitor P1" in (out / "prompt.md").read_text()
+    run = json.loads((out / "run.json").read_text())
+    assert (run["kind"], run["model"], run["outcome"], run["resumes"]) == ("claude", "opus", "bailed", 0)
+    assert "<prompt.md>" in run["argv"] and run["started"] and run["ended"] and run["timeout_s"] == 300
+    p2 = json.loads((c.dir / "rounds" / "1" / "P2" / "run.json").read_text())
+    assert (p2["outcome"], p2["session"]) == ("finished", "s2")
+    jdir = c.dir / "rounds" / "1" / "judge-j"
+    assert "blind judge" in (jdir / "prompt.md").read_text() and json.loads((jdir / "run.json").read_text())["attempts"] == 1
+    # Each entry's judged commit is tagged.
+    assert sh(repo, "rev-parse", "compete/fig/p1/r1^{commit}") == sh(repo, "rev-parse", "compete/fig/p1")
+    # Archived outside the repo, with a manifest row per entry.
+    root = tmp_path / "data" / "competitions" / repo.name / "fig"
+    manifest = [json.loads(l) for l in (root / "manifest.jsonl").read_text().splitlines()]
+    assert [(m["round"], m["label"], m["kind"], m["model"], m["score"], m["rank"]) for m in manifest] == [
+        (1, "P1", "claude", "opus", 6.0, 1), (1, "P2", "claude", "sonnet", 6.0, 1)]
+    m1 = manifest[0]
+    assert m1["tag"] == "compete/fig/p1/r1" and m1["prompt"] == "rounds/1/P1/prompt.md.zst"
+    assert "rounds/1/P1/evidence/shot.txt.zst" in m1["files"] and "rounds/1/P1/agent.log.zst" in m1["files"]
+    assert (root / "rounds" / "1" / "judge-j" / "judge.log.zst").exists()
+    assert (root / "rounds" / "1" / "_competition" / "competition.yaml").exists()
+    assert not list(root.rglob("selfcheck"))
+    # Archiving again changes nothing.
+    before = {f: f.stat().st_mtime for f in root.rglob("*.zst")}
+    mod.traces.archive(c, c.spec(), c.board())
+    assert {f: f.stat().st_mtime for f in root.rglob("*.zst")} == before
+    assert [json.loads(l) for l in (root / "manifest.jsonl").read_text().splitlines()] == manifest
 
 
 # --- Other vendors' agent CLIs: the command, and their streams as Claude Code's ------------------
@@ -280,3 +309,32 @@ def test_the_runner_runs_codex_and_antigravity_competitors_through_agents_py(mod
     argv, _ = mod.claude_cmd("p", "pro", "antigravity", "a", "/w")
     assert argv[2] == "antigravity"
     Path(argv[argv.index("--prompt-file") + 1]).unlink()
+
+
+
+def test_archive_backfills_a_competition_without_saved_prompts(mod, repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("PARTY_DATA", str(tmp_path / "data"))
+    c = mod.Comp(str(repo), "old")
+    c.dir.mkdir(parents=True)
+    (c.dir / "competition.yaml").write_text(yaml.safe_dump({"title": "Old", "roster": [
+        {"label": "P1", "kind": "claude", "model": "opus"}, {"label": "P2", "kind": "claude", "model": "sonnet"}]}))
+    for label, score in (("P1", 7.0), ("P2", 5.0)):
+        d = c.dir / "rounds" / "1" / label
+        (d / "evidence").mkdir(parents=True)
+        (d / "agent.log").write_text(json.dumps({"type": "result", "usage": {"input_tokens": 10, "output_tokens": 2}}) + "\n")
+        (d / "evidence" / "front.png").write_bytes(b"\x89PNG")
+        (d / "selfcheck").mkdir()
+        (d / "selfcheck" / "wip.png").write_bytes(b"\x89PNG")
+    (c.dir / "events.jsonl").write_text(json.dumps({"ts": "2026-12-06T10:00:00Z", "round": 1, "kind": "config", "who": "P2",
+                                                   "text": "model local → claude:sonnet from round 2"}) + "\n")
+    c.write_board({"round": 1, "entries": [], "history": [{"round": 1, "label": "P1", "score": 7.0, "dq": False},
+                                                          {"round": 1, "label": "P2", "score": 5.0, "dq": False}]})
+    root = mod.traces.archive(c, c.spec(), c.board())
+    rows = [json.loads(l) for l in (root / "manifest.jsonl").read_text().splitlines()]
+    assert [(r["label"], r["kind"], r["model"], r["prompt"], r["tokens"]) for r in rows] == [
+        ("P1", "claude", "opus", None, {"prompt_tokens": 10, "completion_tokens": 2}),
+        ("P2", "gateway", "local", None, {"prompt_tokens": 10, "completion_tokens": 2})]   # its model then, from the config event
+    assert (root / "rounds" / "1" / "P1" / "evidence" / "front.png").read_bytes() == b"\x89PNG"
+    assert not (root / "rounds" / "1" / "P1" / "selfcheck").exists()
+    assert mod.traces.archive(c, c.spec(), c.board()) == root       # again: same place, nothing new
+    assert len((root / "manifest.jsonl").read_text().splitlines()) == 2
