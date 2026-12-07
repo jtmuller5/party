@@ -228,7 +228,8 @@ def _state_of(events: list[dict], rnd: int, label: str) -> dict:
         elif kind == "submitted":
             st.update(state="submitted", sha=text.split(" ", 1)[0] or None)
         elif kind == "harness":
-            st["state"] = "harness_ok" if text.strip() == "exit 0" else "harness_failed"
+            ok = re.match(r"\s*exit 0\b", text or "")  # "exit 0 (re-run: ...)" passes too
+            st["state"] = "harness_ok" if ok else "harness_failed"
         elif kind == "scored":
             st.update(state="scored", score=_num(text.split(" ", 1)[0]), dq="DQ" in text)
         else:

@@ -409,8 +409,8 @@ export function eventSentence(e: CompetitionEvent, models: Record<string, string
       return sha ? `${me} handed in its work (commit ${sha})` : `${me} handed in its work`;
     }
     case 'harness':
-      return /^exit 0$/.test(text)
-        ? `${me}'s entry passed the screenshot test`
+      return /^exit 0\b/.test(text)
+        ? `${me}'s entry passed the screenshot test${/re-run/i.test(text) ? ' on a re-run' : ''}`
         : `${me}'s entry failed the screenshot test: disqualified`;
     case 'judging':
       return `${label || 'A judge'} (judge) is scoring the entries`;

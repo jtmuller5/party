@@ -794,7 +794,7 @@ function History({c}: {c: Competition}) {
 /** One event as a sentence, its time small at the right. */
 function EventRow({event: e, models}: {event: CompetitionEvent; models: Record<string, string>}) {
   const t = useTheme();
-  const bad = e.kind === 'error' || (e.kind === 'harness' && !/^exit 0$/.test(String(e.text ?? '').trim())) || /\bDQ$/.test(String(e.text ?? ''));
+  const bad = e.kind === 'error' || (e.kind === 'harness' && !/^exit 0\b/.test(String(e.text ?? '').trim())) || /\bDQ$/.test(String(e.text ?? ''));
   const good = e.kind === 'winner';
   return (
     <View style={{flexDirection: 'row', alignItems: 'flex-start', paddingHorizontal: 4, paddingVertical: 5}}>
