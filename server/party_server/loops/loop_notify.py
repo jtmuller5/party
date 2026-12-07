@@ -46,7 +46,7 @@ _db = None
 
 # Qwen3.6-35B on chonky GPU 0: the house small model for short local calls.
 MODEL_URL = os.environ.get("GUS_NOTIFY_LLM_URL") or ""   # set by loops.setup from the gateway
-MODEL = "qwen3.6-35b"
+MODEL = "role:fast"   # the gateway's name; MODEL_URL is the gateway
 TITLE_MAX = 60
 BODY_MAX = 240
 WAIT_MAX = 55
