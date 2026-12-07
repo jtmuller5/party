@@ -91,6 +91,8 @@ const judgingNow = {round: 2, active: true, done: false, judges: [{
 }]};
 
 let competitions: any[] = [summary, setup];
+// What keep-going answers: the competition as the server reads it right after (or an error).
+let keepGoingAnswer: any = null;
 let board: any = full;
 let calls: string[] = [];
 let posts: {path: string; method: string; body: any}[] = [];
@@ -110,6 +112,9 @@ beforeEach(async () => {
     calls.push(path);
     const method = init?.method ?? 'GET';
     if (method !== 'GET') posts.push({path: url.replace('http://srv:8140', ''), method, body: init?.body ? JSON.parse(init.body) : undefined});
+    if (path.endsWith('/keep-going') && keepGoingAnswer?.error) {
+      return {ok: false, status: 409, text: async () => JSON.stringify({detail: keepGoingAnswer.error})};
+    }
     if (path.endsWith('/like')) {
       return {ok: true, status: 200, text: async () => JSON.stringify({id: path.split('/')[6], liked: method === 'POST', likes: method === 'POST' ? 1 : 0})};
     }
@@ -128,7 +133,7 @@ beforeEach(async () => {
       : path.endsWith('/bail') ? {bailing: path.split('/')[7], round: Number(path.split('/')[6]), builds: [123]}
       : path === '/projects/p1/competitions/fig/roster' ? {label: 'P5', joins: 3}
       : path.startsWith('/projects/p1/competitions/fig/roster/') ? {label: path.split('/')[6], benched: JSON.parse(init.body).benched, from: 3}
-      : path === '/projects/p1/competitions/fig/keep-going' ? {started: true, pid: 7, max_rounds: 5}
+      : path === '/projects/p1/competitions/fig/keep-going' ? (keepGoingAnswer ?? {started: true, pid: 7, max_rounds: 5})
       : path === '/projects/p1/competitions/fig/ship-winner' ? {chat_id: 'c42', branch: 'compete/x/p1', label: 'P1'}
       : path === '/chats/c42' ? {chat: {id: 'c42', project_id: 'p1', title: 'Ship P1', busy: true, archived: false, created_at: 0, updated_at: 0, last_text: '', error: ''}, messages: [], steps: []}
       : path === '/projects/p1/competitions-options' ? options
@@ -803,6 +808,50 @@ test('bail: from a building competitor\'s page and from its row\'s long-press me
 test('a bailed build reads as a sentence', () => {
   expect(eventSentence({kind: 'bailed', who: 'P3', text: 'stopped by the owner after 42 min', round: 3}, {P3: 'local'}))
     .toBe('P3 (local) was stopped by you after 42 min; its work so far is handed in');
+});
+
+test('keep going hides the finished tiles at once and shows the next round starting', async () => {
+  const finished = {...full, status: 'done', round: 3, max_rounds: 3, winner: 'P1', runner: {alive: false, pid: null, stopping: false},
+    leaderboard: {...full.leaderboard, round: 3, entries: [{...entries[0], score: 9.2}, entries[1]]}, target: 9,
+    live: [{...live[0], round: 3, state: 'scored'}, {...live[1], round: 3, state: 'scored'}]};
+  board = finished;
+  const running = {...finished, status: 'running', winner: null, max_rounds: 4, runner: {alive: true, pid: 7, stopping: false}};
+  keepGoingAnswer = {started: true, pid: 7, max_rounds: 4, competition: running};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  expect(texts(r)).toContain('Ship the winner');
+  board = running;                                       // what a poll reads now: the server flipped it first
+  await press(r, 'Keep going');
+  const s = texts(r);
+  expect(s).not.toContain('Winner: P1');
+  expect(s).not.toContain('Ship the winner');
+  expect(s).not.toContain('Keep going: more rounds');
+  expect(s).toContain('round 4/4 · starting');
+  expect(s).toContain('Round 4 · starting');
+  expect(s).toContain('waiting');
+  // It polls every 4 s from now.
+  const n = () => calls.filter(c => c === '/projects/p1/competitions/fig').length;
+  const before = n();
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(4100); });
+  await flush();
+  expect(n()).toBeGreaterThan(before);
+  keepGoingAnswer = null;
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('keep going that fails puts the finished state back and says why', async () => {
+  const {Alert} = require('react-native');
+  const spy = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  board = {...full, status: 'done', round: 3, max_rounds: 3, winner: 'P1', runner: {alive: false, pid: null, stopping: false},
+    leaderboard: {...full.leaderboard, entries: [{...entries[0], score: 9.2}, entries[1]]}, target: 9};
+  keepGoingAnswer = {error: 'a runner is already running for this competition'};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r, 'Keep going');
+  expect(spy).toHaveBeenCalledWith('Party', 'a runner is already running for this competition');
+  expect(texts(r)).toContain('Ship the winner');
+  expect(texts(r)).not.toContain('starting');
+  keepGoingAnswer = null;
+  spy.mockRestore();
+  await ReactTestRenderer.act(async () => r.unmount());
 });
 
 describe('at 340 px with text at 1.3x', () => {

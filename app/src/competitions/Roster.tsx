@@ -2,7 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {Alert, Switch, Text, View} from 'react-native';
 
 import {errorText} from '../api/client';
-import {CompetitionOptions, ModelChoice, competitionsApi} from '../api/competitions';
+import {Competition, CompetitionOptions, ModelChoice, competitionsApi} from '../api/competitions';
 import {Sheet, SheetRow} from '../components/Sheet';
 import {HeaderAction} from '../components/ui';
 import {useTheme} from '../theme';
@@ -29,7 +29,7 @@ export function AddCompetitorSheet({
   projectId: string;
   slug: string;
   joinsFrom: number;
-  onAdded: (label: string) => void;
+  onAdded: (label: string, fresh?: Competition) => void;
 }) {
   const t = useTheme();
   const [opts, setOpts] = useState<CompetitionOptions | null>(null);
@@ -55,7 +55,7 @@ export function AddCompetitorSheet({
         model: pick.model,
         lean,
       });
-      onAdded(got.label);
+      onAdded(got.label, got.competition);
       onClose();
     } catch (e) {
       Alert.alert('Party', errorText(e));

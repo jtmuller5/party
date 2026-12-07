@@ -154,26 +154,54 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const runnerNote = dead ? 'runner not running' : runner?.alive && runner.stopping ? 'stopping after this round' : null;
   const startable = !!c && !runner?.alive && (dead || c.status === 'ready' || c.status === 'stopped' || c.status === 'failed');
   const [acting, setActing] = useState(false);
+  // A round about to start (after Keep going or Start): shown as starting until the runner
+  // writes it (or the competition stops moving).
+  const [starting, setStarting] = useState<number | null>(null);
+  useEffect(() => {
+    if (starting === null || !c) return;
+    if (c.round >= starting || (!isLive(c.status) && !acting)) setStarting(null);
+  }, [c, starting, acting]);
+  const isStarting = starting !== null && !!c && c.round < starting && c.status === 'running';
   const [more, setMore] = useState('1');
   const done = c?.status === 'done';
   /** Best ball by hand, pending: everyone starts the next round from this one. */
   const startFrom = (c?.spec as {start_from?: string} | undefined)?.start_from;
   const winner = done ? (c?.leaderboard?.entries ?? []).find(e => e.label === c?.winner) ?? (c?.leaderboard?.entries ?? []).find(e => !e.dq) : undefined;
-  const act = async (f: () => Promise<unknown>) => {
+  /**
+   * Do something to the competition and show it AT ONCE (2026-12-06: "the UI should instantly
+   * update" after Keep going): `optimistic` is drawn before the request (a round about to
+   * start: `startsRound`), the fresh competition the server sends back replaces it, and a
+   * failure puts back what was there and says why.
+   */
+  const act = async (f: () => Promise<unknown>, optimistic?: Partial<Competition>, startsRound?: number) => {
     setMenu(false);
     setActing(true);
+    const before = c;
+    if (optimistic && c) setC({...c, ...optimistic});
+    if (startsRound) setStarting(startsRound);
     try {
-      await f();
+      const got = await f();
+      const freshC = (got as {competition?: Competition} | undefined)?.competition;
+      if (freshC) setC(freshC);
     } catch (e) {
+      if (before) setC(before);
+      setStarting(null);
       Alert.alert('Party', errorText(e));
     } finally {
       setActing(false);
       load();
     }
   };
+  /** Use the competition an action brought back, else load it. */
+  const apply = (x?: Competition | null) => (x ? setC(x) : load());
   const boardRound = c?.leaderboard?.round ?? 0;
   // The round being built: every competitor's state in it, above the last judged board.
-  const inProgress = !!c && (c.live?.length ?? 0) > 0 && c.round > 0 && (!c.leaderboard || boardRound < c.round);
+  const inProgress = !!c && (c.live?.length ?? 0) > 0 && (isStarting || (c.round > 0 && (!c.leaderboard || boardRound < c.round)));
+  // While a round is starting, everyone is waiting for it.
+  const liveRows = isStarting
+    ? (c?.live ?? []).filter(x => !x.benched).map(x => ({...x, round: starting!, state: 'waiting' as const, sha: null, score: null, dq: false, since: null}))
+    : c?.live ?? [];
+  const liveRound = isStarting ? starting! : c?.round ?? 0;
   const rounds = c?.rounds?.length ? c.rounds : c && c.round > 0 ? Array.from({length: c.round}, (_, i) => i + 1) : [];
   const openCompetitor = (label: string, model: string | undefined, round: number) =>
     nav.push(`competitor-${slug}-${label}`, () => (
@@ -190,7 +218,13 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
         title={name}
-        subtitle={c ? [statusLine(c), runnerNote].filter(Boolean).join(' · ') : undefined}
+        subtitle={
+          c
+            ? isStarting
+              ? `round ${starting}/${c.max_rounds ?? starting} · starting`
+              : [statusLine(c), runnerNote].filter(Boolean).join(' · ')
+            : undefined
+        }
         actions={
           c ? (
             <>
@@ -237,7 +271,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                   : 'Ready to start.'
               }
               action={acting ? 'Starting…' : 'Start'}
-              onPress={acting ? undefined : () => act(() => competitionsApi.start(projectId, slug))}
+              onPress={
+                acting
+                  ? undefined
+                  : () =>
+                      dead
+                        ? act(() => competitionsApi.start(projectId, slug))
+                        : act(() => competitionsApi.start(projectId, slug), {status: 'running', winner: null}, c.round + 1)
+              }
             />
           )}
           {/* FINISHED (2026-12-06: "Can I give more feedback and add rounds?"): how it came out,
@@ -303,7 +344,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                   accessibilityRole="button"
                   accessibilityLabel="Keep going"
                   disabled={acting}
-                  onPress={() => act(() => competitionsApi.keepGoing(projectId, slug, Math.max(1, parseInt(more, 10) || 1)))}
+                  onPress={() => {
+                    const n = Math.max(1, parseInt(more, 10) || 1);
+                    act(
+                      () => competitionsApi.keepGoing(projectId, slug, n),
+                      {status: 'running', winner: null, max_rounds: Math.max(c.max_rounds ?? 0, c.round) + n},
+                      c.round + 1,
+                    );
+                  }}
                   style={({pressed}) => ({paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: t.accent, opacity: pressed || acting ? 0.7 : 1})}>
                   <Text numberOfLines={1} style={{color: t.onAccent, fontWeight: '700', fontSize: 14}}>{acting ? 'Starting…' : 'Keep going'}</Text>
                 </Pressable>
@@ -333,14 +381,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
           {inProgress && (
             <>
               <View style={{paddingHorizontal: 4}}>
-                <Section text={isLive(c.status) ? `Round ${c.round} · in progress` : `Round ${c.round}`} />
+                <Section text={isStarting ? `Round ${liveRound} · starting` : isLive(c.status) ? `Round ${liveRound} · in progress` : `Round ${liveRound}`} />
               </View>
-              {c.live!.map(x => (
+              {liveRows.map(x => (
                 <LiveRow
                   key={x.label}
                   live={x}
                   running={isLive(c.status)}
-                  onPress={() => openCompetitor(x.label, x.model, c.round)}
+                  onPress={() => openCompetitor(x.label, x.model, liveRound)}
                   onLongPress={() => setRowMenu(x.label)}
                 />
               ))}
@@ -484,9 +532,17 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             {c?.status !== 'setup' && (
               <SheetRow
                 icon={CirclePlus}
-                label="Add a round"
-                detail={`${c?.max_rounds ?? 0} now; the runner reads it every round`}
-                onPress={() => act(() => competitionsApi.addRound(projectId, slug))}
+                label={done ? 'Add a round and go on' : 'Add a round'}
+                detail={done ? 'Starts the next round now' : `${c?.max_rounds ?? 0} now; the runner reads it every round`}
+                onPress={() =>
+                  done && c && !runner?.alive
+                    ? act(
+                        () => competitionsApi.keepGoing(projectId, slug, 1),
+                        {status: 'running', winner: null, max_rounds: Math.max(c.max_rounds ?? 0, c.round) + 1},
+                        c.round + 1,
+                      )
+                    : act(() => competitionsApi.addRound(projectId, slug))
+                }
               />
             )}
             <SheetRow
@@ -527,7 +583,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                   label="Bail: stop its build now"
                   detail="Its work so far is handed in and judged"
                   danger
-                  onPress={() => closeThen(() => confirmBail(projectId, slug, c!.round, label, load))}
+                  onPress={() => closeThen(() => confirmBail(projectId, slug, c!.round, label, apply))}
                 />
               )}
               <SheetRow
@@ -558,28 +614,28 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                   icon={Users}
                   label={`Everyone starts next round from ${label}`}
                   detail="Others' own work is kept as a tag"
-                  onPress={() => closeThen(() => confirmStartFrom(projectId, slug, label, load))}
+                  onPress={() => closeThen(() => confirmStartFrom(projectId, slug, label, apply))}
                 />
               )}
               <SheetRow
                 icon={row?.benched ? UserPlus : UserMinus}
                 label={row?.benched ? 'Bring back' : 'Sit out from next round'}
-                onPress={() => closeThen(() => setBenched(projectId, slug, label, !row?.benched, load))}
+                onPress={() => closeThen(() => setBenched(projectId, slug, label, !row?.benched, apply))}
               />
             </>
           );
         })()}
       </Sheet>
-      <CompetitionSettingsSheet open={setting} onClose={() => setSetting(false)} competition={c} projectId={projectId} slug={slug} onSaved={load} />
+      <CompetitionSettingsSheet open={setting} onClose={() => setSetting(false)} competition={c} projectId={projectId} slug={slug} onSaved={apply} />
       <AddCompetitorSheet
         open={adding}
         onClose={() => setAdding(false)}
         projectId={projectId}
         slug={slug}
         joinsFrom={(c?.round ?? 0) + 1}
-        onAdded={label => {
+        onAdded={(label, competition) => {
           toast(`${label} joins from round ${(c?.round ?? 0) + 1}`);
-          load();
+          apply(competition);
         }}
       />
       <Sheet open={doc !== null} onClose={() => setDoc(null)} title={shownDoc === 'brief' ? 'Brief' : 'Rubric'}>

@@ -273,10 +273,10 @@ export const competitionsApi = {
   options: (projectId: string) => call<CompetitionOptions>('GET', `/projects/${enc(projectId)}/competitions-options`),
   create: (projectId: string, body: NewCompetition) =>
     call<{slug: string; setup_chat: string | null}>('POST', `/projects/${enc(projectId)}/competitions`, body),
-  start: (projectId: string, slug: string) => call<{started: boolean; pid: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start`),
-  stop: (projectId: string, slug: string) => call<{stopping: boolean}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/stop`),
+  start: (projectId: string, slug: string) => call<{started: boolean; pid: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start`),
+  stop: (projectId: string, slug: string) => call<{stopping: boolean; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/stop`),
   addCompetitor: (projectId: string, slug: string, body: {model: string; lean?: boolean}) =>
-    call<{label: string; joins: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/roster`, body),
+    call<{label: string; joins: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/roster`, body),
   bench: (projectId: string, slug: string, label: string, benched: boolean) =>
     call<{label: string; benched: boolean; from: number | null}>(
       'PATCH',
@@ -284,25 +284,25 @@ export const competitionsApi = {
       {benched},
     ),
   settings: (projectId: string, slug: string, body: Settings) =>
-    call<{changes: string[]}>('PATCH', `/projects/${enc(projectId)}/competitions/${enc(slug)}`, body),
+    call<{changes: string[]; competition?: Competition}>('PATCH', `/projects/${enc(projectId)}/competitions/${enc(slug)}`, body),
   configure: (projectId: string, slug: string, label: string, body: CompetitorConfig) =>
-    call<{label: string; benched: boolean; from: number | null; changes: string[]}>(
+    call<{label: string; benched: boolean; from: number | null; changes: string[]; competition?: Competition}>(
       'PATCH',
       `/projects/${enc(projectId)}/competitions/${enc(slug)}/roster/${enc(label)}`,
       body,
     ),
   startFrom: (projectId: string, slug: string, label: string) =>
-    call<{start_from: string; round: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start-from`, {label}),
+    call<{start_from: string; round: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start-from`, {label}),
   clearStartFrom: (projectId: string, slug: string) =>
-    call<{start_from: null}>('DELETE', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start-from`),
+    call<{start_from: null; competition?: Competition}>('DELETE', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start-from`),
   bail: (projectId: string, slug: string, round: number, label: string) =>
     call<{bailing: string; round: number; builds: number[]}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/${enc(label)}/bail`),
   keepGoing: (projectId: string, slug: string, rounds: number) =>
-    call<{started: boolean; pid: number; max_rounds: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/keep-going`, {rounds}),
+    call<{started: boolean; pid: number; max_rounds: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/keep-going`, {rounds}),
   shipWinner: (projectId: string, slug: string) =>
     call<{chat_id: string; branch: string; label: string}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/ship-winner`),
   addRound: (projectId: string, slug: string) =>
-    call<{max_rounds: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/add-round`),
+    call<{max_rounds: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/add-round`),
   board: (projectId: string, slug: string) => call<Board>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/board`),
   like: (projectId: string, slug: string, postId: string, on: boolean) =>
     call<{id: string; liked: boolean; likes: number}>(

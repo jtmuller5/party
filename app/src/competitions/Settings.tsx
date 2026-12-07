@@ -32,7 +32,7 @@ export function CompetitionSettingsSheet({
   competition: Competition | null;
   projectId: string;
   slug: string;
-  onSaved: () => void;
+  onSaved: (fresh?: Competition) => void;
 }) {
   const t = useTheme();
   const spec = (c?.spec ?? {}) as {timeout_min?: number; best_ball?: boolean};
@@ -53,13 +53,13 @@ export function CompetitionSettingsSheet({
   const save = async () => {
     setBusy(true);
     try {
-      await competitionsApi.settings(projectId, slug, {
+      const got = await competitionsApi.settings(projectId, slug, {
         timeout_min: num(minutes),
         target: num(target),
         max_rounds: num(rounds),
         best_ball: bestBall,
       });
-      onSaved();
+      onSaved(got.competition);
       onClose();
     } catch (e) {
       Alert.alert('Party', errorText(e));
