@@ -1,0 +1,150 @@
+---
+name: compete
+description: Run a Kaggle-style competition on any task in a project. 2–4 agents (Claude through the claude CLI, or any model behind an Anthropic-compatible gateway, such as a local model) each build a solution in their own git worktree, a shared harness renders or measures every entry, blind judges score it against hard disqualification gates and a weighted 10-point rubric and send nudges, and rounds repeat until an entry reaches the target score. Results show as a leaderboard on the project's Competitions board in Party. Use when the user says "competition", "compete", "bake-off", "have N agents race", "kaggle-style", "pit a local model against Claude", or types /compete. Not for trivial fixes or tasks with one obvious answer.
+---
+
+# compete
+
+A competition lives in its project, like a loop: `<project>/.party/competitions/<slug>/`.
+`compete.py` (beside this file) runs it; Party reads the same folder and shows the board.
+
+```
+python3 ~/.claude/skills/compete/compete.py init <project> <slug>     # scaffold the folder
+python3 ~/.claude/skills/compete/compete.py run  <project> <slug>     # run rounds until done
+python3 ~/.claude/skills/compete/compete.py status <project> <slug>   # leaderboard in the terminal
+python3 ~/.claude/skills/compete/compete.py stop <project> <slug>     # stop after the current step
+```
+
+Run `run` in the background (`nohup … &` or a background Bash call): a round takes
+30–90 minutes. Party can also create, start and stop competitions from a project's page.
+
+## Before launching: lock the spec
+
+1. **`brief.md`** — the shared problem: goal, what is in scope (which files), what done
+   looks like, what must not change (the harness contract).
+2. **`rubric.md`** — the hard DQ gates (pass/fail, any fail = DQ) and the weighted axes
+   (weights sum to 10). Define "good" concretely, or judges score taste.
+3. **The harness** — a command that turns one worktree into evidence (screenshots,
+   metrics, test output) in an output folder. Commit it to the project's main branch
+   BEFORE the competitors start; it is the same for everyone and competitors may not edit
+   it. Competitors run it themselves to see what the judges will see.
+4. **The roster** — 2–4 competitors, each `kind: claude` (a plan model via `claude
+   --model`) or `kind: gateway` (Claude Code driven by a gateway model through the
+   Anthropic-compatible door, e.g. `local` = a local model). Judges are always Claude
+   models (they must read images); never let a model judge its own entry.
+
+Never merge a winner on your own: post the leaderboard and the winning branch, open a PR
+if the project uses them, and follow the project's shipping rules (a person approves PRs).
+
+## The folder (the contract Party reads)
+
+```
+.party/competitions/<slug>/
+  competition.yaml     spec + live state (below)
+  brief.md             the problem, shown on the board
+  rubric.md            DQ gates and axes
+  leaderboard.json     written by compete.py after every judging pass
+  events.jsonl         one JSON line per event: {"ts","round","kind","who","text"}
+  board.jsonl          findings board posts; credits.jsonl: uses, confirmations, likes
+  feedback.jsonl       notes from the person running it, appended by Party: {"ts","to": "all"|"<label>"|"judge","text"};
+                       read into the next competitor build and judging prompts
+  rounds/<n>/<label>/  per round, per competitor (gitignored):
+      agent.log          the competitor's own output (stream-json lines)
+      submission.md      what the competitor said it did
+      evidence/          what the harness produced (PNGs, metrics.json, logs)
+      diff.patch         the branch's diff against the base
+      judge.json         the judges' verdict for this entry
+```
+
+`competition.yaml`:
+
+```yaml
+title: Most accurate human model
+goal: one line for the card
+status: setup            # setup | ready | running | judging | done | stopped | failed
+round: 0                 # current round, 0 before the first
+max_rounds: 3
+target: 9.0
+base: main               # branch the worktrees start from (init uses the current branch)
+harness: "python3 tool/motion/compete/shoot.py {worktree} {out}"   # {worktree}, {out}, {port}
+timeout_min: 60          # wall clock per competitor per round
+roster:
+  - {label: P1, kind: claude,  model: opus}
+  - {label: P2, kind: gateway, model: local, max_output: 32000}   # max_output: optional, gateway only
+judges:
+  - {name: Fable, model: fable, focus: "everything"}
+started: null            # ISO times, set by compete.py
+updated: null
+winner: null             # label, once done
+```
+
+`leaderboard.json`:
+
+```json
+{"round": 2, "updated": "2026-12-06T18:00:00Z", "target": 9.0,
+ "entries": [{"label": "P1", "model": "opus", "kind": "claude",
+              "score": 8.6, "dq": false, "dq_reasons": [],
+              "axes": {"Proportions": {"score": 8, "weight": 2.5, "why": "…"}},
+              "summary": "…", "nudges": ["…"],
+              "branch": "compete/<slug>/p1", "sha": "abc1234",
+              "evidence": ["rounds/2/P1/evidence/squat_front.png"]}],
+ "history": [{"round": 1, "label": "P1", "score": 7.9, "dq": false}]}
+```
+
+Entries are sorted best first; a DQ scores 0. Paths in `evidence` are relative to the
+competition folder. Labels are what judges see; the model names are shown on the board,
+never to judges.
+
+## How a round runs
+
+1. Each competitor gets a worktree beside the repo (`../<repo>-<slug>-<label>`, branch
+   `compete/<slug>/<label>`), created from `base` on round 1 and kept across rounds.
+2. All competitors run in parallel with: brief, rubric, harness command, their own last
+   verdict and nudges, and the anonymised leaderboard. Fresh context every round (the
+   branch carries the work). They must commit before they finish.
+3. The harness runs on each worktree into `rounds/<n>/<label>/evidence/`. A harness
+   failure is a DQ.
+4. Each judge gets every entry's evidence, diff and submission, blind, and returns JSON
+   scores per axis, DQs and nudges. Several judges are averaged per axis.
+5. Stop when the top entry is ≥ target with no DQ, or after `max_rounds`.
+
+## The findings board (lift all ships without converging)
+
+Cross-talk raises every entry above what its own model would reach, but shared
+solutions make the entries converge. So the board (`board.py`) carries only knowledge
+about the PROBLEM:
+
+- Competitors post `finding`s (facts about the data, harness, rubric) and `dead_end`s
+  (what failed and why), up to 5 a round, never code or their approach.
+- The judge moderates every new post at judging (keep / rewrite / remove), posts up to 3
+  `open_problem`s, and confirms each claimed use against the claimant's diff.
+- A competitor sees only moderated posts from EARLIER rounds, so nobody chases a rival's
+  half-made idea mid-round.
+- Incentive: the `Contribution` axis (put it in rubric.md, about 1 of 10) is counted by
+  the runner, not judged: 3 points per confirmed use of your posts by another competitor.
+  It only counts once the board has posts.
+- The person running the competition likes posts from Party (`credits.jsonl`, kind `like`,
+  `by: "owner"`; `unlike` takes it back); the competitors see the like counts.
+
+Files: `board.jsonl` (posts, rewritten in place by moderation under `.board.lock`) and
+`credits.jsonl` (append-only: used / confirmed / like / unlike).
+
+## Robustness
+
+- A competitor whose run ends in an error (an API error, a reply over the output cap) is
+  resumed in the same Claude Code session, up to 5 times, while its round time lasts
+  (event `resumed`).
+- `run` is restart-safe: it resumes an unjudged round, reusing every entry whose
+  `harness.log` exists. To re-run one competitor's build, delete its `harness.log`.
+- `max_rounds` and `target` are re-read every round. Edit `competition.yaml` with a YAML
+  library, never sed: a wrapped value breaks the file and the runner with it.
+
+## Gateway competitors
+
+`kind: gateway` runs Claude Code with
+`ANTHROPIC_BASE_URL=$COMPETE_GATEWAY/anthropic/compete-<slug>-<label>/<model>`
+(`COMPETE_GATEWAY` defaults to `http://127.0.0.1:8180`), so a gateway that keeps usage per
+app shows each competitor separately. Context and output limits come
+from `GET /models`; the listed `max_output` is often lower than the server allows (one model's
+is 8000 but it takes 32000), and a reply over it kills the run, so set `max_output`. Make sure the local model is up
+before you start the run.

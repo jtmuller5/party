@@ -1,0 +1,522 @@
+#!/usr/bin/env python3
+"""Run a Kaggle-style agent competition in <project>/.party/competitions/<slug>/.
+
+    compete.py init   <project> <slug>
+    compete.py run    <project> <slug>
+    compete.py status <project> <slug>
+    compete.py stop   <project> <slug>
+
+The folder format is the contract Party reads; it is described in SKILL.md.
+"""
+import concurrent.futures as cf
+import datetime as dt
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+
+import yaml
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from board import Board  # noqa: E402
+
+CONTRIBUTION = "Contribution"
+
+GATEWAY = os.environ.get("COMPETE_GATEWAY", "http://127.0.0.1:8180")
+LOCK = threading.Lock()
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class Comp:
+    def __init__(self, project, slug):
+        self.project = pathlib.Path(project).expanduser().resolve()
+        self.slug = slug
+        self.dir = self.project / ".party" / "competitions" / slug
+
+    # -- files -----------------------------------------------------------------
+    def spec(self):
+        return yaml.safe_load((self.dir / "competition.yaml").read_text())
+
+    def save(self, **changes):
+        with LOCK:
+            s = self.spec()
+            s.update(changes, updated=now())
+            tmp = self.dir / "competition.yaml.tmp"
+            tmp.write_text(yaml.safe_dump(s, sort_keys=False, allow_unicode=True))
+            tmp.replace(self.dir / "competition.yaml")
+
+    def event(self, rnd, kind, who, text):
+        line = json.dumps({"ts": now(), "round": rnd, "kind": kind, "who": who, "text": text})
+        with LOCK, open(self.dir / "events.jsonl", "a") as f:
+            f.write(line + "\n")
+        print(f"[r{rnd}] {kind} {who}: {text}", flush=True)
+
+    def board(self):
+        p = self.dir / "leaderboard.json"
+        return json.loads(p.read_text()) if p.exists() else {"entries": [], "history": []}
+
+    def write_board(self, b):
+        tmp = self.dir / "leaderboard.json.tmp"
+        tmp.write_text(json.dumps(b, indent=1))
+        tmp.replace(self.dir / "leaderboard.json")
+
+    def stopped(self):
+        return (self.dir / "STOP").exists()
+
+    # -- git -------------------------------------------------------------------
+    def worktree(self, label):
+        return self.project.parent / f"{self.project.name}-{self.slug}-{label.lower()}"
+
+    def branch(self, label):
+        return f"compete/{self.slug}/{label.lower()}"
+
+    def ensure_worktree(self, label, base):
+        wt = self.worktree(label)
+        if wt.exists():
+            return wt
+        br = self.branch(label)
+        have = subprocess.run(["git", "-C", self.project, "rev-parse", "--verify", br],
+                              capture_output=True).returncode == 0
+        cmd = ["git", "-C", self.project, "worktree", "add", str(wt)]
+        cmd += [br] if have else ["-b", br, base]
+        subprocess.run(cmd, check=True, capture_output=True)
+        return wt
+
+
+def git(wt, *args):
+    return subprocess.run(["git", "-C", str(wt), *args], capture_output=True, text=True).stdout.strip()
+
+
+def gateway_limits(model):
+    try:
+        with urllib.request.urlopen(f"{GATEWAY}/models", timeout=10) as r:
+            rows = json.load(r)
+        rows = rows.get("models", rows)
+        m = next(x for x in rows if x["id"] == model)
+        return m.get("context", 128000), m.get("max_output", 8000)
+    except Exception:
+        return 128000, 8000
+
+
+def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_output=None, resume=None):
+    """argv + env for one headless Claude Code run."""
+    env = dict(os.environ)
+    argv = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
+    if tools is None:
+        argv += ["--permission-mode", "bypassPermissions"]
+    else:
+        argv += ["--allowedTools", *tools]
+    if resume:
+        argv += ["--resume", resume]
+    for d in add_dirs:
+        argv += ["--add-dir", str(d)]
+    if kind == "gateway":
+        ctx, out = gateway_limits(model)
+        env.update(ANTHROPIC_BASE_URL=f"{GATEWAY}/anthropic/{app}/{model}",
+                   ANTHROPIC_AUTH_TOKEN="none", ANTHROPIC_MODEL=model,
+                   ANTHROPIC_SMALL_FAST_MODEL=model,
+                   CLAUDE_CODE_MAX_CONTEXT_TOKENS=str(ctx),
+                   CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(max_output or out))
+        env.pop("ANTHROPIC_API_KEY", None)
+    else:
+        argv += ["--model", model]
+    return argv, env
+
+
+def run_agent(argv, env, cwd, log, timeout, append=False):
+    """Run one claude -p, streaming its output to `log` as it goes.
+
+    Returns (final result text, session id, whether the run ended in an error, whether it timed out)."""
+    result, session, error, timed_out = "", None, False, False
+    start = log.stat().st_size if append and log.exists() else 0
+    with open(log, "a" if append else "w") as f:
+        p = subprocess.Popen(argv, env=env, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, text=True)
+        try:
+            p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+            f.write("\n[compete] timed out\n")
+            timed_out = True
+    with open(log, errors="replace") as f:
+        f.seek(start)
+        for line in f:
+            try:
+                j = json.loads(line)
+            except ValueError:
+                continue
+            session = j.get("session_id") or session
+            if j.get("type") == "result":
+                result = j.get("result") or ""
+                error = bool(j.get("is_error")) or result.startswith("API Error")
+    return result, session, error, timed_out
+
+
+# -- prompts -------------------------------------------------------------------
+
+def feedback(c, to):
+    """Notes from the person running this competition (feedback.jsonl) addressed to any of `to` ("all", a label, "judge")."""
+    p = c.dir / "feedback.jsonl"
+    if not p.exists():
+        return ""
+    lines = []
+    for line in p.read_text().splitlines():
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        if j.get("to", "all") in to and j.get("text", "").strip():
+            who = "everyone" if j.get("to", "all") == "all" else j["to"]
+            lines.append(f"- ({j.get('ts', '')[:16]}, to {who}) {j['text'].strip()}")
+    return "\n".join(lines)
+
+
+def competitor_prompt(c, s, label, rnd, wt, out, who=None):
+    who = who or {}
+    b = c.board()
+    mine = next((e for e in b["entries"] if e["label"] == label), None)
+    others = [f"- {e['label']}: {e['score']:.1f}{' (DQ)' if e['dq'] else ''} — {e.get('summary', '')}"
+              for e in b["entries"] if e["label"] != label]
+    harness = f"cd {c.project} && " + s["harness"].format(worktree=wt, out=out / "selfcheck", port=0)
+    parts = [
+        f"You are competitor {label} in a judged competition, round {rnd} of up to {s['max_rounds']}.",
+        f"Your git worktree is {wt} (branch {c.branch(label)}); work only there.",
+        f"The competition folder (brief, rubric, reference files) is {c.dir}; read it, never edit it.",
+        "Other competitors are building the same thing in parallel. Blind judges score every "
+        "entry from the harness output, your diff and your summary. Target: "
+        f"{s['target']}/10 with no disqualification.",
+        "\n## Brief\n" + (c.dir / "brief.md").read_text(),
+        "\n## Rubric\n" + (c.dir / "rubric.md").read_text(),
+        f"\n## Harness\nThe judges see exactly what this produces. Run it yourself, look at "
+        f"every output (open the images), and fix what you see:\n\n    {harness}\n\n"
+        "Do not edit the harness or anything the brief says is fixed.",
+    ]
+    if mine:
+        parts.append(f"\n## Your last verdict: {mine['score']:.1f}/10"
+                     + (f" — DISQUALIFIED: {'; '.join(mine['dq_reasons'])}" if mine["dq"] else ""))
+        for k, v in mine.get("axes", {}).items():
+            parts.append(f"- {k}: {v['score']}/10 — {v.get('why', '')}")
+        parts.append("Judges' nudges (act on every one):\n" + "\n".join(f"- {n}" for n in mine.get("nudges", [])))
+    if others:
+        parts.append("\n## The rest of the board\n" + "\n".join(others))
+    bd = Board(c.dir)
+    cli = f"python3 {pathlib.Path(__file__).resolve().parent / 'board.py'} {c.dir}"
+    seen = bd.render(bd.visible_before(rnd))
+    parts.append(
+        "\n## Findings board\nEvery competitor and the judge share this board. Post what you LEARN "
+        "about the problem, never your solution: facts about the data, the harness or the "
+        "rubric (`finding`), and things you tried that failed and why (`dead_end`). No code, "
+        "no description of your own approach: the judge removes or rewrites posts that give a "
+        "solution away. The others see your posts from the next round. If a post here helps "
+        "you, say so: the judge confirms it against your diff, and confirmed uses of a "
+        f"competitor's posts by others score its {CONTRIBUTION} axis. Up to 5 posts a round.\n\n"
+        f"    {cli} post --as {label} --kind finding \"...\"\n"
+        f"    {cli} post --as {label} --kind dead_end \"...\"\n"
+        f"    {cli} used --as {label} <post id> \"how it helped\"\n\n"
+        + (f"Posts so far:\n{seen}" if seen else "No posts yet."))
+    notes = feedback(c, ("all", label))
+    if notes:
+        parts.append("\n## Feedback from the person running this competition (it outranks the "
+                     "judges' nudges where they disagree)\n" + notes)
+    if who.get("kind") == "gateway":
+        parts.append("\nYour replies are capped in length: change files with small Edit calls, "
+                     "never by writing or rewriting a whole large file in one reply.")
+    parts.append(
+        "\n## Finish\nCommit all your work on your branch (git add -A && git commit) before you "
+        "stop. Then reply with a short submission: approach, what changed this round, "
+        "trade-offs, and the harness result. No stubs or TODOs.")
+    return "\n".join(parts)
+
+
+def judge_board(c, rnd):
+    bd = Board(c.dir)
+    pending = [p for p in bd.posts() if p["status"] == "pending"]
+    ids = {p["id"]: p for p in bd.posts()}
+    claims = [x for x in bd.credits() if x["kind"] == "used" and x["round"] == rnd and x["post"] in ids]
+    out = ["\n## Findings board\nCompetitors share findings about the problem on a board; a post "
+           "must never give away a solution (code, or a description of the poster's approach)."]
+    if pending:
+        out.append("Moderate these new posts: keep, rewrite (keep the fact, drop any solution "
+                   "detail) or remove (no value, or a solution):\n"
+                   + "\n".join(f"- [{p['id']}] {p['kind']} by {p['author']}: {p['text']}" for p in pending))
+    if claims:
+        out.append("Competitors say they used these posts this round. Confirm a claim only if the "
+                   "entry's diff really shows it:\n" + "\n".join(
+                       f"- {x['by']} used [{x['post']}] ({ids[x['post']]['text'][:200]}): {x['how']}" for x in claims))
+    out.append("Also post up to 3 open problems: what no entry gets right yet, stated as the "
+               "problem, not the fix.")
+    out.append(f"Do not score the {CONTRIBUTION} axis: it is counted from confirmed uses.")
+    return "\n".join(out)
+
+
+def judge_prompt(c, s, judge, rnd, entries):
+    axes = "\n".join(f"- {e['label']}: folder {e['dir']}" for e in entries)
+    return f"""You are {judge['name']}, a blind judge in round {rnd} of a competition. Focus: {judge.get('focus', 'everything')}.
+
+## Brief
+{(c.dir / 'brief.md').read_text()}
+
+## Rubric
+{(c.dir / 'rubric.md').read_text()}
+
+## Entries
+Each folder has submission.md (the competitor's own claims — verify, don't trust), diff.patch
+(their change), harness.log, and evidence/ (what the shared harness produced; a missing or
+empty evidence folder means the harness failed, which is a DQ).
+{axes}
+
+{("## Feedback from the person running this competition" + chr(10) + feedback(c, ("judge", "all")) + chr(10) + "Weigh it in your scoring." + chr(10)) if feedback(c, ("judge", "all")) else ""}
+{judge_board(c, rnd)}
+
+Check every DQ gate first. Open and look at EVERY image in every evidence folder before
+scoring (use the Read tool on each PNG). Score each rubric axis 0-10 with concrete
+evidence (file and image names, what you saw). Be ruthless: no grade inflation, nothing
+for claims you could not verify. Compare entries against each other.
+
+Reply with ONLY a JSON object, no prose around it:
+{{"entries": [{{"label": "P1", "dq": false, "dq_reasons": [],
+  "axes": {{"<axis name exactly as in the rubric>": {{"score": 7, "why": "..."}}}},
+  "summary": "one line", "nudges": ["concrete fix", "idea worth taking from another entry"]}}],
+ "moderation": [{{"id": "a1b2c3", "action": "keep|rewrite|remove", "text": "rewritten text if rewrite", "note": "why"}}],
+ "confirmed_uses": [{{"post": "a1b2c3", "by": "P2"}}],
+ "open_problems": ["..."]}}"""
+
+
+def parse_json(text):
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        raise ValueError("no JSON in judge reply")
+    return json.loads(m.group(0))
+
+
+def rubric_weights(c):
+    """Axis name -> weight, from rubric.md lines like '| Proportions | 2.5 | ... |' or '- Proportions (2.5): ...'."""
+    w = {}
+    for line in (c.dir / "rubric.md").read_text().splitlines():
+        m = re.match(r"\s*\|\s*([^|]+?)\s*\|\s*([0-9.]+)\s*\|", line) or \
+            re.match(r"\s*[-*]\s*\**([^(*]+?)\**\s*\(([0-9.]+)\)", line)
+        if m:
+            try:
+                w[m.group(1).strip()] = float(m.group(2))
+            except ValueError:
+                pass
+    return w
+
+
+# -- a round -------------------------------------------------------------------
+
+def compete_round(c, s, rnd):
+    rdir = c.dir / "rounds" / str(rnd)
+    roster = s["roster"]
+    timeout = int(s.get("timeout_min", 60)) * 60
+
+    def one(i, who):
+        label = who["label"]
+        out = rdir / label
+        (out / "evidence").mkdir(parents=True, exist_ok=True)
+        wt = c.ensure_worktree(label, s.get("base", "main"))
+        done = out / "harness.log"
+        if done.exists():  # built and tested before a restart: reuse it
+            ok = done.read_text().splitlines()[1:2] == ["exit 0"]
+            return {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
+                    "branch": c.branch(label), "sha": git(wt, "rev-parse", "--short", "HEAD"), "harness_ok": ok}
+        before = git(wt, "rev-parse", "HEAD")
+        c.event(rnd, "start", label, f"{who['kind']}:{who['model']} building")
+        app = f"compete-{c.slug}-{label.lower()}"
+        argv, env = claude_cmd(competitor_prompt(c, s, label, rnd, wt, out, who), who["model"], who["kind"],
+                               app, wt, add_dirs=[out, c.dir], max_output=who.get("max_output"))
+        deadline = time.time() + timeout
+        res, session, error, timed_out = run_agent(argv, env, wt, out / "agent.log", timeout)
+        for _ in range(5):  # a crash (an API error, a reply over the cap) is not the end of a round
+            left = deadline - time.time()
+            if not error or timed_out or not session or left < 300:
+                break
+            c.event(rnd, "resumed", label, f"after an error: {res[:160]}")
+            argv, env = claude_cmd(
+                f"Your last step failed with: {res[:400]}\nCarry on from where you were. Make smaller "
+                "changes (small Edit calls, never a whole file at once), then finish as instructed.",
+                who["model"], who["kind"], app, wt, add_dirs=[out, c.dir],
+                max_output=who.get("max_output"), resume=session)
+            res, session, error, timed_out = run_agent(argv, env, wt, out / "agent.log", left, append=True)
+        if git(wt, "status", "--porcelain"):
+            git(wt, "add", "-A")
+            git(wt, "commit", "-qm", f"compete {c.slug} {label}: round {rnd} (uncommitted work)")
+        (out / "submission.md").write_text(res or "(no submission: the agent produced no final reply)")
+        sha = git(wt, "rev-parse", "--short", "HEAD")
+        (out / "diff.patch").write_text(git(wt, "diff", f"{s.get('base', 'main')}...HEAD"))
+        c.event(rnd, "submitted", label, f"{sha}" + (" (no new commits)" if git(wt, "rev-parse", "HEAD") == before else ""))
+        port = 18700 + rnd * 10 + i
+        cmd = s["harness"].format(worktree=wt, out=out / "evidence", port=port)
+        h = subprocess.run(cmd, shell=True, cwd=c.project, capture_output=True, text=True, timeout=1800)
+        (out / "harness.log").write_text(f"$ {cmd}\nexit {h.returncode}\n{h.stdout}\n{h.stderr}")
+        c.event(rnd, "harness", label, f"exit {h.returncode}")
+        return {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
+                "branch": c.branch(label), "sha": sha, "harness_ok": h.returncode == 0}
+
+    with cf.ThreadPoolExecutor(len(roster)) as ex:
+        entries = list(ex.map(lambda a: one(*a), enumerate(roster)))
+    if c.stopped():
+        return None
+
+    c.save(status="judging")
+    # Blind: judges see labels and folders only, in a shuffled-but-stable order.
+    blind = sorted(entries, key=lambda e: hash((c.slug, rnd, e["label"])) % 997)
+    verdicts = []
+    for j in s["judges"]:
+        c.event(rnd, "judging", j["name"], "scoring entries")
+        jdir = rdir / f"judge-{j['name'].lower()}"
+        jdir.mkdir(exist_ok=True)
+        argv, env = claude_cmd(judge_prompt(c, s, j, rnd, blind), j["model"], "claude", "", c.project,
+                               add_dirs=[rdir], tools=["Read", "Glob", "Grep", "Bash(ls:*)", "Bash(cat:*)"])
+        for attempt in range(2):
+            res = run_agent(argv, env, rdir, jdir / "judge.log", 3600)[0]
+            try:
+                verdicts.append(dict(parse_json(res), _judge=j["name"]))
+                break
+            except (ValueError, json.JSONDecodeError) as e:
+                c.event(rnd, "error", j["name"], f"unreadable verdict ({e}), retrying")
+    if not verdicts:
+        raise RuntimeError("no judge returned a verdict")
+
+    bd = Board(c.dir)
+    bd.moderate([d for v in verdicts for d in (v.get("moderation") or [])])
+    done = {(x["post"], x["by"]) for x in bd.credits() if x["kind"] == "confirmed"}
+    for v in verdicts:
+        for u in v.get("confirmed_uses") or []:
+            key = (u.get("post"), u.get("by"))
+            if key not in done:
+                try:
+                    bd.credit(key[0], key[1], "confirmed", f"confirmed by {v.get('_judge', 'the judge')}", rnd)
+                    done.add(key)
+                except SystemExit:
+                    pass
+        for t in (v.get("open_problems") or [])[:3]:
+            bd.post(f"judge {v.get('_judge', '')}".strip(), "open_problem", t, rnd, status="visible")
+    with_board = bool(bd.posts())
+    contrib = bd.contribution([e["label"] for e in entries])
+    weights = rubric_weights(c)
+    board = c.board()
+    prev = {e["label"]: e["score"] for e in board.get("entries", [])}
+    rows = []
+    for e in entries:
+        vs = [next((x for x in v["entries"] if x["label"] == e["label"]), None) for v in verdicts]
+        vs = [x for x in vs if x]
+        dq_reasons = [] if e["harness_ok"] else ["harness failed"]
+        for x in vs:
+            if x.get("dq"):
+                dq_reasons += x.get("dq_reasons") or ["judge disqualified it"]
+        axes = {}
+        for x in vs:
+            for name, a in (x.get("axes") or {}).items():
+                axes.setdefault(name, []).append(a)
+        axes.pop(CONTRIBUTION, None)
+        merged = {}
+        if with_board and CONTRIBUTION in weights:
+            n = contrib.get(e["label"], 0)
+            merged[CONTRIBUTION] = {"score": min(10.0, 3.0 * n), "weight": weights[CONTRIBUTION],
+                                    "why": f"{n} confirmed use(s) of its board posts by other competitors"}
+        for name, lst in axes.items():
+            sc = sum(float(a.get("score", 0)) for a in lst) / len(lst)
+            merged[name] = {"score": round(sc, 2), "weight": weights.get(name, 0),
+                            "why": " / ".join(a.get("why", "") for a in lst)}
+        total_w = sum(a["weight"] for a in merged.values()) or 0
+        if total_w:
+            score = sum(a["score"] * a["weight"] for a in merged.values()) / total_w
+        else:
+            score = sum(a["score"] for a in merged.values()) / max(len(merged), 1)
+        dq = bool(dq_reasons)
+        ev = sorted(str(p.relative_to(c.dir)) for p in (pathlib.Path(e["dir"]) / "evidence").rglob("*.png"))
+        rows.append({"label": e["label"], "model": e["model"], "kind": e["kind"],
+                     "score": 0.0 if dq else round(score, 2), "raw_score": round(score, 2),
+                     "previous": prev.get(e["label"]), "dq": dq, "dq_reasons": dq_reasons,
+                     "axes": merged, "summary": " / ".join(x.get("summary", "") for x in vs),
+                     "nudges": [n for x in vs for n in x.get("nudges", [])],
+                     "branch": e["branch"], "sha": e["sha"], "evidence": ev})
+        (pathlib.Path(e["dir"]) / "judge.json").write_text(json.dumps(rows[-1], indent=1))
+    rows.sort(key=lambda r: -r["score"])
+    hist = board.get("history", []) + [{"round": rnd, "label": r["label"], "score": r["score"], "dq": r["dq"]}
+                                       for r in rows]
+    c.write_board({"round": rnd, "updated": now(), "target": s["target"], "entries": rows, "history": hist})
+    for r in rows:
+        c.event(rnd, "scored", r["label"], f"{r['score']:.2f}" + (" DQ" if r["dq"] else ""))
+    return rows
+
+
+def cmd_run(c):
+    s = c.spec()
+    (c.dir / "STOP").unlink(missing_ok=True)
+    c.save(status="running", started=s.get("started") or now())
+    rnd = int(s.get("round") or 0)
+    start = rnd if rnd and int(c.board().get("round") or 0) < rnd else rnd + 1
+    try:
+        rnd = start
+        while rnd <= int(c.spec()["max_rounds"]):  # re-read: max_rounds and target may change mid-run
+            c.save(status="running", round=rnd)
+            s = c.spec()
+            rows = compete_round(c, s, rnd)
+            if rows is None or c.stopped():
+                c.save(status="stopped")
+                c.event(rnd, "stopped", "compete", "stopped by request")
+                return
+            top = rows[0]
+            if not top["dq"] and top["score"] >= float(s["target"]):
+                c.save(status="done", winner=top["label"])
+                c.event(rnd, "winner", top["label"], f"{top['score']:.2f} ≥ {s['target']}")
+                return
+            rnd += 1
+        top = c.board()["entries"][0]
+        c.save(status="done", winner=None if top["dq"] else top["label"])
+        c.event(rnd - 1, "finished", "compete",
+                f"max rounds reached; best {top['label']} {top['score']:.2f}")
+    except Exception as e:
+        c.save(status="failed")
+        c.event(c.spec().get("round", 0), "error", "compete", repr(e))
+        raise
+
+
+TEMPLATE = {
+    "title": "", "goal": "", "status": "setup", "round": 0, "max_rounds": 3, "target": 9.0,
+    "base": "main", "harness": "", "timeout_min": 60,
+    "roster": [{"label": "P1", "kind": "claude", "model": "opus"},
+               {"label": "P2", "kind": "gateway", "model": "local"}],
+    "judges": [{"name": "Fable", "model": "fable", "focus": "everything"}],
+    "started": None, "updated": None, "winner": None,
+}
+
+
+def main():
+    if len(sys.argv) != 4 or sys.argv[1] not in ("init", "run", "status", "stop"):
+        sys.exit(__doc__)
+    c = Comp(sys.argv[2], sys.argv[3])
+    op = sys.argv[1]
+    if op == "init":
+        c.dir.mkdir(parents=True, exist_ok=True)
+        if not (c.dir / "competition.yaml").exists():
+            base = git(c.project, "branch", "--show-current") or "main"
+            (c.dir / "competition.yaml").write_text(yaml.safe_dump(dict(TEMPLATE, base=base), sort_keys=False))
+        for f in ("brief.md", "rubric.md"):
+            (c.dir / f).touch()
+        (c.dir / ".gitignore").write_text("rounds/\nSTOP\n*.tmp\nrunner.pid\n.board.lock\n.feedback.lock\n")
+        print(c.dir)
+    elif op == "run":
+        cmd_run(c)
+    elif op == "stop":
+        (c.dir / "STOP").touch()
+        print("will stop after the current step")
+    else:
+        s, b = c.spec(), c.board()
+        print(f"{s['title']} — {s['status']}, round {s['round']}/{s['max_rounds']}, target {s['target']}")
+        for i, e in enumerate(b.get("entries", []), 1):
+            print(f"{i}. {e['label']} {e['model']:<10} {e['score']:5.2f}{'  DQ' if e['dq'] else ''}  {e['summary'][:80]}")
+
+
+if __name__ == "__main__":
+    main()

@@ -10,7 +10,7 @@ with Claude Code in any project from your phone.
 | `server/` | `party-server`: a small FastAPI + SQLite server that runs on the machine with your projects. Projects, chats (Claude Code sessions), agents and their question cards |
 | `cli/` | `party-hook` (a Claude Code hook that registers every session) and `party-ask` (lets a session ask you questions, and ask you for a secret or a file with a drop) |
 | `app/` | The React Native app |
-| `skills/` | Claude Code skills: `party` (`party-ask`), `todo` (leave a todo on a project) and `loops` (a project's loops) |
+| `skills/` | Claude Code skills: `party` (`party-ask`), `todo` (leave a todo on a project), `loops` (a project's loops) and `compete` (a project's competitions, with the runner Party starts) |
 
 The HTTP API is in [docs/api.md](docs/api.md). A project can also have **loops**:
 recurring, unattended Claude Code runs in its folder, each with its own schedule and focus
@@ -157,6 +157,20 @@ Merge this into the file's existing `hooks` object if it has one:
 
 `party-hook` prints nothing, always exits 0, and gives up on the server after 1.5
 seconds, so a server that is down never slows a session.
+
+## Competitions
+
+A project's competitions (agents racing on one task, scored by blind judges) are created,
+started and stopped from its page in the app. The runner is `skills/compete/compete.py`,
+which the server starts from this repository. To run competitions from a Claude Code
+session too, copy the skill (a copy, not a symlink):
+
+```bash
+mkdir -p ~/.claude/skills && cp -r skills/compete ~/.claude/skills/
+```
+
+A local model can compete through an Anthropic-compatible gateway: set `COMPETE_GATEWAY`
+(default `http://127.0.0.1:8180`; the server passes its own `gateway` on).
 
 ## Let sessions ask you questions
 
