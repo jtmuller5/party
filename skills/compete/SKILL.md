@@ -206,7 +206,9 @@ Heavy work waits for memory instead of crashing: before a competitor builds and 
 harness runs, the runner waits until `min_free_gb` (yaml, default 8, or
 `COMPETE_MIN_FREE_GB`) is available, logging a `memory` event, and goes ahead after 30
 minutes regardless. Harnesses take a machine-wide lock (one at a time across every
-competition) and a crashed one is retried once. Competitors' Gradle daemons idle out after
+competition) and a crashed one is retried once (a crash, or a harness line saying
+INFRASTRUCTURE). A harness that is light on this machine and serialises its own scarce
+resource (a console, a phone) can skip the machine-wide lock with `harness_lock: false`. Competitors' Gradle daemons idle out after
 10 minutes (`GRADLE_OPTS`).
 
 ## Competitor kinds

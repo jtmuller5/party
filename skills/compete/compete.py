@@ -272,16 +272,21 @@ def wait_for_memory(c, rnd, who, what, need=None, give_up_min=30):
 
 
 HARNESS_LOCK = pathlib.Path(os.environ.get("COMPETE_HARNESS_LOCK", "~/.cache/compete/harness.lock")).expanduser()
-CRASH_SIGNS = ("Target crashed", "Page crashed", "Browser closed", "out of memory", "Killed")
+CRASH_SIGNS = ("Target crashed", "Page crashed", "Browser closed", "out of memory", "Killed", "INFRASTRUCTURE")
 
 
-def run_harness(cmd, cwd):
+def run_harness(cmd, cwd, lock=True):
     """Run the harness one at a time across every competition on this machine (a browser per
-    entry at once ran the machine out of memory), and once more if it crashed rather than failed."""
+    entry at once ran the machine out of memory), and once more if it crashed rather than failed.
+
+    `lock=False` (yaml `harness_lock: false`) skips the machine-wide lock, for a harness that is
+    light on this machine and serialises its own scarce resource (a console, a device)."""
+    import contextlib
     import fcntl
     HARNESS_LOCK.parent.mkdir(parents=True, exist_ok=True)
-    with open(HARNESS_LOCK, "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with (open(HARNESS_LOCK, "a") if lock else contextlib.nullcontext()) as fh:
+        if fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
         for attempt in range(2):
             h = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=1800)
             if h.returncode == 0 or not any(x in h.stdout + h.stderr for x in CRASH_SIGNS):
@@ -600,7 +605,7 @@ def compete_round(c, s, rnd):
         cmd = s["harness"].format(worktree=wt, out=out / "evidence", port=port)
         wait_for_memory(c, rnd, label, "its harness",
                         s.get("min_free_gb"))
-        h = run_harness(cmd, c.project)
+        h = run_harness(cmd, c.project, lock=s.get("harness_lock", True))
         (out / "harness.log").write_text(f"$ {cmd}\nexit {h.returncode}\n{h.stdout}\n{h.stderr}")
         c.event(rnd, "harness", label, f"exit {h.returncode}")
         return {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
