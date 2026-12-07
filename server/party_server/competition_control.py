@@ -444,7 +444,11 @@ def ship_prompt(entry: dict, base: str, slug: str) -> str:
         f" commit {entry.get('sha') or 'its latest'}).",
         f"Put the leaderboard (.party/competitions/{slug}/leaderboard.json) and the judge's verdict"
         f" (.party/competitions/{slug}/rounds/<last round>/{entry.get('label')}/judge.json) in the description.",
-        "Follow the project's shipping rules; don't merge without my approval.",
+        # Ship it now (Joe, 2026-12-07: "Most of the time these are for my own personal projects,
+        # and so everything should ship immediately"), unless the project's own docs say otherwise.
+        "Then merge it and ship it right away, following the project's own release and deploy steps"
+        " (its CLAUDE.md, .party/DEPLOY.md or README), and say what went out. Don't wait for my approval,"
+        " unless the project's own instructions say a merge or a release needs it: then stop and ask.",
     ])
 
 
