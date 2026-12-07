@@ -301,7 +301,15 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
 - `POST /projects/{id}/competitions/{slug}/start` → `{"started": true, "pid"}`. Runs
   `skills/compete/compete.py run <project> <slug>` from this repository, detached (its own
   session, output appended to `rounds/run.log`), pid in `runner.pid`. 409 while it is being
-  set up, has no harness, is done, or a runner for it is already alive.
+  set up, has no harness, is done with no rounds left, or a runner for it is already alive.
+- `POST /projects/{id}/competitions/{slug}/keep-going` `{"rounds": 1}` → `{"started", "pid",
+  "max_rounds"}`: more rounds for a finished or stopped competition, started at once.
+  `max_rounds` goes up by `rounds` (1–10) and the runner carries on from the next round on the
+  same branches, with each competitor's last verdict and your feedback in its prompt.
+- `POST /projects/{id}/competitions/{slug}/ship-winner` → `{"chat_id", "branch", "label"}`: a
+  chat in the project asked to open a pull request from the winner's branch (the spec's
+  `winner`, else the best entry not disqualified) to `base`, with the leaderboard and the
+  verdict in its description, and not to merge without your approval. 409 when there is none.
 - `POST /projects/{id}/competitions/{slug}/stop` → `{"stopping": true}`: touches `STOP`; the
   runner stops after the current round.
 - `POST /projects/{id}/competitions/{slug}/add-round` → `{"max_rounds"}`: one more round (the

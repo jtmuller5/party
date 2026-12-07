@@ -598,3 +598,44 @@ def test_after_judging_the_round_is_done_and_the_board_drops_the_panel(client, p
     # A round with no judging yet: the spec's judge, nothing read.
     j1 = client.get(f"{url}/rounds/1/judging").json()
     assert [(x["name"], x["exists"], x["progress"]["total"]) for x in j1["judges"]] == [("Judge", False, 0)]
+
+
+# --- After the end: keep going, ship the winner -------------------------------------------
+
+def test_a_done_competition_can_keep_going(client, project, env, monkeypatch):
+    d = _with_sample(env)
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    spec.update(status="done", round=3, max_rounds=3, winner="P1")
+    (d / "competition.yaml").write_text(_yaml.safe_dump(spec))
+    base = f"/projects/{project['id']}/competitions/sample"
+    assert client.post(f"{base}/start").status_code == 409                  # no rounds left
+    fake = env.tmp / "compete.py"
+    fake.write_text("import time\\ntime.sleep(30)\\n")
+    monkeypatch.setattr(cc, "runner_argv", lambda p, s: [_sys.executable, str(fake), "run", p, s])
+    r = client.post(f"{base}/keep-going", json={"rounds": 2})
+    assert r.status_code == 200, r.text
+    pid = r.json()["pid"]
+    try:
+        assert r.json()["max_rounds"] == 5
+        assert _yaml.safe_load((d / "competition.yaml").read_text())["max_rounds"] == 5
+        assert client.post(f"{base}/keep-going", json={"rounds": 1}).status_code == 409   # already running
+    finally:
+        os.kill(pid, 9)
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+
+
+def test_ship_the_winner_starts_a_chat_with_its_branch(client, project, env):
+    d = _with_sample(env)
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    spec.update(status="done", winner="P1")
+    (d / "competition.yaml").write_text(_yaml.safe_dump(spec))
+    r = client.post(f"/projects/{project['id']}/competitions/sample/ship-winner")
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert (got["label"], got["branch"]) == ("P1", "compete/sample/p1")
+    text = client.get(f"/chats/{got['chat_id']}").json()["messages"][0]["text"]
+    assert "Open a pull request from compete/sample/p1 to main" in text and "aaa1111" in text
+    assert "don't merge without my approval" in text

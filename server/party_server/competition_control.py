@@ -254,8 +254,8 @@ def start(project_id: str, slug: str, app: Party = Depends(party)):
     status = str(spec.get("status") or "setup")
     if status == "setup":
         raise HTTPException(409, "it is still being set up: start it once its status is ready")
-    if status == "done":
-        raise HTTPException(409, "it is done: add a round first")
+    if status == "done" and comp._int(spec.get("round")) >= comp._int(spec.get("max_rounds")):
+        raise HTTPException(409, "it is done: add a round first (or keep going)")
     if runner_pid(project_path, folder, slug):
         raise HTTPException(409, "a runner is already running for this competition")
     if not str(spec.get("harness") or "").strip():
@@ -301,3 +301,62 @@ def add_round(project_id: str, slug: str, app: Party = Depends(party)):
 def runner_state(app: Party, project_path: str, folder: str, slug: str) -> dict:
     pid = runner_pid(project_path, folder, slug)
     return {"alive": pid is not None, "pid": pid, "stopping": os.path.exists(os.path.join(folder, "STOP"))}
+
+
+class KeepGoingIn(BaseModel):
+    rounds: int = 1
+
+
+@router.post("/projects/{project_id}/competitions/{slug}/keep-going")
+def keep_going(project_id: str, slug: str, body: KeepGoingIn, app: Party = Depends(party)):
+    """More rounds for a finished (or stopped) competition, started at once: `max_rounds` goes
+    up by `rounds` and the runner carries on from the next round, on the same branches, with
+    each competitor's last verdict and your feedback in its prompt."""
+    project_path = comp._project_path(app, project_id)
+    folder = comp._folder(app, project_id, slug)
+    spec = comp._spec(folder)
+    if not spec or str(spec.get("status") or "setup") == "setup":
+        raise HTTPException(409, "it is still being set up")
+    if runner_pid(project_path, folder, slug):
+        raise HTTPException(409, "a runner is already running for this competition")
+    n = max(1, min(10, int(body.rounds)))
+    spec["max_rounds"] = max(comp._int(spec.get("max_rounds")), comp._int(spec.get("round"))) + n
+    _write_yaml(folder, spec)
+    got = start(project_id, slug, app)
+    return {**got, "max_rounds": spec["max_rounds"]}
+
+
+def winner_entry(folder: str, spec: dict) -> Optional[dict]:
+    """The winning entry: the spec's winner on the board, else the best entry not disqualified."""
+    board = comp._leaderboard(folder)
+    if not board:
+        return None
+    entries = comp._ranked(board)
+    w = str(spec.get("winner") or "")
+    hit = next((e for e in entries if w and e.get("label") == w), None)
+    return hit or next((e for e in entries if not e.get("dq")), None)
+
+
+def ship_prompt(entry: dict, base: str, slug: str) -> str:
+    branch = entry.get("branch") or f"compete/{slug}/{str(entry.get('label', '')).lower()}"
+    return "\n".join([
+        f"Open a pull request from {branch} to {base} for the {slug} competition's winning entry"
+        f" ({entry.get('label')}, {entry.get('model')}, {comp._num(entry.get('score')) or 0:.2f} / 10,"
+        f" commit {entry.get('sha') or 'its latest'}).",
+        f"Put the leaderboard (.party/competitions/{slug}/leaderboard.json) and the judge's verdict"
+        f" (.party/competitions/{slug}/rounds/<last round>/{entry.get('label')}/judge.json) in the description.",
+        "Follow the project's shipping rules; don't merge without my approval.",
+    ])
+
+
+@router.post("/projects/{project_id}/competitions/{slug}/ship-winner")
+def ship_winner(project_id: str, slug: str, app: Party = Depends(party)):
+    """A chat in the project that opens a pull request from the winner's branch."""
+    folder = comp._folder(app, project_id, slug)
+    spec = comp._spec(folder)
+    entry = winner_entry(folder, spec)
+    if entry is None:
+        raise HTTPException(409, "there is no entry to ship: nothing scored, or every entry disqualified")
+    text = ship_prompt(entry, str(spec.get("base") or "main"), slug)
+    chat = chatmod.create_chat(chatmod.ChatIn(project_id=project_id, text=text), app)
+    return {"chat_id": chat["id"], "branch": entry.get("branch"), "label": entry.get("label")}
