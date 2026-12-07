@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
-import {Trophy} from 'lucide-react-native';
+import {Plus, Trophy} from 'lucide-react-native';
 
 import {
   CompetitionStatus,
@@ -12,6 +12,7 @@ import {
 import {useNav} from '../nav';
 import {Theme, useTheme} from '../theme';
 import CompetitionScreen from './CompetitionScreen';
+import NewCompetitionScreen from './NewCompetitionScreen';
 
 /**
  * A project's competitions (GET /projects/{id}/competitions), polled while its page is
@@ -39,7 +40,7 @@ export function useProjectCompetitions(projectId: string) {
 
 export function statusColor(t: Theme, s: CompetitionStatus): string {
   if (s === 'running' || s === 'judging') return t.accent;
-  if (s === 'done') return t.ok;
+  if (s === 'done' || s === 'ready') return t.ok;
   if (s === 'failed') return t.error;
   return t.faint;
 }
@@ -53,8 +54,8 @@ export function leaderLine(c: CompetitionSummary): string {
 
 /**
  * THE COMPETITIONS SECTION of a project page, under its loops: each competition on a row
- * (a tap opens its board). Party does not start competitions (the `compete` skill does),
- * so a project without any shows nothing here.
+ * (a tap opens its board), and Add, which opens a new one. A project without any shows one
+ * quiet row to add the first, as its loops do.
  */
 export function CompetitionsSection({
   projectId,
@@ -68,17 +69,45 @@ export function CompetitionsSection({
 }) {
   const t = useTheme();
   const nav = useNav();
-  const {competitions} = state;
-  if (!competitions || competitions.length === 0) return null;
+  const {competitions, load} = state;
+  if (!competitions) return null;
+  const add = () => nav.push('new-competition', () => <NewCompetitionScreen projectId={projectId} onCreated={load} />);
+  if (competitions.length === 0) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Add a competition"
+        onPress={add}
+        style={({pressed}) => ({flexDirection: 'row', alignItems: 'center', marginHorizontal: 12, marginTop: 4, paddingHorizontal: 4, paddingVertical: 8, opacity: pressed ? 0.6 : 1})}>
+        <Trophy color={t.accent} size={18} />
+        <Text numberOfLines={1} style={{flex: 1, color: t.accent, fontWeight: '600', marginLeft: 8}}>
+          Add a competition
+        </Text>
+      </Pressable>
+    );
+  }
   const open =
     onOpen ??
     ((c: CompetitionSummary) =>
       nav.push(`competition-${c.slug}`, () => <CompetitionScreen projectId={projectId} slug={c.slug} title={c.title} />));
   return (
     <View style={{paddingHorizontal: 12, paddingTop: 12}}>
-      <Text numberOfLines={1} style={{color: t.text, fontSize: 14, fontWeight: '700', paddingHorizontal: 4, paddingBottom: 8}}>
-        {`Competitions · ${competitions.length}`}
-      </Text>
+      <View style={{flexDirection: 'row', alignItems: 'center'}}>
+        <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 14, fontWeight: '700', paddingHorizontal: 4, paddingBottom: 8}}>
+          {`Competitions · ${competitions.length}`}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Add a competition"
+          hitSlop={10}
+          onPress={add}
+          style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, paddingBottom: 8}}>
+          <Plus color={t.accent} size={18} />
+          <Text numberOfLines={1} style={{color: t.accent, fontWeight: '600', marginLeft: 4}}>
+            Add
+          </Text>
+        </Pressable>
+      </View>
       {competitions.map(c => (
         <CompetitionRow key={c.slug} competition={c} onPress={() => open(c)} />
       ))}

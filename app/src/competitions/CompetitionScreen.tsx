@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {AppState, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
-import {BookOpen, FileText, ListChecks, MessageSquarePlus} from 'lucide-react-native';
+import {Alert, AppState, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
+import {CirclePlus, EllipsisVertical, FileText, ListChecks, MessageSquarePlus, OctagonPause} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {
@@ -21,6 +21,7 @@ import {
 } from '../api/competitions';
 import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
 import {Sheet, SheetRow} from '../components/Sheet';
+import {openLoopChat} from '../loops/openChat';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
@@ -118,6 +119,25 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
       return {round: g.round, events: shown};
     })
     .filter(g => g.events.length > 0);
+  const runner = c?.runner;
+  const moving = !!c && (c.status === 'running' || c.status === 'judging');
+  // The runner died under a running competition (a restart, a crash): say so, offer Start.
+  const dead = moving && !!runner && !runner.alive;
+  const runnerNote = dead ? 'runner not running' : runner?.alive && runner.stopping ? 'stopping after this round' : null;
+  const startable = !!c && !runner?.alive && (dead || c.status === 'ready' || c.status === 'stopped' || c.status === 'failed');
+  const [acting, setActing] = useState(false);
+  const act = async (f: () => Promise<unknown>) => {
+    setAbout(null);
+    setActing(true);
+    try {
+      await f();
+    } catch (e) {
+      Alert.alert('Party', errorText(e));
+    } finally {
+      setActing(false);
+      load();
+    }
+  };
   const boardRound = c?.leaderboard?.round ?? 0;
   // The round being built: every competitor's state in it, above the last judged board.
   const inProgress = !!c && (c.live?.length ?? 0) > 0 && c.round > 0 && (!c.leaderboard || boardRound < c.round);
@@ -132,12 +152,12 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
         title={name}
-        subtitle={c ? statusLine(c) : undefined}
+        subtitle={c ? [statusLine(c), runnerNote].filter(Boolean).join(' · ') : undefined}
         actions={
           c ? (
             <>
               <IconAction icon={MessageSquarePlus} label="Feedback" onPress={() => setWriting(true)} />
-              <IconAction icon={BookOpen} label="Brief and rubric" onPress={() => setAbout('menu')} />
+              <IconAction icon={EllipsisVertical} label="More" onPress={() => setAbout('menu')} />
             </>
           ) : undefined
         }
@@ -158,6 +178,30 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             />
           }>
           {!!error && <Text style={{color: t.error, paddingHorizontal: 4, paddingBottom: 8}}>{error}</Text>}
+          {c.status === 'setup' && (
+            <Banner
+              tone="info"
+              text="Setting up: a chat in this project is writing the brief, the rubric and the harness. Start it once it says ready."
+              action={c.setup_chat ? 'Open the setup chat' : undefined}
+              onPress={c.setup_chat ? () => openLoopChat(nav, c.setup_chat!, `Set up ${name}`) : undefined}
+            />
+          )}
+          {startable && (
+            <Banner
+              tone={dead || c.status === 'failed' ? 'warn' : 'ok'}
+              text={
+                dead
+                  ? 'The runner is not running, so nothing moves. Start it again: it picks up the round where it stopped.'
+                  : c.status === 'failed'
+                  ? 'The runner stopped on an error (see the events). Start it again to carry on.'
+                  : c.status === 'stopped'
+                  ? 'Stopped. Start it to carry on from the next round.'
+                  : 'Ready to start.'
+              }
+              action={acting ? 'Starting…' : 'Start'}
+              onPress={acting ? undefined : () => act(() => competitionsApi.start(projectId, slug))}
+            />
+          )}
           {!!c.goal && (
             <Text style={{color: t.muted, fontSize: 14, lineHeight: 20, paddingHorizontal: 4, paddingBottom: 6}}>{c.goal}</Text>
           )}
@@ -272,6 +316,22 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
         title={about === 'brief' ? 'Brief' : about === 'rubric' ? 'Rubric' : name}>
         {about === 'menu' ? (
           <>
+            {runner?.alive && !runner.stopping && (
+              <SheetRow
+                icon={OctagonPause}
+                label="Stop after this round"
+                detail="The round in progress finishes and is judged first"
+                onPress={() => act(() => competitionsApi.stop(projectId, slug))}
+              />
+            )}
+            {c?.status !== 'setup' && (
+              <SheetRow
+                icon={CirclePlus}
+                label="Add a round"
+                detail={`${c?.max_rounds ?? 0} now; the runner reads it every round`}
+                onPress={() => act(() => competitionsApi.addRound(projectId, slug))}
+              />
+            )}
             <SheetRow icon={FileText} label="Brief" detail="The problem the entries solve" onPress={() => setAbout('brief')} />
             <SheetRow icon={ListChecks} label="Rubric" detail="What disqualifies an entry, and how it is scored" onPress={() => setAbout('rubric')} />
           </>
@@ -467,5 +527,36 @@ export function LiveRow({live: x, running, onPress}: {live: Live; running: boole
         </Text>
       </View>
     </Pressable>
+  );
+}
+
+/** A line that needs you: what is going on, and the one thing to do about it. */
+function Banner({text, action, onPress, tone}: {text: string; action?: string; onPress?: () => void; tone: 'info' | 'ok' | 'warn'}) {
+  const t = useTheme();
+  const bg = tone === 'warn' ? t.warnSoft : t.accentSoft;
+  return (
+    <View style={{backgroundColor: bg, borderRadius: 12, padding: 12, marginHorizontal: 4, marginBottom: 10}}>
+      <Text style={{color: t.text, fontSize: 14, lineHeight: 19}}>{text}</Text>
+      {!!action && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={action}
+          disabled={!onPress}
+          onPress={onPress}
+          style={({pressed}) => ({
+            alignSelf: 'flex-start',
+            marginTop: 8,
+            paddingHorizontal: 14,
+            paddingVertical: 7,
+            borderRadius: 16,
+            backgroundColor: t.accent,
+            opacity: !onPress ? 0.5 : pressed ? 0.8 : 1,
+          })}>
+          <Text numberOfLines={1} style={{color: t.onAccent, fontWeight: '700', fontSize: 14}}>
+            {action}
+          </Text>
+        </Pressable>
+      )}
+    </View>
   );
 }

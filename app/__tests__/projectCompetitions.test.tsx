@@ -13,6 +13,7 @@ import {clampPan, doubleTapScale, fitted, zoomAbout, ImageViewerScreen} from '..
 import {Navigator} from '../src/nav';
 import ProjectScreen from '../src/screens/ProjectScreen';
 import CompetitionScreen from '../src/competitions/CompetitionScreen';
+import NewCompetitionScreen from '../src/competitions/NewCompetitionScreen';
 import {layout, unboundedRowTexts} from './helpers';
 
 const LONG = 'A competition with a very long title that goes on past the edge of a folded phone';
@@ -74,6 +75,10 @@ const boardPosts = [
   post({id: 'p5', author: 'judge Fable', author_model: '', judge: true, kind: 'open_problem', text: 'Nobody handles the hips.'}),
 ];
 
+const claude = ['opus', 'sonnet', 'fable', 'haiku'].map(m => ({kind: 'claude', model: m, label: `Claude ${m}`}));
+const options = {competitors: [...claude, {kind: 'gateway', model: 'local:a-local-model-with-a-long-name', label: 'A local model with a rather long label'}],
+  judges: claude.map(c => ({model: c.model, label: c.label})), defaults: {judge: 'fable', rounds: 3, target: 9, minutes: 60}};
+
 let competitions: any[] = [summary, setup];
 let board: any = full;
 let calls: string[] = [];
@@ -106,6 +111,11 @@ beforeEach(async () => {
       : path === '/projects/p1' ? {project, chats: [], requests: [], secrets: [], drops: [], agents: []}
       : path === '/projects/p1/loops' ? []
       : path === '/projects/p1/competitions' ? competitions
+      : path === '/projects/p1/competitions-options' ? options
+      : path === '/projects/p1/competitions' && method === 'POST' ? {slug: 'new-one', setup_chat: 'c9'}
+      : path === '/projects/p1/competitions/fig/start' ? {started: true, pid: 5}
+      : path === '/projects/p1/competitions/fig/stop' ? {stopping: true}
+      : path === '/projects/p1/competitions/fig/add-round' ? {max_rounds: 4}
       : path === '/projects/p1/competitions/fig/board' ? {posts: boardPosts, contribution: {P1: 2, 'P2-with-a-long-label': 0}, owner: 'you'}
       : path === '/projects/p1/competitions/fig/feedback' ? {targets: ['all', 'judge', 'P1', 'P2-with-a-long-label'], notes}
       : path === '/projects/p1/competitions/fig' ? board
@@ -148,7 +158,7 @@ const mount = async (el: React.ReactElement) => {
 
 test('the status line and the change since last round', () => {
   expect(statusLine({status: 'running', round: 2, max_rounds: 3, winner: null})).toBe('round 2/3 · running');
-  expect(statusLine({status: 'setup', round: 0, max_rounds: 3, winner: null})).toBe('setup · 3 rounds');
+  expect(statusLine({status: 'setup', round: 0, max_rounds: 3, winner: null})).toBe('setting up · 3 rounds');
   expect(statusLine({status: 'done', round: 3, max_rounds: 3, winner: 'P1'})).toBe('round 3/3 · P1 won');
   expect([fmtDelta(0.7), fmtDelta(-0.3), fmtDelta(0), fmtDelta(null)]).toEqual(['+0.7', '−0.3', '±0', null]);
 });
@@ -157,7 +167,7 @@ test('the project page lists its competitions and opens one', async () => {
   const r = await mount(<ProjectScreen projectId="p1" />);
   expect(texts(r)).toContain('Competitions · 2');
   expect(texts(r)).toContain('P1 · opus · 8.6 of 9.0');
-  expect(texts(r)).toContain('setup · 3 rounds');
+  expect(texts(r)).toContain('setting up · 3 rounds');
   await press(r, 'Competition Stick figure, round 2/3 · running');
   await press(r, 'Events');
   const s = texts(r);
@@ -170,10 +180,11 @@ test('the project page lists its competitions and opens one', async () => {
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
-test('a project without competitions shows nothing about them', async () => {
+test('a project without competitions offers to add one', async () => {
   competitions = [];
   const r = await mount(<ProjectScreen projectId="p1" />);
-  expect(texts(r)).not.toContain('Competitions');
+  expect(texts(r)).not.toContain('Competitions ·');
+  expect(texts(r)).toContain('Add a competition');
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
@@ -242,7 +253,7 @@ test('state words and the working or idle pulse', () => {
 
 test('brief and rubric are behind the app bar action', async () => {
   const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
-  await press(r, 'Brief and rubric');
+  await press(r, 'More');
   await press(r, 'Rubric');
   expect(texts(r)).toContain('Proportions');
   await ReactTestRenderer.act(async () => r.unmount());
@@ -424,6 +435,67 @@ test("a competitor's page shows its posts and its contribution", async () => {
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
+test('a new competition: the form, its defaults, and what Create sends', async () => {
+  const r = await mount(<NewCompetitionScreen projectId="p1" />);
+  let s = texts(r);
+  expect(s).toContain('New competition');
+  expect(s).toContain('A local model with a rather long label');     // Claude against the local model
+  const type = async (label: string, v: string) => {
+    const f = r.root.findAll(n => n.props.accessibilityLabel === label && typeof n.props.onChangeText === 'function');
+    await ReactTestRenderer.act(async () => f[f.length - 1].props.onChangeText(v));
+  };
+  await type('Title', 'Human model');
+  await type('What to build', 'The body the viewer draws.');
+  await type('How to judge it', 'smoothness, accuracy');
+  await press(r, 'Add a competitor');
+  await press(r, 'Competitor P3: Claude sonnet');
+  await press(r, 'Claude haiku');
+  await type('Rounds', '4');
+  await press(r, 'Create');
+  const sent = posts.find(p => p.path === '/projects/p1/competitions');
+  expect(sent?.body).toEqual({
+    title: 'Human model', build: 'The body the viewer draws.', judge_by: 'smoothness, accuracy',
+    competitors: [{kind: 'claude', model: 'opus'}, {kind: 'gateway', model: 'local:a-local-model-with-a-long-name'}, {kind: 'claude', model: 'haiku'}],
+    judge: 'fable', rounds: 4, target: 9, minutes: 60,
+  });
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('setting up links to its chat; ready offers Start; a dead runner says so', async () => {
+  board = {...full, status: 'setup', round: 0, leaderboard: null, setup_chat: 'c9', runner: {alive: false, pid: null, stopping: false}};
+  let r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  expect(texts(r)).toContain('setting up · 3 rounds');
+  expect(texts(r)).toContain('Open the setup chat');
+  expect(texts(r)).not.toContain('Ready to start.');
+  await ReactTestRenderer.act(async () => r.unmount());
+
+  board = {...full, status: 'ready', round: 0, leaderboard: null, runner: {alive: false, pid: null, stopping: false}};
+  r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  expect(texts(r)).toContain('Ready to start.');
+  await press(r, 'Start');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/start', method: 'POST', body: undefined});
+  await ReactTestRenderer.act(async () => r.unmount());
+
+  board = {...full, runner: {alive: false, pid: null, stopping: false}};
+  r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  expect(texts(r)).toContain('round 2/3 · running · runner not running');
+  expect(texts(r)).toContain('The runner is not running');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('the menu stops after this round and adds a round', async () => {
+  board = {...full, runner: {alive: true, pid: 5, stopping: false}};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  expect(texts(r)).not.toContain('Start');
+  await press(r, 'More');
+  await press(r, 'Stop after this round');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/stop', method: 'POST', body: undefined});
+  await press(r, 'More');
+  await press(r, 'Add a round');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/add-round', method: 'POST', body: undefined});
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
 describe('at 340 px with text at 1.3x', () => {
   beforeEach(() => {
     jest.spyOn(Dimensions, 'get').mockReturnValue({width: 340, height: 760, scale: 2.625, fontScale: 1.3});
@@ -446,12 +518,36 @@ describe('at 340 px with text at 1.3x', () => {
     await check(r, 'project page with competitions');
     await press(r, `Competition ${LONG}, round 2/3 · running`);
     await check(r, 'board');
-    await press(r, 'Brief and rubric');
+    await press(r, 'More');
     await check(r, 'brief and rubric sheet');
     await press(r, 'Feedback');
     await check(r, 'feedback sheet');
+    await press(r, 'More');
+    await check(r, 'menu sheet');
     await press(r, 'Rank 2, P2-with-a-long-label, disqualified');
     await check(r, 'competitor');
+    await ReactTestRenderer.act(async () => r.unmount());
+  });
+
+  test('the new competition form fits', async () => {
+    const r = await mount(<NewCompetitionScreen projectId="p1" />);
+    await check(r, 'new competition');
+    await press(r, 'Add a competitor');
+    await press(r, 'Add a competitor');
+    await check(r, 'new competition, four competitors');
+    await press(r, 'Competitor P2: A local model with a rather long label');
+    await check(r, 'model picker');
+    await ReactTestRenderer.act(async () => r.unmount());
+  });
+
+  test('the setup and dead-runner banners fit', async () => {
+    board = {...full, title: LONG, status: 'setup', round: 0, leaderboard: null, setup_chat: 'c9', runner: {alive: false, pid: null, stopping: false}};
+    let r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
+    await check(r, 'setting up');
+    await ReactTestRenderer.act(async () => r.unmount());
+    board = {...full, title: LONG, runner: {alive: false, pid: null, stopping: false}};
+    r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
+    await check(r, 'runner not running');
     await ReactTestRenderer.act(async () => r.unmount());
   });
 

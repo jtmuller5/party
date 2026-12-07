@@ -4,7 +4,7 @@
  */
 import {call} from './client';
 
-export type CompetitionStatus = 'setup' | 'running' | 'judging' | 'done' | 'stopped' | 'failed';
+export type CompetitionStatus = 'setup' | 'ready' | 'running' | 'judging' | 'done' | 'stopped' | 'failed';
 
 /** One competition as the project page lists it. */
 export type CompetitionSummary = {
@@ -20,6 +20,27 @@ export type CompetitionSummary = {
   top: {label: string; model: string; score: number; dq: boolean} | null;
   /** An ISO time from the files, or epoch seconds, or null. */
   updated: string | number | null;
+  /** The chat finishing its setup, while it is being set up. */
+  setup_chat?: string | null;
+};
+
+export type Runner = {alive: boolean; pid: number | null; stopping: boolean};
+
+export type ModelChoice = {kind: 'claude' | 'gateway'; model: string; label: string};
+export type CompetitionOptions = {
+  competitors: ModelChoice[];
+  judges: {model: string; label: string}[];
+  defaults: {judge: string; rounds: number; target: number; minutes: number};
+};
+export type NewCompetition = {
+  title: string;
+  build: string;
+  judge_by: string;
+  competitors: {kind: string; model: string}[];
+  judge: string;
+  rounds: number;
+  target: number;
+  minutes: number;
 };
 
 export type Axis = {score?: number; weight?: number; why?: string};
@@ -188,6 +209,7 @@ export function appliesText(n: Pick<Note, 'applies'>): string {
 export type Competition = CompetitionSummary & {
   rounds?: number[];
   live?: Live[];
+  runner?: Runner;
   spec: Record<string, unknown>;
   leaderboard: {round?: number; updated?: string; target?: number; entries: Entry[]; history: HistoryPoint[]} | null;
   brief: string;
@@ -209,6 +231,13 @@ export const competitionsApi = {
       'DELETE',
       `/projects/${enc(projectId)}/competitions/${enc(slug)}/feedback/${note.index}?ts=${enc(note.ts)}`,
     ),
+  options: (projectId: string) => call<CompetitionOptions>('GET', `/projects/${enc(projectId)}/competitions-options`),
+  create: (projectId: string, body: NewCompetition) =>
+    call<{slug: string; setup_chat: string | null}>('POST', `/projects/${enc(projectId)}/competitions`, body),
+  start: (projectId: string, slug: string) => call<{started: boolean; pid: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start`),
+  stop: (projectId: string, slug: string) => call<{stopping: boolean}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/stop`),
+  addRound: (projectId: string, slug: string) =>
+    call<{max_rounds: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/add-round`),
   board: (projectId: string, slug: string) => call<Board>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/board`),
   like: (projectId: string, slug: string, postId: string, on: boolean) =>
     call<{id: string; liked: boolean; likes: number}>(
@@ -229,7 +258,10 @@ export const isLive = (s: CompetitionStatus) => s === 'running' || s === 'judgin
 
 /** "round 2/3 · running", or "setup · 3 rounds" before the first round. */
 export function statusLine(c: Pick<CompetitionSummary, 'status' | 'round' | 'max_rounds' | 'winner'>): string {
-  if (c.round <= 0) return [c.status, c.max_rounds ? `${c.max_rounds} rounds` : null].filter(Boolean).join(' · ');
+  if (c.round <= 0) {
+    const word = c.status === 'setup' ? 'setting up' : c.status === 'ready' ? 'ready to start' : c.status;
+    return [word, c.max_rounds ? `${c.max_rounds} rounds` : null].filter(Boolean).join(' · ');
+  }
   const round = c.max_rounds ? `round ${c.round}/${c.max_rounds}` : `round ${c.round}`;
   const won = c.status === 'done' && c.winner ? `${c.winner} won` : c.status;
   return `${round} · ${won}`;

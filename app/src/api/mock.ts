@@ -490,6 +490,16 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
   // Nor loops (docs/loops.md): each project has none, so its page offers to add one.
   if (parts[0] === 'projects' && parts[2] === 'loops' && method === 'GET') return [];
   // One competition on the Party project, so the board can be seen without a server.
+  // Making and running competitions in the demo: nothing really runs.
+  if (parts[0] === 'projects' && parts[2] === 'competitions-options') {
+    const claude = ['opus', 'sonnet', 'fable', 'haiku'].map(m => ({kind: 'claude', model: m, label: `Claude ${m[0].toUpperCase()}${m.slice(1)}`}));
+    return {competitors: [...claude, {kind: 'gateway', model: 'local', label: 'Local model'}],
+      judges: claude.map(c => ({model: c.model, label: c.label})), defaults: {judge: 'fable', rounds: 3, target: 9, minutes: 60}};
+  }
+  if (parts[0] === 'projects' && parts[2] === 'competitions' && !parts[3] && method === 'POST') return {slug: 'stick-figure', setup_chat: null};
+  if (parts[0] === 'projects' && parts[2] === 'competitions' && parts[4] === 'start') return {started: true, pid: 1};
+  if (parts[0] === 'projects' && parts[2] === 'competitions' && parts[4] === 'stop') return {stopping: true};
+  if (parts[0] === 'projects' && parts[2] === 'competitions' && parts[4] === 'add-round') return {max_rounds: 4};
   // The demo competition's findings board; likes are kept for the session.
   if (parts[0] === 'projects' && parts[2] === 'competitions' && parts[4] === 'board') {
     const posts = (demoPosts ??= demoBoard(now));
@@ -527,7 +537,7 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
     const c = demoCompetition(now);
     if (parts[1] !== 'p_party') return parts[3] ? notFound() : [];
     if (!parts[3]) {
-      const {spec: _s, leaderboard: _l, brief: _b, rubric: _r, events: _e, live: _v, rounds: _o, ...summary} = c;
+      const {spec: _s, leaderboard: _l, brief: _b, rubric: _r, events: _e, live: _v, rounds: _o, runner: _n, ...summary} = c;
       return [summary];
     }
     if (parts[3] !== c.slug) return notFound();
@@ -917,7 +927,7 @@ function demoCompetition(now: number) {
   ];
   return {
     slug: 'stick-figure', title: 'Most accurate stick figure', goal: 'Draw a stick figure whose proportions match the reference',
-    status: 'running' as const, round: 3, max_rounds: 3, rounds: [1, 2, 3],
+    status: 'running' as const, round: 3, max_rounds: 3, rounds: [1, 2, 3], runner: {alive: true, pid: 1, stopping: false},
     live: [
       {label: 'P1', model: 'opus', kind: 'claude', round: 3, state: 'building' as const, since: iso(1500), sha: null, score: null, dq: false, active_at: now - 20, selfchecks: 2},
       {label: 'P2', model: 'local', kind: 'gateway', round: 3, state: 'submitted' as const, since: iso(300), sha: 'e1f2a3b', score: null, dq: false, active_at: now - 320, selfchecks: 1},
@@ -984,7 +994,7 @@ function demoBoard(now: number) {
   return [
     {...base, id: 'e5e5e5', ts: iso(500), round: 3, author: 'P1', author_model: 'opus', kind: 'finding' as const,
       text: 'Bone lengths drift a few percent in the source clips; clamp them per frame.', status: 'pending' as const},
-    {...base, id: 'd4d4d4', ts: iso(3000), round: 2, author: 'judge Judge', author_model: '', judge: true, kind: 'open_problem' as const,
+    {...base, id: 'd4d4d4', ts: iso(3000), round: 2, author: 'judge Arbiter', author_model: '', judge: true, kind: 'open_problem' as const,
       text: "Nobody handles the plank's hips: they sag in every entry.", status: 'visible' as const},
     {...base, id: 'c3c3c3', ts: iso(5000), round: 1, author: 'P3', author_model: 'other', kind: 'finding' as const,
       text: "Copy P1's figure file.", status: 'removed' as const, note: 'About another entry, not the problem.'},

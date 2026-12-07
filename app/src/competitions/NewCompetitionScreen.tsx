@@ -1,0 +1,244 @@
+import React, {useEffect, useState} from 'react';
+import {Alert, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
+import {ChevronDown, Plus, X} from 'lucide-react-native';
+
+import {errorText} from '../api/client';
+import {CompetitionOptions, ModelChoice, competitionsApi} from '../api/competitions';
+import {Sheet, SheetRow} from '../components/Sheet';
+import {ErrorNote, Header, HeaderAction, Loading} from '../components/ui';
+import {useNav} from '../nav';
+import {useSafeAreaInsets} from '../safeArea';
+import {useTheme} from '../theme';
+import CompetitionScreen from './CompetitionScreen';
+
+const FALLBACK: CompetitionOptions = {
+  competitors: ['opus', 'sonnet', 'fable', 'haiku'].map(m => ({kind: 'claude', model: m, label: `Claude ${m[0].toUpperCase()}${m.slice(1)}`})),
+  judges: ['opus', 'sonnet', 'fable', 'haiku'].map(m => ({model: m, label: `Claude ${m[0].toUpperCase()}${m.slice(1)}`})),
+  defaults: {judge: 'fable', rounds: 3, target: 9, minutes: 60},
+};
+
+/**
+ * A NEW COMPETITION (2026-12-06: "I don't see a way to create a new competition"): what to
+ * build and how to judge it in your own words, 2 to 4 competitors, a judge, and how long it
+ * runs. Create scaffolds it and starts a chat that finishes the setup (a full brief, a
+ * weighted rubric, a harness); the board shows that chat until it is ready to start.
+ */
+export default function NewCompetitionScreen({projectId, onCreated}: {projectId: string; onCreated?: () => void}) {
+  const t = useTheme();
+  const nav = useNav();
+  const insets = useSafeAreaInsets();
+  const [opts, setOpts] = useState<CompetitionOptions | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [title, setTitle] = useState('');
+  const [build, setBuild] = useState('');
+  const [judgeBy, setJudgeBy] = useState('');
+  const [roster, setRoster] = useState<ModelChoice[]>([]);
+  const [judge, setJudge] = useState('fable');
+  const [rounds, setRounds] = useState('3');
+  const [target, setTarget] = useState('9.0');
+  const [minutes, setMinutes] = useState('60');
+  const [picking, setPicking] = useState<number | 'judge' | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      let o = FALLBACK;
+      try {
+        const got = await competitionsApi.options(projectId);
+        if (got?.competitors?.length) o = got;
+      } catch (e) {
+        setError(errorText(e));
+      }
+      setOpts(o);
+      setJudge(o.defaults.judge);
+      setRounds(String(o.defaults.rounds));
+      setTarget(o.defaults.target.toFixed(1));
+      setMinutes(String(o.defaults.minutes));
+      // Claude against the first local model, when there is one; else two Claudes.
+      const first = o.competitors.find(c => c.kind === 'claude' && c.model === 'opus') ?? o.competitors[0];
+      const second = o.competitors.find(c => c.kind === 'gateway') ?? o.competitors.find(c => c !== first) ?? first;
+      setRoster([first, second]);
+    })();
+  }, [projectId]);
+
+  const create = async () => {
+    setBusy(true);
+    try {
+      const got = await competitionsApi.create(projectId, {
+        title: title.trim(),
+        build: build.trim(),
+        judge_by: judgeBy.trim(),
+        competitors: roster.map(c => ({kind: c.kind, model: c.model})),
+        judge,
+        rounds: parseInt(rounds, 10) || 3,
+        target: parseFloat(target) || 9,
+        minutes: parseInt(minutes, 10) || 60,
+      });
+      onCreated?.();
+      nav.pop();
+      nav.push(`competition-${got.slug}`, () => <CompetitionScreen projectId={projectId} slug={got.slug} title={title.trim()} />);
+    } catch (e) {
+      Alert.alert('Party', errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const field = {
+    color: t.text,
+    backgroundColor: t.surfaceHigh,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+  } as const;
+  const label = (text: string, hint?: string) => (
+    <View style={{marginTop: 16, marginBottom: 6}}>
+      <Text style={{color: t.text, fontSize: 14, fontWeight: '700'}}>{text}</Text>
+      {!!hint && <Text style={{color: t.faint, fontSize: 12, marginTop: 2}}>{hint}</Text>}
+    </View>
+  );
+  const ready = !!title.trim() && !!build.trim() && roster.length >= 2;
+  const judgeName = opts?.judges.find(j => j.model === judge)?.label ?? judge;
+
+  return (
+    <View style={{flex: 1, backgroundColor: t.bg}}>
+      <Header
+        title="New competition"
+        actions={<HeaderAction label={busy ? 'Creating…' : 'Create'} disabled={!ready || busy} onPress={create} />}
+      />
+      {!opts ? (
+        error ? <ErrorNote text={error} /> : <Loading />
+      ) : (
+        <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 16, paddingTop: 0, paddingBottom: insets.bottom + 96}}>
+          {label('Title')}
+          <TextInput accessibilityLabel="Title" value={title} onChangeText={setTitle} placeholder="Most accurate human model" placeholderTextColor={t.faint} style={field} />
+
+          {label('What to build', 'The task, in your words. The setup chat turns it into the full brief.')}
+          <TextInput
+            accessibilityLabel="What to build"
+            value={build}
+            onChangeText={setBuild}
+            multiline
+            placeholder="The body the exercise viewer draws from its joints: accurate and readable"
+            placeholderTextColor={t.faint}
+            style={[field, {minHeight: 96, textAlignVertical: 'top'}]}
+          />
+
+          {label('How to judge it', 'What good looks like. It becomes the weighted rubric.')}
+          <TextInput
+            accessibilityLabel="How to judge it"
+            value={judgeBy}
+            onChangeText={setJudgeBy}
+            multiline
+            placeholder="Smoothness, movement accuracy, muscle highlighting"
+            placeholderTextColor={t.faint}
+            style={[field, {minHeight: 80, textAlignVertical: 'top'}]}
+          />
+
+          {label('Competitors', '2 to 4. Each builds its own entry on its own branch.')}
+          {roster.map((c, i) => (
+            <View key={i} style={{flexDirection: 'row', alignItems: 'center', marginBottom: 8}}>
+              <Text numberOfLines={1} style={{width: 30, color: t.muted, fontWeight: '700'}}>
+                {`P${i + 1}`}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Competitor P${i + 1}: ${c.label}`}
+                onPress={() => setPicking(i)}
+                style={[field, {flex: 1, flexDirection: 'row', alignItems: 'center'}]}>
+                <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 15}}>
+                  {c.label}
+                </Text>
+                <Text numberOfLines={1} style={{flexShrink: 0, color: t.faint, fontSize: 12, marginHorizontal: 6}}>
+                  {c.kind === 'claude' ? 'Claude' : 'gateway'}
+                </Text>
+                <ChevronDown color={t.muted} size={18} />
+              </Pressable>
+              {roster.length > 2 && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove P${i + 1}`}
+                  hitSlop={8}
+                  onPress={() => setRoster(r => r.filter((_, j) => j !== i))}
+                  style={{paddingLeft: 8}}>
+                  <X color={t.muted} size={20} />
+                </Pressable>
+              )}
+            </View>
+          ))}
+          {roster.length < 4 && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Add a competitor"
+              onPress={() => setRoster(r => [...r, opts.competitors.find(c => !r.includes(c)) ?? opts.competitors[0]])}
+              style={{flexDirection: 'row', alignItems: 'center', paddingVertical: 6}}>
+              <Plus color={t.accent} size={18} />
+              <Text numberOfLines={1} style={{flex: 1, color: t.accent, fontWeight: '600', marginLeft: 6}}>
+                Add a competitor
+              </Text>
+            </Pressable>
+          )}
+
+          {label('Judge', 'A Claude model: it reads the screenshots.')}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Judge: ${judgeName}`}
+            onPress={() => setPicking('judge')}
+            style={[field, {flexDirection: 'row', alignItems: 'center'}]}>
+            <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 15}}>
+              {judgeName}
+            </Text>
+            <ChevronDown color={t.muted} size={18} />
+          </Pressable>
+
+          {label('How long')}
+          <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 10}}>
+            {[
+              {k: 'Rounds', v: rounds, set: setRounds, kb: 'number-pad' as const},
+              {k: 'Target score', v: target, set: setTarget, kb: 'decimal-pad' as const},
+              {k: 'Minutes a round', v: minutes, set: setMinutes, kb: 'number-pad' as const},
+            ].map(f => (
+              <View key={f.k} style={{flexGrow: 1, flexBasis: 90}}>
+                <Text numberOfLines={1} style={{color: t.muted, fontSize: 12, marginBottom: 4}}>
+                  {f.k}
+                </Text>
+                <TextInput accessibilityLabel={f.k} value={f.v} onChangeText={f.set} keyboardType={f.kb} style={field} />
+              </View>
+            ))}
+          </View>
+          <Text style={{color: t.faint, fontSize: 12, marginTop: 14}}>
+            Create starts a chat in this project that writes the full brief, the rubric and a harness. Start the competition once it says ready.
+          </Text>
+        </ScrollView>
+      )}
+      <Sheet open={picking !== null} onClose={() => setPicking(null)} title={picking === 'judge' ? 'Judge' : picking !== null ? `Competitor P${picking + 1}` : ''}>
+        {picking === 'judge'
+          ? opts?.judges.map(j => (
+              <SheetRow
+                key={j.model}
+                label={j.label}
+                selected={j.model === judge}
+                onPress={() => {
+                  setJudge(j.model);
+                  setPicking(null);
+                }}
+              />
+            ))
+          : opts?.competitors.map(c => (
+              <SheetRow
+                key={`${c.kind}-${c.model}`}
+                label={c.label}
+                detail={c.kind === 'claude' ? 'Claude, through its CLI' : `${c.model}, through the gateway`}
+                selected={typeof picking === 'number' && roster[picking]?.model === c.model && roster[picking]?.kind === c.kind}
+                onPress={() => {
+                  const i = picking as number;
+                  setRoster(r => r.map((x, j) => (j === i ? c : x)));
+                  setPicking(null);
+                }}
+              />
+            ))}
+      </Sheet>
+    </View>
+  );
+}
