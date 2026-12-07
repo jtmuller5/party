@@ -940,6 +940,8 @@ export function LiveRow({
       ? t.accent
       : x.state === 'waiting'
       ? t.faint
+      : x.state === 'submitted' || x.state === 'judging'
+      ? t.review // handed in, the harness or the judges still to come (2026-12-07: apart from "harness ok")
       : t.ok;
   return (
     <Pressable
