@@ -34,6 +34,7 @@ import urllib.request
 from pathlib import Path
 
 GATEWAY = os.environ.get("COMPETE_GATEWAY", "http://127.0.0.1:8180").rstrip("/")
+RAW = None   # --raw-log: every line the CLI printed, as it printed it
 
 
 def binary(name: str, env: str) -> str:
@@ -128,6 +129,8 @@ def run_codex(model: str, prompt: str, resume: str, app: str) -> int:
     sid, last_text, error, opened, done = resume or "", "", "", set(), False
     usage: dict = {}
     for line in proc.stdout:
+        if RAW:
+            RAW.write(line)
         line = line.strip()
         try:
             ev = json.loads(line) if line.startswith("{") else None
@@ -266,6 +269,8 @@ def run_antigravity(model: str, prompt: str, resume: str, app: str, dirs: list[s
     sid, texts, opened, done, ok, error = resume or "", {}, set(), False, False, ""
     usage: dict = {}
     for line in proc.stdout:
+        if RAW:
+            RAW.write(line)
         line = line.strip()
         try:
             ev = json.loads(line) if line.startswith("{") else None
@@ -332,7 +337,7 @@ def run_antigravity(model: str, prompt: str, resume: str, app: str, dirs: list[s
 def main(argv: list[str]) -> int:
     if not argv or argv[0] not in ("codex", "antigravity"):
         sys.exit(__doc__)
-    opts = {"--model": "", "--prompt-file": "", "--resume": "", "--app": ""}
+    opts = {"--model": "", "--prompt-file": "", "--resume": "", "--app": "", "--raw-log": ""}
     dirs: list[str] = []
     i = 1
     while i < len(argv):
@@ -354,6 +359,9 @@ def main(argv: list[str]) -> int:
             pass
     else:
         prompt = sys.stdin.read()
+    global RAW
+    if opts["--raw-log"]:
+        RAW = open(opts["--raw-log"], "a", buffering=1)
     model = opts["--model"] or ("sol" if argv[0] == "codex" else "pro")
     if argv[0] == "codex":
         return run_codex(model, prompt, opts["--resume"], opts["--app"])

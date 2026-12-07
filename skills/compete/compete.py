@@ -5,6 +5,7 @@
     compete.py run    <project> <slug>
     compete.py status <project> <slug>
     compete.py stop   <project> <slug>
+    compete.py archive <project> <slug>   # archive every judged round's traces (see traces.py)
 
 The folder format is the contract Party reads; it is described in SKILL.md.
 """
@@ -26,6 +27,7 @@ import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from board import Board  # noqa: E402
+import traces  # noqa: E402
 
 CONTRIBUTION = "Contribution"
 
@@ -129,7 +131,7 @@ AGENT_KINDS = ("codex", "antigravity")
 
 
 def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_output=None, resume=None,
-               lean=False, context=None):
+               lean=False, context=None, raw_log=None):
     """argv + env for one headless Claude Code run.
 
     `lean` is for models with a small context window: Claude Code's own system prompt,
@@ -146,6 +148,8 @@ def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_outpu
             argv += ["--resume", resume]
         for d in add_dirs:
             argv += ["--add-dir", str(d)]
+        if raw_log:
+            argv += ["--raw-log", str(raw_log)]   # the CLI's own output, before translation
         env["COMPETE_GATEWAY"] = GATEWAY
         return argv, env
     # A competitor's Gradle daemon (an Android build) otherwise idles for 3 h holding 1-2 GB.
@@ -553,8 +557,14 @@ def compete_round(c, s, rnd):
         wait_for_memory(c, rnd, label, "building", s.get("min_free_gb"))
         c.event(rnd, "start", label, f"{who['kind']}:{who['model']} building")
         app = f"compete-{c.slug}-{label.lower()}"
-        argv, env = claude_cmd(competitor_prompt(c, s, label, rnd, wt, out, who, bb), who["model"], who["kind"],
-                               app, wt, add_dirs=[out, c.dir], max_output=who.get("max_output"), lean=bool(who.get("lean")), context=who.get("context"))
+        prompt = competitor_prompt(c, s, label, rnd, wt, out, who, bb)
+        (out / "prompt.md").write_text(prompt)
+        raw = out / "agent.raw.log" if who["kind"] in AGENT_KINDS else None
+        argv, env = claude_cmd(prompt, who["model"], who["kind"],
+                               app, wt, add_dirs=[out, c.dir], max_output=who.get("max_output"), lean=bool(who.get("lean")), context=who.get("context"),
+                               raw_log=raw)
+        rec = traces.run_record(who["kind"], who["model"], argv, env, prompt, timeout, who)
+        resumes = 0
         deadline = time.time() + timeout
         began = time.time()
         bail = out / "BAIL"
@@ -564,12 +574,17 @@ def compete_round(c, s, rnd):
             if bailed or not error or timed_out or not session or left < 300:
                 break
             c.event(rnd, "resumed", label, f"after an error: {res[:160]}")
+            resumes += 1
             argv, env = claude_cmd(
                 f"Your last step failed with: {res[:400]}\nCarry on from where you were. Make smaller "
                 "changes (small Edit calls, never a whole file at once), then finish as instructed.",
                 who["model"], who["kind"], app, wt, add_dirs=[out, c.dir],
-                max_output=who.get("max_output"), resume=session, lean=bool(who.get("lean")), context=who.get("context"))
+                max_output=who.get("max_output"), resume=session, lean=bool(who.get("lean")), context=who.get("context"),
+                raw_log=raw)
             res, session, error, timed_out, bailed = run_agent(argv, env, wt, out / "agent.log", left, append=True, bail=bail)
+        traces.finish_record(rec, out, out / "agent.log",
+                             "bailed" if bailed else "timed_out" if timed_out else "error" if error else "finished",
+                             resumes, session)
         if bailed:
             c.event(rnd, "bailed", label, f"stopped by the owner after {max(1, round((time.time() - began) / 60))} min")
         if git(wt, "status", "--porcelain"):
@@ -604,10 +619,15 @@ def compete_round(c, s, rnd):
         c.event(rnd, "judging", j["name"], "scoring entries")
         jdir = rdir / f"judge-{j['name'].lower()}"
         jdir.mkdir(exist_ok=True)
-        argv, env = claude_cmd(judge_prompt(c, s, j, rnd, blind), j["model"], "claude", "", c.project,
+        jprompt = judge_prompt(c, s, j, rnd, blind)
+        (jdir / "prompt.md").write_text(jprompt)
+        argv, env = claude_cmd(jprompt, j["model"], "claude", "", c.project,
                                add_dirs=[rdir], tools=["Read", "Glob", "Grep", "Bash(ls:*)", "Bash(cat:*)"])
+        jrec = traces.run_record("claude", j["model"], argv, env, jprompt, 3600)
         for attempt in range(2):
+            jrec["attempts"] = attempt + 1
             res = run_agent(argv, env, rdir, jdir / "judge.log", 3600)[0]
+            traces.finish_record(jrec, jdir, jdir / "judge.log", "finished" if res else "error")
             try:
                 verdicts.append(dict(parse_json(res), _judge=j["name"]))
                 break
@@ -679,6 +699,11 @@ def compete_round(c, s, rnd):
     c.write_board({"round": rnd, "updated": now(), "target": s["target"], "entries": rows, "history": hist})
     for r in rows:
         c.event(rnd, "scored", r["label"], f"{r['score']:.2f}" + (" DQ" if r["dq"] else ""))
+    # Keep the round: its entries' commits tagged, its traces archived outside the repo.
+    try:
+        traces.archive(c, c.spec(), c.board(), rounds=[rnd])
+    except Exception as e:  # noqa: BLE001 -- archiving never stops a competition
+        c.event(rnd, "error", "compete", f"archiving the round failed: {e!r}")
     return rows
 
 
@@ -725,7 +750,7 @@ TEMPLATE = {
 
 
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] not in ("init", "run", "status", "stop"):
+    if len(sys.argv) != 4 or sys.argv[1] not in ("init", "run", "status", "stop", "archive"):
         sys.exit(__doc__)
     c = Comp(sys.argv[2], sys.argv[3])
     op = sys.argv[1]
@@ -740,6 +765,10 @@ def main():
         print(c.dir)
     elif op == "run":
         cmd_run(c)
+    elif op == "archive":
+        root = traces.archive(c, c.spec(), c.board())
+        size = sum(f.stat().st_size for f in root.rglob("*") if f.is_file())
+        print(f"{root} ({size / 1048576:.1f} MB)")
     elif op == "stop":
         (c.dir / "STOP").touch()
         print("will stop after the current step")

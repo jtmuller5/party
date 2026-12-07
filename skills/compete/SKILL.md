@@ -167,6 +167,29 @@ itself when it sees `status: ready` and no live runner: the setup chat sets `rea
 brief, rubric and harness are done, and the competition starts on its own (event `autostart`).
 Party looks at startup and every 15 seconds, so a restart in between loses nothing.
 
+## Traces
+
+Everything a competition did is kept for later analysis (see `traces.py`).
+
+- **In the round's folder** (gitignored): besides `agent.log`, `submission.md`, `diff.patch`,
+  `harness.log`, `evidence/` and `judge.json`, each competitor and judge gets `prompt.md` (its
+  exact prompt) and `run.json` (kind, model, the model the server reported, lean, context,
+  max_output, timeout, argv without the prompt, the env that matters, start and end, how it
+  ended, resumes). Codex and Antigravity runs also keep `agent.raw.log`, the CLI's own output.
+- **Tags:** each judged entry's commit is tagged `compete/<slug>/<label>/r<N>` (never pushed),
+  so its code is always recoverable: `git checkout compete/<slug>/p1/r3`.
+- **Archive, outside the repo:** after each judging pass, `$PARTY_DATA/competitions/<project>/<slug>/`
+  (PARTY_DATA defaults to `$XDG_DATA_HOME/party`, else `~/.local/share/party`). Logs and text are
+  compressed (`.zst`, or `.gz` without zstd), evidence images copied as they are, selfcheck/ left
+  out, and `rounds/<n>/_competition/` keeps the spec, brief, rubric, events, board, credits and
+  leaderboard as they were. `manifest.jsonl` has a row per competitor per round: project, slug,
+  round, label, kind, model, score, dq, rank, tokens, minutes, sha, tag, prompt (null where it was
+  not saved) and its files. `compete.py archive <project> <slug>` (re)builds it; it is idempotent.
+- **Reading it:** `zstdcat rounds/3/P1/agent.log.zst | jq -c 'select(.type == "result")'`; the
+  manifest is one JSON object a line (`jq -s` or pandas `read_json(lines=True)`). Party's
+  Models view reads the manifests, and ⋮ → Download traces zips a competition, a round or one
+  competitor's round.
+
 ## Robustness
 
 - A competitor whose run ends in an error (an API error, a reply over the output cap) is
