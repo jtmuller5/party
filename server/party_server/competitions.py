@@ -35,7 +35,7 @@ from .state import Party, party
 router = APIRouter()
 
 SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
-STATUSES = ("setup", "running", "judging", "done", "stopped", "failed")
+STATUSES = ("setup", "ready", "running", "judging", "done", "stopped", "failed")
 EVENTS_KEPT = 100
 TEXT_MAX = 200_000
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
@@ -198,6 +198,7 @@ def _summary(slug: str, folder: str, spec: dict, board: Optional[dict]) -> dict:
         "top": {"label": str(top.get("label", "")), "model": str(top.get("model", "")),
                 "score": _score(top), "dq": bool(top.get("dq"))} if top else None,
         "updated": _updated(folder, spec, board),
+        "setup_chat": str(spec["setup_chat"]) if spec.get("setup_chat") else None,
     }
 
 
@@ -274,6 +275,11 @@ def _live(folder: str, spec: dict, events: list[dict]) -> list[dict]:
     return out
 
 
+def _runner(app: Party, project_id: str, folder: str, slug: str) -> dict:
+    from . import competition_control   # it imports this module
+    return competition_control.runner_state(app, _project_path(app, project_id), folder, slug)
+
+
 def _yaml_safe(spec: dict) -> dict:
     """The spec as JSON can carry it (yaml dates become strings)."""
     return json.loads(json.dumps(spec, default=str))
@@ -330,6 +336,7 @@ def read_competition(project_id: str, slug: str, app: Party = Depends(party)):
         "rubric": _text(os.path.join(folder, "rubric.md")),
         "events": events[-EVENTS_KEPT:],
         "rounds": _rounds(folder, _int(spec.get("round"))),
+        "runner": _runner(app, project_id, folder, slug),
         "live": _live(folder, spec, events),
     }
 

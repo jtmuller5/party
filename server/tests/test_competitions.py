@@ -2,6 +2,7 @@
 another process writes under `.party/competitions/<slug>/`. Party reads what is there,
 forgives what is half-written, and serves evidence images from inside the folder only."""
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -336,7 +337,7 @@ def test_a_note_can_be_taken_back(client, project, env):
 # --- The findings board: posts, uses, likes ---------------------------------------------
 
 def _board_client(env):
-    return env.client(owner_name="Owner")
+    return env.client()
 
 
 def _board_project(c, env):
@@ -348,7 +349,6 @@ def test_the_board_lists_posts_with_their_tallies_and_moderation(env):
     p = _board_project(c, env)
     _with_sample(env)
     b = c.get(f"/projects/{p['id']}/competitions/sample/board").json()
-    assert b["owner"] == "Owner"
     assert [x["id"] for x in b["posts"]] == ["e5e5e5", "d4d4d4", "c3c3c3", "b2b2b2", "a1a1a1"]
     by = {x["id"]: x for x in b["posts"]}
     a = by["a1a1a1"]
@@ -360,7 +360,9 @@ def test_the_board_lists_posts_with_their_tallies_and_moderation(env):
     assert by["b2b2b2"]["status"] == "rewritten" and by["b2b2b2"]["original"].startswith("My moving average")
     assert (by["b2b2b2"]["likes"], by["b2b2b2"]["liked"]) == (0, False)   # liked, then unliked
     assert by["c3c3c3"]["status"] == "removed" and by["c3c3c3"]["note"].startswith("About another entry")
-    assert by["d4d4d4"]["judge"] and by["d4d4d4"]["kind"] == "open_problem" and (by["d4d4d4"]["likes"], by["d4d4d4"]["liked"]) == (1, False)
+    assert by["d4d4d4"]["judge"] and by["d4d4d4"]["kind"] == "open_problem"
+    # Only the owner likes posts: a like under any name (an older line) is theirs.
+    assert (by["d4d4d4"]["likes"], by["d4d4d4"]["liked"]) == (1, True)
     assert by["e5e5e5"]["status"] == "pending"
     # Confirmed uses by others, each (post, user) once; P1 confirming its own post does not count.
     assert b["contribution"] == {"P1": 1, "P2": 1, "P3": 0}
@@ -371,7 +373,7 @@ def test_a_board_that_is_not_there_is_empty(client, project, env):
     d.mkdir()
     (d / "competition.yaml").write_text("title: Bare\nroster:\n  - {label: P1, model: opus}\n")
     assert client.get(f"/projects/{project['id']}/competitions/bare/board").json() == {
-        "posts": [], "contribution": {"P1": 0}, "owner": "you"}
+        "posts": [], "contribution": {"P1": 0}}
 
 
 def test_likes_are_appended_and_folded(env):
@@ -380,13 +382,111 @@ def test_likes_are_appended_and_folded(env):
     d = _with_sample(env)
     url = f"/projects/{p['id']}/competitions/sample/board"
     before = (d / "credits.jsonl").read_text()
-    assert c.post(f"{url}/d4d4d4/like").json() == {"id": "d4d4d4", "liked": True, "likes": 2}
-    assert c.post(f"{url}/d4d4d4/like").json()["likes"] == 2          # already liked: nothing added
-    assert c.delete(f"{url}/d4d4d4/like").json() == {"id": "d4d4d4", "liked": False, "likes": 1}
-    assert c.delete(f"{url}/d4d4d4/like").json()["likes"] == 1
+    assert c.post(f"{url}/e5e5e5/like").json() == {"id": "e5e5e5", "liked": True, "likes": 1}
+    assert c.post(f"{url}/e5e5e5/like").json()["likes"] == 1          # already liked: nothing added
+    assert c.delete(f"{url}/d4d4d4/like").json() == {"id": "d4d4d4", "liked": False, "likes": 0}
+    assert c.delete(f"{url}/d4d4d4/like").json()["likes"] == 0
     after = (d / "credits.jsonl").read_text()
     assert after.startswith(before) and after.endswith("\n")           # only appended
     added = [json.loads(l) for l in after[len(before):].splitlines()]
-    assert [(x["post"], x["by"], x["kind"]) for x in added] == [("d4d4d4", "Owner", "like"), ("d4d4d4", "Owner", "unlike")]
+    assert [(x["post"], x["by"], x["kind"]) for x in added] == [("e5e5e5", "owner", "like"), ("d4d4d4", "owner", "unlike")]
     assert set(added[0]) == {"ts", "round", "post", "by", "kind", "how"}
     assert c.post(f"{url}/nope/like").status_code == 404
+
+
+# --- Created, started and stopped from Party ----------------------------------------------
+
+import subprocess as _sp
+import sys as _sys
+import time as _time
+
+import yaml as _yaml
+
+from party_server import competition_control as cc
+
+
+def test_the_options_are_claude_and_the_gateways_local_models(client, project, monkeypatch):
+    monkeypatch.setattr(cc, "_gateway_models", lambda g: [
+        {"id": "claude:opus", "kind": "cli", "label": "Opus"}, {"id": "gemini:pro", "kind": "cli"},
+        {"id": "local", "kind": "openai", "label": "Local"}, {"id": "role:smart", "kind": "openai"}])
+    o = client.get(f"/projects/{project['id']}/competitions-options").json()
+    assert {"kind": "claude", "model": "opus", "label": "Opus"} in o["competitors"]
+    assert {"kind": "gateway", "model": "local", "label": "Local"} in o["competitors"]
+    assert {"kind": "gateway", "model": "role:smart", "label": "role:smart"} in o["competitors"]
+    assert not any(x["model"] == "gemini:pro" for x in o["competitors"])
+    assert [j["model"] for j in o["judges"]] == ["opus", "sonnet", "fable", "haiku"]
+    assert o["defaults"]["judge"] == "fable"
+
+
+def _create(client, project, **kw):
+    body = {"title": "Most accurate human model!", "build": "A body the viewer draws from 22 joints.",
+            "judge_by": "smoothness, movement accuracy, muscle highlighting",
+            "competitors": [{"kind": "claude", "model": "opus"}, {"kind": "claude", "model": "sonnet"}],
+            "judge": "fable", "rounds": 2, "target": 8.5, "minutes": 45, **kw}
+    return client.post(f"/projects/{project['id']}/competitions", json=body)
+
+
+def test_create_scaffolds_the_folder_and_starts_the_setup_chat(client, project, env):
+    r = _create(client, project)
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["slug"] == "most-accurate-human-model" and got["setup_chat"]
+    d = _comps(env) / got["slug"]
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    assert (spec["status"], spec["round"], spec["max_rounds"], spec["target"], spec["timeout_min"]) == ("setup", 0, 2, 8.5, 45)
+    assert spec["roster"] == [{"label": "P1", "kind": "claude", "model": "opus"}, {"label": "P2", "kind": "claude", "model": "sonnet"}]
+    assert spec["judges"][0]["model"] == "fable" and "smoothness" in spec["judges"][0]["focus"]
+    assert spec["setup_chat"] == got["setup_chat"]
+    assert "22 joints" in (d / "brief.md").read_text() and "muscle highlighting" in (d / "rubric.md").read_text()
+    chat = client.get(f"/chats/{got['setup_chat']}").json()
+    first = chat["messages"][0]["text"] if chat.get("messages") else ""
+    assert "compete skill" in first and "status: ready" in first and got["slug"] in first
+    c = client.get(f"/projects/{project['id']}/competitions/{got['slug']}").json()
+    assert (c["status"], c["setup_chat"], c["runner"]["alive"]) == ("setup", got["setup_chat"], False)
+    assert _create(client, project).json()["slug"] == "most-accurate-human-model-2"
+
+
+def test_create_refuses_a_bad_form(client, project):
+    assert _create(client, project, title="  ").status_code == 400
+    assert _create(client, project, competitors=[{"kind": "claude", "model": "opus"}]).status_code == 400
+    assert _create(client, project, competitors=[{"kind": "claude", "model": "gpt"}, {"kind": "claude", "model": "opus"}]).status_code == 400
+    assert _create(client, project, competitors=[{"kind": "gateway", "model": "nope"}, {"kind": "claude", "model": "opus"}]).status_code == 400
+    assert _create(client, project, judge="local").status_code == 400
+
+
+def test_start_runs_a_detached_runner_once_and_stop_and_add_round(client, project, env, monkeypatch):
+    slug = _create(client, project).json()["slug"]
+    d = _comps(env) / slug
+    base = f"/projects/{project['id']}/competitions/{slug}"
+    assert client.post(f"{base}/start").status_code == 409                  # still setting up
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    spec.update(status="ready", harness="python3 shoot.py {worktree} {out}")
+    (d / "competition.yaml").write_text(_yaml.safe_dump(spec))
+    # A stand-in runner: sleeps, and its command line looks like compete.py run <project> <slug>.
+    fake = env.tmp / "compete.py"
+    fake.write_text("import sys, time\nprint('runner', sys.argv[1:], flush=True)\ntime.sleep(30)\n")
+    monkeypatch.setattr(cc, "runner_argv", lambda p, s: [_sys.executable, str(fake), "run", p, s])
+    r = client.post(f"{base}/start")
+    assert r.status_code == 200, r.text
+    pid = r.json()["pid"]
+    try:
+        assert int((d / "runner.pid").read_text()) == pid
+        assert client.get(base).json()["runner"] == {"alive": True, "pid": pid, "stopping": False}
+        assert client.post(f"{base}/start").status_code == 409             # one runner at a time
+        assert os.getsid(pid) == pid                                        # its own session
+        for _ in range(50):
+            if "runner" in (d / "rounds" / "run.log").read_text():
+                break
+            _time.sleep(0.1)
+        assert "started from Party" in (d / "rounds" / "run.log").read_text()
+        assert client.post(f"{base}/stop").json() == {"stopping": True} and (d / "STOP").exists()
+        assert client.get(base).json()["runner"]["stopping"] is True
+        assert client.post(f"{base}/add-round").json() == {"max_rounds": 3}
+        assert _yaml.safe_load((d / "competition.yaml").read_text())["max_rounds"] == 3
+    finally:
+        os.kill(pid, 9)
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+    assert client.get(base).json()["runner"]["alive"] is False

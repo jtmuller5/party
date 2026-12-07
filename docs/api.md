@@ -192,7 +192,7 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
 
 ```json
 {"slug": "stick-figure", "title": "Most accurate stick figure", "goal": "one line",
- "status": "setup|running|judging|done|stopped|failed", "round": 2, "max_rounds": 3,
+ "status": "setup|ready|running|judging|done|stopped|failed", "round": 2, "max_rounds": 3,
  "target": 9.0, "winner": "P1" | null, "entries": 3,
  "top": {"label": "P1", "model": "opus", "score": 8.6, "dq": false} | null,
  "updated": "2026-12-06T18:00:00Z" | 1765000000.0 | null}
@@ -260,7 +260,7 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   note}`. The file is rewritten whole, atomically. With `ts`, 409 if the note at `index` is
   no longer that one.
 - `GET /projects/{id}/competitions/{slug}/board` → the findings board: `{"posts": [post],
-  "contribution": {"P1": 2, ...}, "owner": "<owner_name>"}`, newest round first. The runner
+  "contribution": {"P1": 2, ...}}`, newest round first. The runner
   and its CLI write `board.jsonl` (posts) and `credits.jsonl` (uses and likes) in the
   competition's folder, under an flock on `.board.lock`; Party reads both and appends likes.
 
@@ -279,11 +279,36 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   roster label, the confirmed uses of its posts by other competitors, each (post,
   competitor) once.
 - `POST /projects/{id}/competitions/{slug}/board/{post_id}/like` and `DELETE …/like` →
-  `{"id", "liked", "likes"}`. A like appends `{"kind": "like", "by": <owner_name>}` to
-  `credits.jsonl`; taking it back appends `"kind": "unlike"`, so the file stays append-only
-  and a post's likes are those lines folded in order, per person. Liking twice adds nothing.
-  `owner_name` is the server's config key (`PARTY_OWNER_NAME`, default "you"). 404 for an
-  unknown post.
+  `{"id", "liked", "likes"}`. A like appends `{"kind": "like", "by": "owner"}` to
+  `credits.jsonl`; taking it back appends `"kind": "unlike"`, so the file stays append-only.
+  Only the person running the competition likes posts, so every like/unlike line counts as
+  theirs (older lines carry a name in `by`), folded in order: `likes` is 0 or 1. Liking twice
+  adds nothing. 404 for an unknown post.
+- `GET /projects/{id}/competitions-options` → `{"competitors": [{"kind": "claude", "model":
+  "opus", "label"}, {"kind": "gateway", "model": "local", "label"}], "judges": [{"model",
+  "label"}], "defaults": {"judge": "fable", "rounds": 3, "target": 9.0, "minutes": 60}}`:
+  what a new competition can use. Claude runs through its CLI (`kind: claude`, the CLI's
+  alias: opus, sonnet, fable, haiku); every local or role model on the server's gateway runs
+  through it (`kind: gateway`, the gateway's id). Judges are Claude only.
+- `POST /projects/{id}/competitions` `{"title", "build", "judge_by", "competitors": [{"kind",
+  "model"}] (2–4), "judge", "rounds", "target", "minutes"}` → `{"slug", "setup_chat"}`.
+  Scaffolds `.party/competitions/<slug>/` (as `compete.py init` does) with the spec filled in
+  and `status: setup`, writes `build` and `judge_by` into `brief.md` and `rubric.md` as
+  drafts, and starts a chat in the project that finishes the setup with the compete skill
+  (`skills/compete/`): a full brief, a weighted rubric with DQ gates, a harness built,
+  tested and committed, then `status: ready`. The chat's id is kept as `setup_chat` in the
+  yaml, and the summary carries it. The slug comes from the title (`-2`, `-3`... when taken).
+- `POST /projects/{id}/competitions/{slug}/start` → `{"started": true, "pid"}`. Runs
+  `skills/compete/compete.py run <project> <slug>` from this repository, detached (its own
+  session, output appended to `rounds/run.log`), pid in `runner.pid`. 409 while it is being
+  set up, has no harness, is done, or a runner for it is already alive.
+- `POST /projects/{id}/competitions/{slug}/stop` → `{"stopping": true}`: touches `STOP`; the
+  runner stops after the current round.
+- `POST /projects/{id}/competitions/{slug}/add-round` → `{"max_rounds"}`: one more round (the
+  runner reads `max_rounds` again every round).
+- The full competition also has `runner`: `{"alive", "pid", "stopping"}`. A runner is alive
+  while `runner.pid` names a live `compete.py run` for this competition, or any such process
+  runs (one started by hand).
 - `GET /projects/{id}/competitions/{slug}/evidence?path=<path>` → one image (PNG, JPEG,
   WebP, GIF), by its path relative to the competition's folder, as an entry's `evidence`
   lists it, or a `selfcheck/` image. The resolved path (symlinks followed) must stay inside the folder; anything

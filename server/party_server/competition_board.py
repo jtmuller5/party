@@ -12,9 +12,9 @@ folder, and own their shape:
                    in its diff), like (you).
 
 Both are written under an flock on `.board.lock`, which Party takes too. Party appends
-only to credits.jsonl: a like, and to take it back an `unlike` line; a post's likes are
-those lines folded in order, per person, so the file stays append-only. Your likes are
-written under the server's `owner_name`.
+only to credits.jsonl: a like (`by: "owner"`), and to take it back an `unlike` line, so the
+file stays append-only. Only the person running the competition likes posts, so every
+like/unlike line is theirs (older ones carry their name in `by`), folded in order.
 """
 from __future__ import annotations
 
@@ -76,13 +76,16 @@ def credits(folder: str) -> list[dict]:
     return [c for c in _lines(os.path.join(folder, "credits.jsonl")) if c.get("post")]
 
 
-def likers(cs: list[dict], post_id: str) -> set:
-    """Who likes the post now: like and unlike lines folded in order, per person."""
-    state: dict[str, bool] = {}
+OWNER = "owner"
+
+
+def liked(cs: list[dict], post_id: str) -> bool:
+    """Whether you like the post now: its like and unlike lines folded in order."""
+    on = False
     for c in cs:
         if c.get("post") == post_id and c.get("kind") in ("like", "unlike"):
-            state[str(c.get("by", ""))] = c["kind"] == "like"
-    return {by for by, on in state.items() if on}
+            on = c["kind"] == "like"
+    return on
 
 
 def uses(cs: list[dict], post_id: str) -> list[dict]:
@@ -117,8 +120,8 @@ def contribution(ps: list[dict], cs: list[dict], labels: list[str]) -> dict:
     return n
 
 
-def _view(p: dict, cs: list[dict], owner: str, models: dict) -> dict:
-    who = likers(cs, p["id"])
+def _view(p: dict, cs: list[dict], models: dict) -> dict:
+    on = liked(cs, p["id"])
     us = uses(cs, p["id"])
     author = str(p.get("author") or "")
     out: dict[str, Any] = {
@@ -127,15 +130,11 @@ def _view(p: dict, cs: list[dict], owner: str, models: dict) -> dict:
         "kind": p.get("kind") if p.get("kind") in KINDS else "finding",
         "text": str(p.get("text") or ""), "status": p.get("status") if p.get("status") in STATUSES else "pending",
         "note": str(p.get("note") or ""), "original": p.get("original"),
-        "likes": len(who), "liked": owner in who,
+        "likes": int(on), "liked": on,
         "used": sum(1 for u in us if u["claimed"]), "confirmed": sum(1 for u in us if u["confirmed"]),
         "uses": us,
     }
     return out
-
-
-def _owner(app: Party) -> str:
-    return getattr(app.config, "owner_name", "") or "you"
 
 
 def _board(app: Party, folder: str) -> dict:
@@ -143,10 +142,9 @@ def _board(app: Party, folder: str) -> dict:
     roster = comp._roster(spec)
     models = {r["label"]: r["model"] for r in roster}
     ps, cs = posts(folder), credits(folder)
-    owner = _owner(app)
-    views = [_view(p, cs, owner, models) for p in ps]
+    views = [_view(p, cs, models) for p in ps]
     views.sort(key=lambda v: (v["round"], comp._iso_seconds(str(v["ts"] or ""))), reverse=True)
-    return {"posts": views, "contribution": contribution(ps, cs, [r["label"] for r in roster]), "owner": owner}
+    return {"posts": views, "contribution": contribution(ps, cs, [r["label"] for r in roster])}
 
 
 @router.get("/projects/{project_id}/competitions/{slug}/board")
@@ -158,16 +156,15 @@ def read_board(project_id: str, slug: str, app: Party = Depends(party)):
 
 def _like(app: Party, project_id: str, slug: str, post_id: str, on: bool) -> dict:
     folder = comp._folder(app, project_id, slug)
-    owner = _owner(app)
     with _locked(folder):
         p = next((x for x in posts(folder) if str(x["id"]) == post_id), None)
         if p is None:
             raise HTTPException(404, "no such post")
         cs = credits(folder)
-        if (owner in likers(cs, post_id)) != on:
+        if liked(cs, post_id) != on:
             line = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                     "round": comp._int(comp._spec(folder).get("round")), "post": post_id,
-                    "by": owner, "kind": "like" if on else "unlike", "how": ""}
+                    "by": OWNER, "kind": "like" if on else "unlike", "how": ""}
             path = os.path.join(folder, "credits.jsonl")
             lead = ""
             try:
@@ -183,8 +180,8 @@ def _like(app: Party, project_id: str, slug: str, post_id: str, on: bool) -> dic
                 f.flush()
                 os.fsync(f.fileno())
             cs.append(line)
-        who = likers(cs, post_id)
-    return {"id": post_id, "liked": owner in who, "likes": len(who)}
+        now_on = liked(cs, post_id)
+    return {"id": post_id, "liked": now_on, "likes": int(now_on)}
 
 
 @router.post("/projects/{project_id}/competitions/{slug}/board/{post_id}/like")
