@@ -157,10 +157,14 @@ const when = (ts: string | null) => {
 };
 
 /** A post's uses: who acted on it, how, and whether a judge confirmed it. */
-export function PostSheet({post: p, models, onClose}: {post: Post | null; models: Record<string, string>; onClose: () => void}) {
+export function PostSheet({post, models, onClose}: {post: Post | null; models: Record<string, string>; onClose: () => void}) {
   const t = useTheme();
+  // Keeps showing the post while the sheet slides away, rather than an empty panel.
+  const last = useRef<Post | null>(post);
+  if (post) last.current = post;
+  const p = last.current;
   return (
-    <Sheet open={!!p} onClose={onClose} title={p ? `${KIND_NAMES[p.kind]} · ${authorName(p)}` : ''}>
+    <Sheet open={!!post} onClose={onClose} title={p ? `${KIND_NAMES[p.kind]} · ${authorName(p)}` : ''}>
       {p && (
         <View style={{paddingHorizontal: 16, paddingBottom: 12}}>
           <Text style={{color: t.text, fontSize: 15, lineHeight: 21}}>{p.status === 'removed' ? p.original || p.text : p.text}</Text>

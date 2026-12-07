@@ -9,7 +9,7 @@ import {ErrorNote, Header, HeaderAction, Loading} from '../components/ui';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
-import CompetitionScreen from './CompetitionScreen';
+import CompetitionScreen, {useLast} from './CompetitionScreen';
 
 const FALLBACK: CompetitionOptions = {
   competitors: ['opus', 'sonnet', 'fable', 'haiku'].map(m => ({kind: 'claude', model: m, label: `Claude ${m[0].toUpperCase()}${m.slice(1)}`})),
@@ -39,6 +39,8 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   const [minutes, setMinutes] = useState('60');
   const [picking, setPicking] = useState<number | 'judge' | null>(null);
   const [busy, setBusy] = useState(false);
+  // What the picker shows while it slides away: the one that was open, not the other.
+  const shownPick = useLast(picking);
 
   useEffect(() => {
     (async () => {
@@ -212,8 +214,8 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
           </Text>
         </ScrollView>
       )}
-      <Sheet open={picking !== null} onClose={() => setPicking(null)} title={picking === 'judge' ? 'Judge' : picking !== null ? `Competitor P${picking + 1}` : ''}>
-        {picking === 'judge'
+      <Sheet open={picking !== null} onClose={() => setPicking(null)} title={shownPick === 'judge' ? 'Judge' : shownPick !== null ? `Competitor P${shownPick + 1}` : ''}>
+        {shownPick === 'judge'
           ? opts?.judges.map(j => (
               <SheetRow
                 key={j.model}
@@ -230,9 +232,9 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
                 key={`${c.kind}-${c.model}`}
                 label={c.label}
                 detail={c.kind === 'claude' ? 'Claude, through its CLI' : `${c.model}, through the gateway`}
-                selected={typeof picking === 'number' && roster[picking]?.model === c.model && roster[picking]?.kind === c.kind}
+                selected={typeof shownPick === 'number' && roster[shownPick]?.model === c.model && roster[shownPick]?.kind === c.kind}
                 onPress={() => {
-                  const i = picking as number;
+                  const i = shownPick as number;
                   setRoster(r => r.map((x, j) => (j === i ? c : x)));
                   setPicking(null);
                 }}

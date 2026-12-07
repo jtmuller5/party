@@ -269,7 +269,10 @@ export type Todo = {
   text: string;
   detail: string;
   why: string;
-  kind: 'task' | 'decision';
+  /** 'drop': a session needs a secret or a file from you, written on the server's machine. */
+  kind: 'task' | 'decision' | 'drop';
+  /** A drop's ask: what kind, and where the server writes it. Never the value. */
+  drop?: {id: string; kind: 'text' | 'file'; dest: string; hint?: string; overwrite?: boolean; expires_at?: number};
   options: string[];
   recommend: string;
   created_at: number;

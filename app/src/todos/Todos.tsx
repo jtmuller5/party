@@ -1,9 +1,10 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ActivityIndicator, Animated, PanResponder, Pressable, Text, TextInput, View} from 'react-native';
-import {Bot, Circle, HelpCircle} from 'lucide-react-native';
+import {Bot, Circle, FileKey, HelpCircle} from 'lucide-react-native';
 
 import {api, errorText} from '../api/client';
-import type {Todo} from '../api/types';
+import type {Drop, Todo} from '../api/types';
+import {DropCard} from '../requests/DropCard';
 import {Sheet} from '../components/Sheet';
 import {toast} from '../components/Toast';
 import {useTheme} from '../theme';
@@ -107,7 +108,7 @@ export function TodoRow({
   const decision = todo.kind === 'decision';
   const row = <TodoLine todo={todo} showProject={showProject} onOpen={onOpen} onDone={onDone} onLongPress={onLongPress} avatar={avatar} />;
   // A decision is yours to make; one already being worked on has nothing to swipe to.
-  if (!onSend || decision || todo.agent?.status === 'working') return row;
+  if (!onSend || decision || todo.kind === 'drop' || todo.agent?.status === 'working') return row;
   return <SwipeToAgent onSend={onSend}>{row}</SwipeToAgent>;
 }
 
@@ -128,16 +129,17 @@ function TodoLine({
 }) {
   const t = useTheme();
   const decision = todo.kind === 'decision';
+  const drop = todo.kind === 'drop';
   const agent = todo.agent;
-  // A decision needs an answer, so its icon opens it rather than closing it.
+  // A decision needs an answer and a drop a value, so their icon opens them rather than closing them.
   const check = (right: number, left = 0) => (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={decision ? `Answer: ${todo.text}` : `Done: ${todo.text}`}
+      accessibilityLabel={decision ? `Answer: ${todo.text}` : drop ? `Fill in: ${todo.text}` : `Done: ${todo.text}`}
       hitSlop={10}
-      onPress={decision ? onOpen : onDone}
+      onPress={decision || drop ? onOpen : onDone}
       style={{paddingTop: avatar ? 10 : 1, marginRight: right, marginLeft: left}}>
-      {decision ? <HelpCircle color={t.accent} size={21} /> : <Circle color={t.faint} size={21} />}
+      {drop ? <FileKey color={t.accent} size={21} /> : decision ? <HelpCircle color={t.accent} size={21} /> : <Circle color={t.faint} size={21} />}
     </Pressable>
   );
   return (
@@ -153,7 +155,7 @@ function TodoLine({
           {todo.text}
         </Text>
         <Text numberOfLines={1} style={{color: t.faint, fontSize: 12, marginTop: 2}}>
-          {[showProject ? todo.project_name || 'No project' : '', decision ? 'decision' : '', authorText(todo), agoText(todo.created_at)]
+          {[showProject ? todo.project_name || 'No project' : '', decision ? 'decision' : drop ? (todo.drop?.kind === 'file' ? 'a file for the server' : 'a secret for the server') : '', drop ? '' : authorText(todo), agoText(todo.created_at)]
             .filter(Boolean)
             .join(' · ')}
         </Text>
@@ -287,15 +289,33 @@ export function TodoSheet({
   onDone,
   onSend,
   onOpenChat,
+  onChanged,
 }: {
   todo: Todo | null;
   onClose: () => void;
   onDone: (todo: Todo, answer?: string) => void;
   onSend?: (todo: Todo) => void;
   onOpenChat?: (chatId: string) => void;
+  /** A drop was filled or closed: the list reloads. */
+  onChanged?: () => void;
 }) {
   const t = useTheme();
   const decision = todo?.kind === 'decision' && todo.options.length > 0;
+  if (todo?.kind === 'drop' && todo.drop) {
+    return (
+      <Sheet open onClose={onClose} title={todo.project_name || 'Drop'}>
+        <View style={{paddingHorizontal: 12, paddingBottom: 12}}>
+          <DropCard
+            drop={dropOf(todo)}
+            onChanged={() => {
+              onClose();
+              onChanged?.();
+            }}
+          />
+        </View>
+      </Sheet>
+    );
+  }
   return (
     <Sheet open={!!todo} onClose={onClose} title={todo?.project_name || 'Todo'}>
       {todo && (
@@ -333,6 +353,14 @@ export function TodoSheet({
       )}
     </Sheet>
   );
+}
+
+/** A drop todo as the drop card reads it: only what to ask for, never a value. */
+function dropOf(todo: Todo): Drop {
+  const d = todo.drop!;
+  return {id: d.id, project_id: todo.project_id, session_id: '', label: todo.text, kind: d.kind, dest: d.dest,
+          note: todo.detail, hint: d.hint, overwrite: !!d.overwrite, status: 'waiting', created_at: todo.created_at,
+          expires_at: d.expires_at, delivered_at: null};
 }
 
 function Pill({label, strong, onPress}: {label: string; strong?: boolean; onPress: () => void}) {

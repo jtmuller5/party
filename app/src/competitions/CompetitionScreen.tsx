@@ -57,7 +57,21 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const [c, setC] = useState<Competition | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [about, setAbout] = useState<null | 'menu' | 'brief' | 'rubric'>(null);
+  // The ⋮ menu and the brief/rubric sheet are two sheets with their own state: sharing one
+  // drew the rubric for a frame while a dismissed menu slid away (2026-12-06).
+  const [menu, setMenu] = useState(false);
+  const [doc, setDoc] = useState<null | 'brief' | 'rubric'>(null);
+  const shownDoc = useLast(doc);
+  const menuTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (menuTimer.current) clearTimeout(menuTimer.current);
+  }, []);
+  /** Close the menu, then open the brief or rubric once it is gone. */
+  const openDoc = (d: 'brief' | 'rubric') => {
+    setMenu(false);
+    if (menuTimer.current) clearTimeout(menuTimer.current);
+    menuTimer.current = setTimeout(() => setDoc(d), SHEET_CLOSE_MS);
+  };
   const [allEvents, setAllEvents] = useState(false);
   const [writing, setWriting] = useState(false);
   const feedback = useFeedback(projectId, slug);
@@ -127,7 +141,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const startable = !!c && !runner?.alive && (dead || c.status === 'ready' || c.status === 'stopped' || c.status === 'failed');
   const [acting, setActing] = useState(false);
   const act = async (f: () => Promise<unknown>) => {
-    setAbout(null);
+    setMenu(false);
     setActing(true);
     try {
       await f();
@@ -157,7 +171,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
           c ? (
             <>
               <IconAction icon={MessageSquarePlus} label="Feedback" onPress={() => setWriting(true)} />
-              <IconAction icon={EllipsisVertical} label="More" onPress={() => setAbout('menu')} />
+              <IconAction icon={EllipsisVertical} label="More" onPress={() => setMenu(true)} />
             </>
           ) : undefined
         }
@@ -236,43 +250,54 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
 
           <History c={c} />
 
-          {/* The board and the events share one place: a segmented control picks (2026-12-06). */}
-          <View style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, marginTop: 14, marginBottom: 6}}>
-            <View style={{flexDirection: 'row', backgroundColor: t.surfaceHigh, borderRadius: 10, padding: 2, flexShrink: 1}}>
-              {(['board', 'events'] as const).map(k => (
-                <Pressable
-                  key={k}
-                  accessibilityRole="tab"
-                  accessibilityState={{selected: shownTab === k}}
-                  accessibilityLabel={k === 'board' ? 'Board' : 'Events'}
-                  onPress={() => setTab(k)}
-                  style={{paddingHorizontal: 12, paddingVertical: 5, borderRadius: 8, backgroundColor: shownTab === k ? t.surface : 'transparent', flexShrink: 1}}>
-                  <Text numberOfLines={1} style={{color: shownTab === k ? t.text : t.muted, fontWeight: '600', fontSize: 13}}>
-                    {k === 'board' ? `Board · ${posts.length}` : `Events · ${events.length}`}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-            <View style={{flex: 1}} />
-            {shownTab === 'board' && posts.length > 1 && (
+          {/* The board and the events share one place: a full-width segmented control picks
+              (2026-12-06: small chips read as missing, "I still don't see the findings board"). */}
+          <View
+            accessibilityRole="tablist"
+            style={{flexDirection: 'row', backgroundColor: t.surfaceHigh, borderRadius: 12, padding: 3, marginHorizontal: 4, marginTop: 16}}>
+            {(['board', 'events'] as const).map(k => (
+              <Pressable
+                key={k}
+                accessibilityRole="tab"
+                accessibilityState={{selected: shownTab === k}}
+                accessibilityLabel={k === 'board' ? 'Board' : 'Events'}
+                onPress={() => setTab(k)}
+                style={{
+                  flex: 1,
+                  minHeight: 40,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  borderRadius: 10,
+                  backgroundColor: shownTab === k ? t.surface : 'transparent',
+                  elevation: shownTab === k ? 1 : 0,
+                }}>
+                <Text numberOfLines={1} style={{color: shownTab === k ? t.text : t.muted, fontWeight: '700', fontSize: 14}}>
+                  {k === 'board' ? `Findings board · ${posts.length}` : `Events · ${events.length}`}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+          {shownTab === 'board' && posts.length > 1 ? (
+            <View style={{flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 4, paddingTop: 8}}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={sort === 'newest' ? 'Sort by most liked' : 'Sort by newest'}
                 onPress={() => setSort(x => (x === 'newest' ? 'liked' : 'newest'))}
-                hitSlop={8}
-                style={{flexShrink: 0, paddingLeft: 8}}>
+                hitSlop={8}>
                 <Text numberOfLines={1} style={{color: t.accent, fontWeight: '600', fontSize: 13}}>
-                  {sort === 'newest' ? 'Newest' : 'Most liked'}
+                  {sort === 'newest' ? 'Newest first' : 'Most liked first'}
                 </Text>
               </Pressable>
-            )}
-          </View>
+            </View>
+          ) : (
+            <View style={{height: 8}} />
+          )}
           {shownTab === 'board' ? (
             <PostList
               posts={sortPosts(posts, sort)}
               models={models}
               onLike={board.toggle}
-              empty="Nothing posted yet. Competitors post findings and dead ends as they work; the judge posts open problems."
+              empty={boardEmpty(c)}
             />
           ) : (
             <>
@@ -310,12 +335,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
         models={models}
         onSent={feedback.load}
       />
-      <Sheet
-        open={about !== null}
-        onClose={() => setAbout(null)}
-        title={about === 'brief' ? 'Brief' : about === 'rubric' ? 'Rubric' : name}>
-        {about === 'menu' ? (
-          <>
+      <Sheet open={menu} onClose={() => setMenu(false)} title={name}>
             {runner?.alive && !runner.stopping && (
               <SheetRow
                 icon={OctagonPause}
@@ -332,18 +352,17 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                 onPress={() => act(() => competitionsApi.addRound(projectId, slug))}
               />
             )}
-            <SheetRow icon={FileText} label="Brief" detail="The problem the entries solve" onPress={() => setAbout('brief')} />
-            <SheetRow icon={ListChecks} label="Rubric" detail="What disqualifies an entry, and how it is scored" onPress={() => setAbout('rubric')} />
-          </>
-        ) : (
-          <View style={{paddingHorizontal: 16, paddingBottom: 12}}>
-            {(about === 'brief' ? c?.brief : c?.rubric)?.trim() ? (
-              <Md text={(about === 'brief' ? c!.brief : c!.rubric) ?? ''} />
-            ) : (
-              <Text style={{color: t.faint}}>{about === 'brief' ? 'No brief yet.' : 'No rubric yet.'}</Text>
-            )}
-          </View>
-        )}
+            <SheetRow icon={FileText} label="Brief" detail="The problem the entries solve" onPress={() => openDoc('brief')} />
+            <SheetRow icon={ListChecks} label="Rubric" detail="What disqualifies an entry, and how it is scored" onPress={() => openDoc('rubric')} />
+      </Sheet>
+      <Sheet open={doc !== null} onClose={() => setDoc(null)} title={shownDoc === 'brief' ? 'Brief' : 'Rubric'}>
+        <View style={{paddingHorizontal: 16, paddingBottom: 12}}>
+          {(shownDoc === 'brief' ? c?.brief : c?.rubric)?.trim() ? (
+            <Md text={(shownDoc === 'brief' ? c!.brief : c!.rubric) ?? ''} />
+          ) : (
+            <Text style={{color: t.faint}}>{shownDoc === 'brief' ? 'No brief yet.' : 'No rubric yet.'}</Text>
+          )}
+        </View>
       </Sheet>
     </View>
   );
@@ -559,4 +578,25 @@ function Banner({text, action, onPress, tone}: {text: string; action?: string; o
       )}
     </View>
   );
+}
+
+/** How long a sheet takes to slide away (components/Sheet.tsx), and a little more. */
+export const SHEET_CLOSE_MS = 220;
+
+/** The last value that was not null: what a closing sheet keeps showing as it slides away. */
+export function useLast<T>(value: T | null): T | null {
+  const last = useRef<T | null>(value);
+  if (value !== null) last.current = value;
+  return last.current;
+}
+
+/** The findings board with no posts yet: what will appear there, and when (2026-12-06). A
+ * competitor sees the board's instructions when its build starts, so posts come from the
+ * next round, or sooner from one rebuilding now. */
+export function boardEmpty(c: Pick<Competition, 'round' | 'status'>): string {
+  const moving = c.status === 'running' || c.status === 'judging';
+  const when = moving && c.round > 0
+    ? `from round ${c.round + 1} (a competitor that starts or rebuilds its round ${c.round} build now can post already)`
+    : 'as they build';
+  return `No posts yet. Competitors post findings and dead ends about the problem ${when}; the judge reviews each post and adds open problems at every scoring pass. Like the ones you rate.`;
 }

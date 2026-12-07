@@ -255,6 +255,8 @@ test('brief and rubric are behind the app bar action', async () => {
   const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
   await press(r, 'More');
   await press(r, 'Rubric');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
   expect(texts(r)).toContain('Proportions');
   await ReactTestRenderer.act(async () => r.unmount());
 });
@@ -393,7 +395,7 @@ test('a restarted competitor and where a note applies, in words', () => {
 test('the findings board: kinds, moderation, likes, uses and sorting', async () => {
   const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
   let s = texts(r);
-  expect(s).toContain('Board · 5');
+  expect(s).toContain('Findings board · 5');
   expect(s).toContain('Finding|P1 (opus) · round 2');
   expect(s).toContain('Awaiting judge review');
   expect(s).toContain('Dead end');
@@ -525,6 +527,48 @@ test('a long finished run: 60 steps until Show older, clamped until tapped, and 
   await press(r, 'Show older steps, 70 more');
   expect(texts(r)).toContain('Show older (10 more)');
   await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('dismissing the menu shows nothing else; Brief opens once the menu has gone', async () => {
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r, 'More');
+  expect(texts(r)).toContain('Add a round');
+  // Dismissed: the sheet slides away, and nothing of the rubric or brief is drawn meanwhile.
+  const sheets = () => r.root.findAll(n => typeof n.props.onClose === 'function' && 'open' in n.props && n.props.title !== undefined);
+  const menuSheet = sheets().find(n => n.props.open)!;
+  await ReactTestRenderer.act(async () => menuSheet.props.onClose());
+  expect(texts(r)).not.toContain('Proportions');
+  expect(texts(r)).not.toContain('Draw it.');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(500); });
+  expect(texts(r)).not.toContain('Proportions');
+  // Brief: the menu closes first, then the brief alone.
+  await press(r, 'More');
+  await press(r, 'Brief');
+  expect(sheets().filter(n => n.props.open).length).toBe(0);
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
+  expect(sheets().filter(n => n.props.open).map(n => n.props.title)).toEqual(['Brief']);
+  expect(texts(r)).toContain('Draw it.');
+  expect(texts(r)).not.toContain('Proportions');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('an empty findings board says what will appear, and the page opens on Events', async () => {
+  const {boardEmpty} = require('../src/competitions/CompetitionScreen');
+  expect(boardEmpty({round: 2, status: 'running'})).toContain('from round 3 (a competitor that starts or rebuilds its round 2 build now can post already)');
+  expect(boardEmpty({round: 0, status: 'setup'})).toContain('as they build');
+  const saved = boardPosts.splice(0, boardPosts.length);
+  try {
+    const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+    expect(texts(r)).toContain('Findings board · 0');
+    const tab = r.root.findAll(n => n.props.accessibilityRole === 'tab' && n.props.accessibilityLabel === 'Events');
+    expect(tab[0].props.accessibilityState.selected).toBe(true);
+    await press(r, 'Board');
+    expect(texts(r)).toContain('No posts yet. Competitors post findings and dead ends about the problem from round 3');
+    await ReactTestRenderer.act(async () => r.unmount());
+  } finally {
+    boardPosts.push(...saved);
+  }
 });
 
 describe('at 340 px with text at 1.3x', () => {
