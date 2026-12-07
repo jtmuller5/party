@@ -3,7 +3,7 @@ import {AppState, FlatList, Platform, Pressable, RefreshControl, ScrollView, Tex
 import {MessageSquarePlus} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
-import {CompetitorRound, Step, competitionsApi, fmtScore, isLive, pulse, seconds, stateText} from '../api/competitions';
+import {CompetitorRound, JudgeProgress, Step, competitionsApi, fmtScore, isLive, pulse, seconds, stateText} from '../api/competitions';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
@@ -62,6 +62,7 @@ export default function CompetitorScreen({
   rounds,
   round: first,
   models = {},
+  judge = false,
 }: {
   projectId: string;
   slug: string;
@@ -73,6 +74,8 @@ export default function CompetitorScreen({
   round: number;
   /** label → model, for the feedback's To picker. */
   models?: Record<string, string>;
+  /** A judge's page: `label` is the judge's name, its feed and its way through the evidence. */
+  judge?: boolean;
 }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -87,12 +90,16 @@ export default function CompetitorScreen({
   const boardLoad = board.load;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seen = useRef('');
+  // While this competitor's round is judged: how far each judge is through its screenshots.
+  const [judged, setJudged] = useState<{name: string; seen: number; total: number}[] | null>(null);
 
   const load = useCallback(async () => {
     if (timer.current) clearTimeout(timer.current);
     let next: number | null = null;
     try {
-      const got = await competitionsApi.round(projectId, slug, round, label, STEPS_FETCHED);
+      const got = judge
+        ? await competitionsApi.judge(projectId, slug, round, label, STEPS_FETCHED)
+        : await competitionsApi.round(projectId, slug, round, label, STEPS_FETCHED);
       if (got.round !== round) return;
       const sig = signature(got);
       if (sig !== seen.current) {
@@ -103,14 +110,25 @@ export default function CompetitorScreen({
       // Its agent at work: every 4 s. Its run finished (or a past round): never; pull down, a
       // round chip or coming back to the app loads it again.
       const building = got.current && isLive(got.status) && (got.state === 'building' || got.state === 'waiting') && !got.activity.finished;
-      next = building ? 4000 : null;
+      const scoring = got.current && got.status === 'judging' && got.state !== 'scored' && !(judge && got.activity.finished);
+      if (!judge && scoring) {
+        try {
+          const j = await competitionsApi.judging(projectId, slug, round);
+          setJudged(j.active ? j.judges.filter(x => x.exists).map(x => progressFor(x.name, x.progress, label)) : null);
+        } catch {
+          setJudged(null);
+        }
+      } else if (!judge) {
+        setJudged(null);
+      }
+      next = building || scoring ? 4000 : null;
       setError(null);
     } catch (e) {
       setError(errorText(e));
       next = 30000;
     }
     if (next) timer.current = setTimeout(load, next);
-  }, [projectId, slug, round, label, boardLoad]);
+  }, [projectId, slug, round, label, boardLoad, judge]);
 
   useEffect(() => {
     setD(null);
@@ -157,6 +175,16 @@ export default function CompetitorScreen({
               .filter(Boolean)
               .join(' · ')}
           </Text>
+          {!!judged?.length && (
+            <Text numberOfLines={3} style={{color: t.accent, fontSize: 13, fontWeight: '600', marginBottom: 8}}>
+              {`Being judged: ${judged.map(j => `${j.name} has looked at ${j.seen} of its ${j.total} images`).join('; ')}`}
+            </Text>
+          )}
+          {judge && shown.progress && shown.progress.total > 0 && (
+            <Text numberOfLines={3} style={{color: t.muted, fontSize: 13, marginBottom: 8}}>
+              {`Screenshots opened: ${shown.progress.seen} of ${shown.progress.total} · ${shown.progress.entries.map(e => `${e.label} ${e.seen}/${e.total}`).join(' · ')}`}
+            </Text>
+          )}
           {live && beat && (
             <Text numberOfLines={1} style={{color: beat === 'working…' ? t.accent : t.warn, fontSize: 13, fontWeight: '600', marginBottom: 8}}>
               {beat === 'working…' ? 'Working…' : `${beat[0].toUpperCase()}${beat.slice(1)}`}
@@ -220,9 +248,9 @@ export default function CompetitorScreen({
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
-        title={[label, shown?.model || model].filter(Boolean).join(' · ')}
+        title={judge ? [`Judge ${label}`, shown?.model || model].filter(Boolean).join(' · ') : [label, shown?.model || model].filter(Boolean).join(' · ')}
         subtitle={subtitle}
-        actions={<IconAction icon={MessageSquarePlus} label={`Message ${label}`} onPress={() => setWriting(true)} />}
+        actions={<IconAction icon={MessageSquarePlus} label={judge ? 'Message the judge' : `Message ${label}`} onPress={() => setWriting(true)} />}
       />
       {rounds.length > 1 && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{flexGrow: 0, flexShrink: 0}} contentContainerStyle={{paddingHorizontal: 12, paddingVertical: 8, gap: 8}}>
@@ -273,9 +301,9 @@ export default function CompetitorScreen({
         onClose={() => setWriting(false)}
         projectId={projectId}
         slug={slug}
-        targets={feedback.targets.includes(label) ? feedback.targets : [...feedback.targets, label]}
+        targets={judge || feedback.targets.includes(label) ? feedback.targets : [...feedback.targets, label]}
         models={{...models, ...(shown?.model || model ? {[label]: (shown?.model || model)!} : {})}}
-        to={label}
+        to={judge ? 'judge' : label}
         onSent={feedback.load}
       />
     </View>
@@ -289,7 +317,7 @@ const CLAMP: Record<Step['kind'], number> = {final: 8, text: 3, tool: 3, result:
 
 /** One step of the agent's work: what it said, a tool call, a tool's answer, its final reply.
  * Clamped to a few lines; a tap shows all of it. */
-export const StepRow = memo(function StepRow({step: s}: {step: Step}) {
+export const StepRow = memo(function StepRow({step: s, compact}: {step: Step; compact?: boolean}) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const head =
@@ -301,8 +329,8 @@ export const StepRow = memo(function StepRow({step: s}: {step: Step}) {
       accessibilityLabel={`${head}${open ? ', shown in full' : ''}`}
       onPress={() => setOpen(o => !o)}
       style={{
-        paddingVertical: 6,
-        paddingLeft: s.kind === 'result' ? 12 : 0,
+        paddingVertical: compact ? 2 : 6,
+        paddingLeft: s.kind === 'result' ? (compact ? 8 : 12) : 0,
         borderLeftWidth: s.kind === 'result' ? 2 : 0,
         borderLeftColor: t.line,
         marginBottom: 2,
@@ -316,10 +344,10 @@ export const StepRow = memo(function StepRow({step: s}: {step: Step}) {
         </Text>
       </View>
       <Text
-        numberOfLines={open ? undefined : CLAMP[s.kind] ?? 3}
+        numberOfLines={compact ? 1 : open ? undefined : CLAMP[s.kind] ?? 3}
         style={{
           color: s.kind === 'result' ? t.muted : t.text,
-          fontSize: s.kind === 'tool' || s.kind === 'result' ? 13 : 14,
+          fontSize: compact ? 12 : s.kind === 'tool' || s.kind === 'result' ? 13 : 14,
           lineHeight: s.kind === 'tool' || s.kind === 'result' ? 18 : 20,
           fontFamily: s.kind === 'tool' ? MONO : undefined,
           marginTop: 1,
@@ -329,3 +357,9 @@ export const StepRow = memo(function StepRow({step: s}: {step: Step}) {
     </Pressable>
   );
 });
+
+/** One judge's progress through one entry's screenshots. */
+function progressFor(name: string, p: JudgeProgress, label: string) {
+  const e = p.entries.find(x => x.label === label);
+  return {name, seen: e?.seen ?? 0, total: e?.total ?? 0};
+}

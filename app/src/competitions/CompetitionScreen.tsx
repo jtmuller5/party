@@ -28,6 +28,7 @@ import {useTheme} from '../theme';
 import CompetitorScreen from './CompetitorScreen';
 import {FeedbackSheet, NotesList, useFeedback} from './Feedback';
 import {PostList, Sort, sortPosts, useBoard} from './Board';
+import {JudgingPanel} from './Judging';
 import {Bar, Section} from './parts';
 
 const EVENTS_SHOWN = 8;
@@ -160,6 +161,11 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
     nav.push(`competitor-${slug}-${label}`, () => (
       <CompetitorScreen projectId={projectId} slug={slug} label={label} model={model} title={name} rounds={rounds} round={round} models={models} />
     ));
+  const openJudge = (judgeName: string, round: number) =>
+    nav.push(`judge-${slug}-${judgeName}-${round}`, () => (
+      <CompetitorScreen projectId={projectId} slug={slug} label={judgeName} title={name} rounds={rounds} round={round} models={models} judge />
+    ));
+  const judgeNames = (((c?.spec as {judges?: {name?: string}[]} | undefined)?.judges ?? []).map(j => j?.name).filter(Boolean) as string[]);
   const openEntry = (e: Entry) => openCompetitor(e.label, e.model, boardRound || c?.round || 1);
 
   return (
@@ -216,6 +222,9 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
               onPress={acting ? undefined : () => act(() => competitionsApi.start(projectId, slug))}
             />
           )}
+          {!!c.judging?.active && c.judging.judges.length > 0 && (
+            <JudgingPanel judging={c.judging} onOpen={j => openJudge(j.name, c.judging!.round)} />
+          )}
           {!!c.goal && (
             <Text style={{color: t.muted, fontSize: 14, lineHeight: 20, paddingHorizontal: 4, paddingBottom: 6}}>{c.goal}</Text>
           )}
@@ -248,6 +257,18 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             entries.map(e => <EntryRow key={e.label} entry={e} target={c.target} onPress={() => openEntry(e)} />)
           )}
 
+          {/* Afterwards, how a round was judged stays one tap away. */}
+          {!c.judging?.active && boardRound > 0 && judgeNames.length > 0 && (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`How round ${boardRound} was judged`}
+              onPress={() => openJudge(judgeNames[0], boardRound)}
+              style={{paddingHorizontal: 4, paddingVertical: 8}}>
+              <Text numberOfLines={1} style={{color: t.accent, fontWeight: '600', fontSize: 13}}>
+                {`How round ${boardRound} was judged (${judgeNames.join(', ')})`}
+              </Text>
+            </Pressable>
+          )}
           <History c={c} />
 
           {/* The board and the events share one place: a full-width segmented control picks

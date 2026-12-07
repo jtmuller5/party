@@ -68,7 +68,7 @@ export type HistoryPoint = {round: number; label: string; score: number; dq?: bo
 
 export type CompetitionEvent = {ts?: string | number; round?: number; kind?: string; who?: string; text?: string};
 
-export type LiveState = 'waiting' | 'building' | 'submitted' | 'harness_ok' | 'harness_failed' | 'scored';
+export type LiveState = 'waiting' | 'building' | 'submitted' | 'harness_ok' | 'harness_failed' | 'scored' | 'judging';
 
 /** One competitor's place in the round in progress (from the runner's events). */
 export type Live = {
@@ -128,6 +128,8 @@ export type CompetitorRound = {
   evidence: string[];
   verdict: Omit<Entry, 'rank' | 'delta'> | null;
   submission: string;
+  /** A judge's page only: how far it is through the evidence. */
+  progress?: JudgeProgress | null;
 };
 
 /** A competitor that used a board post: how it says it did, and whether a judge confirmed it. */
@@ -208,7 +210,28 @@ export function appliesText(n: Pick<Note, 'applies'>): string {
   return `${seen ? 'reached' : 'applies from'} ${what}`;
 }
 
+/** How far a judge is through the evidence: images opened, per entry. */
+export type JudgeProgress = {seen: number; total: number; entries: {label: string; seen: number; total: number}[]};
+
+export type JudgeNow = {
+  name: string;
+  model: string;
+  started_at: string | null;
+  active_at: number | null;
+  exists: boolean;
+  finished: boolean;
+  turns: number;
+  tool_calls: number;
+  /** Its latest three steps, newest first. */
+  steps: Step[];
+  progress: JudgeProgress;
+};
+
+export type Judging = {round: number; active: boolean; done: boolean; judges: JudgeNow[]};
+
 export type Competition = CompetitionSummary & {
+  /** While its status is judging: each judge at work. */
+  judging?: Judging | null;
   rounds?: number[];
   live?: Live[];
   runner?: Runner;
@@ -246,6 +269,10 @@ export const competitionsApi = {
       on ? 'POST' : 'DELETE',
       `/projects/${enc(projectId)}/competitions/${enc(slug)}/board/${enc(postId)}/like`,
     ),
+  judging: (projectId: string, slug: string, round: number) =>
+    call<Judging>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/judging`),
+  judge: (projectId: string, slug: string, round: number, name: string, limit = 150) =>
+    call<CompetitorRound>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/judge/${enc(name)}?limit=${limit}`),
   round: (projectId: string, slug: string, round: number, label: string, limit = 150) =>
     call<CompetitorRound>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/${enc(label)}?limit=${limit}`),
 };
@@ -301,6 +328,8 @@ export function stateText(x: {state: LiveState; sha?: string | null; score?: num
       return 'harness failed';
     case 'scored':
       return x.dq ? 'scored · DQ' : `scored ${fmtScore(x.score)}`;
+    case 'judging':
+      return 'scoring';
     default:
       return 'waiting';
   }
@@ -380,4 +409,15 @@ export function eventsByRound(events: CompetitionEvent[]): {round: number; event
     groups.get(r)!.push(e);
   }
   return [...groups.entries()].sort((a, b) => b[0] - a[0]).map(([round, list]) => ({round, events: [...list].reverse()}));
+}
+
+/** "P1 8/17 · P2 17/17 · P3 3/17": a judge's way through each entry's evidence. */
+export const progressLine = (p: JudgeProgress) => p.entries.map(e => `${e.label} ${e.seen}/${e.total}`).join(' · ');
+
+/** "12 min" or "1 h 5 min" since an ISO time. */
+export function elapsed(ts: string | null, nowS = Date.now() / 1000): string | null {
+  const s = seconds(ts);
+  if (!s) return null;
+  const m = Math.max(0, Math.floor((nowS - s) / 60));
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
 }

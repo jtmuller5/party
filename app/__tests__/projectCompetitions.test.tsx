@@ -79,6 +79,17 @@ const claude = ['opus', 'sonnet', 'fable', 'haiku'].map(m => ({kind: 'claude', m
 const options = {competitors: [...claude, {kind: 'gateway', model: 'local:a-local-model-with-a-long-name', label: 'A local model with a rather long label'}],
   judges: claude.map(c => ({model: c.model, label: c.label})), defaults: {judge: 'fable', rounds: 3, target: 9, minutes: 60}};
 
+const judgingNow = {round: 2, active: true, done: false, judges: [{
+  name: 'Fable', model: 'fable', started_at: new Date(Date.now() - 12 * 60000).toISOString(), active_at: Date.now() / 1000 - 5,
+  exists: true, finished: false, turns: 9, tool_calls: 40,
+  steps: [
+    {n: 3, ts: null, kind: 'tool', tool: 'Read', text: '/x/rounds/2/P3/evidence/back-squat.png'},
+    {n: 2, ts: null, kind: 'result', tool: 'Read', text: '(an image)'},
+    {n: 1, ts: null, kind: 'text', text: 'P2 floats its hand.'},
+  ],
+  progress: {seen: 28, total: 34, entries: [{label: 'P1', seen: 8, total: 17}, {label: 'P2-with-a-long-label', seen: 17, total: 17}]},
+}]};
+
 let competitions: any[] = [summary, setup];
 let board: any = full;
 let calls: string[] = [];
@@ -111,6 +122,9 @@ beforeEach(async () => {
       : path === '/projects/p1' ? {project, chats: [], requests: [], secrets: [], drops: [], agents: []}
       : path === '/projects/p1/loops' ? []
       : path === '/projects/p1/competitions' ? competitions
+      : path === '/projects/p1/competitions/fig/rounds/2/judging' ? judgingNow
+      : path === '/projects/p1/competitions/fig/rounds/2/judge/Fable' ? {...competitor(2, false), label: 'Fable', model: 'fable', kind: 'judge', state: 'judging', status: 'judging',
+          progress: judgingNow.judges[0].progress}
       : path === '/projects/p1/competitions-options' ? options
       : path === '/projects/p1/competitions' && method === 'POST' ? {slug: 'new-one', setup_chat: 'c9'}
       : path === '/projects/p1/competitions/fig/start' ? {started: true, pid: 5}
@@ -571,6 +585,48 @@ test('an empty findings board says what will appear, and the page opens on Event
   }
 });
 
+test('while judging: a panel per judge, its feed a tap away, and the competitor page says it is being judged', async () => {
+  board = {...full, status: 'judging', judging: judgingNow, spec: {judges: [{name: 'Fable', model: 'fable'}]}};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  let s = texts(r);
+  expect(s).toContain('Fable is scoring round 2');
+  expect(s).toContain('working…');
+  expect(s).toContain('for 12 min');
+  expect(s).toContain('Screenshots opened: 28 of 34');
+  expect(s).toContain('P1 8/17 · P2-with-a-long-label 17/17');
+  expect(s).toContain('/x/rounds/2/P3/evidence/back-squat.png');
+  expect(s).not.toContain('How round');                                 // only once judging is over
+  // Its whole feed.
+  await press(r, 'Judge Fable, scoring round 2');
+  expect(calls).toContain('/projects/p1/competitions/fig/rounds/2/judge/Fable');
+  s = texts(r);
+  expect(s).toContain('Judge Fable · fable');
+  expect(s).toContain('Screenshots opened: 28 of 34');
+  await ReactTestRenderer.act(async () => r.unmount());
+
+  // The competitor page.
+  const r2 = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  (globalThis as any).fetch = ((real: any) => async (url: string, init: any) => {
+    const path = url.replace('http://srv:8140', '').split('?')[0];
+    if (path === '/projects/p1/competitions/fig/rounds/2/P1') {
+      return {ok: true, status: 200, text: async () => JSON.stringify({...competitor(2, false), current: true, status: 'judging', state: 'harness_ok'})};
+    }
+    return real(url, init);
+  })((globalThis as any).fetch);
+  await press(r2, 'Rank 1, P1, 8.6 out of 10');
+  expect(texts(r2)).toContain('Being judged: Fable has looked at 8 of its 17 images');
+  await ReactTestRenderer.act(async () => r2.unmount());
+});
+
+test('after judging, how the round was judged is one tap away', async () => {
+  board = {...full, spec: {judges: [{name: 'Fable', model: 'fable'}]}};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  expect(texts(r)).not.toContain('is scoring');
+  await press(r, 'How round 2 was judged');
+  expect(calls).toContain('/projects/p1/competitions/fig/rounds/2/judge/Fable');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
 describe('at 340 px with text at 1.3x', () => {
   beforeEach(() => {
     jest.spyOn(Dimensions, 'get').mockReturnValue({width: 340, height: 760, scale: 2.625, fontScale: 1.3});
@@ -612,6 +668,13 @@ describe('at 340 px with text at 1.3x', () => {
     await check(r, 'new competition, four competitors');
     await press(r, 'Competitor P2: A local model with a rather long label');
     await check(r, 'model picker');
+    await ReactTestRenderer.act(async () => r.unmount());
+  });
+
+  test('the judging panel fits', async () => {
+    board = {...full, title: LONG, status: 'judging', judging: {...judgingNow, judges: [{...judgingNow.judges[0], name: 'A judge with a long name indeed'}]}};
+    const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
+    await check(r, 'judging panel');
     await ReactTestRenderer.act(async () => r.unmount());
   });
 
