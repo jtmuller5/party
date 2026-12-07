@@ -71,6 +71,7 @@ timeout_min: 60          # wall clock per competitor per round
 roster:
   - {label: P1, kind: claude,  model: opus}
   - {label: P2, kind: gateway, model: local, max_output: 32000}   # max_output: optional, gateway only
+  # lean: true leaves out Claude Code's own system prompt, skills and MCP, for small-context models
 judges:
   - {name: Fable, model: fable, focus: "everything"}
 started: null            # ISO times, set by compete.py

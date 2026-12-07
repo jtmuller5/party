@@ -106,8 +106,16 @@ def gateway_limits(model):
         return 128000, 8000
 
 
-def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_output=None, resume=None):
-    """argv + env for one headless Claude Code run."""
+LEAN_PROMPT = ("You are a coding agent working in a git repository. Use the tools to read, run "
+               "and change files. Make small, targeted edits. Keep your replies short.")
+
+
+def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_output=None, resume=None,
+               lean=False):
+    """argv + env for one headless Claude Code run.
+
+    `lean` is for models with a small context window: Claude Code's own system prompt,
+    skills, MCP servers and settings are left out, and only the file tools are offered."""
     env = dict(os.environ)
     argv = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
     if tools is None:
@@ -118,6 +126,9 @@ def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_outpu
         argv += ["--resume", resume]
     for d in add_dirs:
         argv += ["--add-dir", str(d)]
+    if lean:
+        argv += ["--tools", "Bash,Read,Edit,Write,Glob,Grep", "--strict-mcp-config",
+                 "--setting-sources", "", "--disable-slash-commands", "--system-prompt", LEAN_PROMPT]
     if kind == "gateway":
         ctx, out = gateway_limits(model)
         env.update(ANTHROPIC_BASE_URL=f"{GATEWAY}/anthropic/{app}/{model}",
@@ -332,7 +343,7 @@ def compete_round(c, s, rnd):
         c.event(rnd, "start", label, f"{who['kind']}:{who['model']} building")
         app = f"compete-{c.slug}-{label.lower()}"
         argv, env = claude_cmd(competitor_prompt(c, s, label, rnd, wt, out, who), who["model"], who["kind"],
-                               app, wt, add_dirs=[out, c.dir], max_output=who.get("max_output"))
+                               app, wt, add_dirs=[out, c.dir], max_output=who.get("max_output"), lean=bool(who.get("lean")))
         deadline = time.time() + timeout
         res, session, error, timed_out = run_agent(argv, env, wt, out / "agent.log", timeout)
         for _ in range(5):  # a crash (an API error, a reply over the cap) is not the end of a round
@@ -344,7 +355,7 @@ def compete_round(c, s, rnd):
                 f"Your last step failed with: {res[:400]}\nCarry on from where you were. Make smaller "
                 "changes (small Edit calls, never a whole file at once), then finish as instructed.",
                 who["model"], who["kind"], app, wt, add_dirs=[out, c.dir],
-                max_output=who.get("max_output"), resume=session)
+                max_output=who.get("max_output"), resume=session, lean=bool(who.get("lean")))
             res, session, error, timed_out = run_agent(argv, env, wt, out / "agent.log", left, append=True)
         if git(wt, "status", "--porcelain"):
             git(wt, "add", "-A")
