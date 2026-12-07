@@ -659,7 +659,10 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
         {(() => {
           const label = shownRow ?? '';
           const row = c?.live?.find(x => x.label === label);
-          const building = !!c && c.status === 'running' && row?.state === 'building' && row.round === c.round;
+          // Rolling: the row's own round, not the competition's furthest one.
+          const rowRound = rolling && row ? row.round : c?.round ?? 0;
+          const traceRound = rolling && row ? (c?.judged?.[label] ?? 0) : boardRound;
+          const building = !!c && c.status === 'running' && row?.state === 'building' && row.round === rowRound;
           const closeThen = (f: () => void) => {
             setRowMenu(null);
             if (menuTimer.current) clearTimeout(menuTimer.current);
@@ -673,7 +676,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                   label="Bail: stop its build now"
                   detail="Its work so far is handed in and judged"
                   danger
-                  onPress={() => closeThen(() => confirmBail(projectId, slug, c!.round, label, apply))}
+                  onPress={() => closeThen(() => confirmBail(projectId, slug, rowRound, label, apply))}
                 />
               )}
               <SheetRow
@@ -707,12 +710,12 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                   onPress={() => closeThen(() => confirmStartFrom(projectId, slug, label, apply))}
                 />
               )}
-              {boardRound > 0 && (
+              {traceRound > 0 && (
                 <SheetRow
                   icon={Download}
-                  label={`Download its traces (round ${boardRound})`}
+                  label={`Download its traces (round ${traceRound})`}
                   detail="Its log, prompt, run, diff and evidence"
-                  onPress={() => closeThen(() => downloadTraces(projectId, slug, boardRound, label))}
+                  onPress={() => closeThen(() => downloadTraces(projectId, slug, traceRound, label))}
                 />
               )}
               <SheetRow

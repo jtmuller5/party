@@ -1169,6 +1169,9 @@ def test_a_rolling_competition_shows_each_competitors_own_round(client, project,
     assert page["state"] == "judging" and page["batch"] == [{"label": "P1", "round": 3}] and page["progress"]["seen"] == 1
     p1 = client.get(f"/projects/{project['id']}/competitions/roll/rounds/3/P1").json()
     assert p1["current"] and p1["state"] == "judging"
+    j3 = client.get(f"/projects/{project['id']}/competitions/roll/rounds/3/judging").json()
+    assert j3["active"] and j3["judges"][0]["progress"]["entries"] == [{"label": "P1", "seen": 1, "total": 2}]
+    assert client.get(f"/projects/{project['id']}/competitions/roll/rounds/1/judging").json()["active"] is False
 
 
 def test_rolling_beat_compares_with_the_others_latest_at_the_time(client, project, env):
@@ -1183,3 +1186,5 @@ def test_rolling_is_a_setting(client, project, env):
     assert _yaml.safe_load((_comps(env) / slug / "competition.yaml").read_text())["rolling"] is True
     got = client.patch(f"/projects/{project['id']}/competitions/{slug}", json={"rolling": False}).json()
     assert got["rolling"] is False and "rolling rounds off" in got["changes"]
+    _rolling_fixture(env)   # running
+    assert client.patch(f"/projects/{project['id']}/competitions/roll", json={"rolling": False}).status_code == 409

@@ -532,7 +532,14 @@ def read_judging(project_id: str, slug: str, rnd: int, app: Party = Depends(part
     """A round's judging: each judge, when it started, whether its log is moving, how many of
     each entry's evidence images it has opened, and its latest three steps."""
     folder = _folder(app, project_id, slug)
-    return _judging(folder, _spec(folder), rnd, _events(folder, keep=5000))
+    spec = _spec(folder)
+    if spec.get("rolling"):
+        # Rolling: the open batch, when it holds an entry from this round.
+        now = _rolling_judging(folder, spec) if str(spec.get("status")) == "running" else None
+        if now and any(e["round"] == rnd for e in now["entries"]):
+            return now
+        return {"round": rnd, "active": False, "done": False, "judges": []}
+    return _judging(folder, spec, rnd, _events(folder, keep=5000))
 
 
 @router.get("/projects/{project_id}/competitions/{slug}/rounds/{rnd}/judge/{name}")

@@ -780,6 +780,21 @@ test('rolling rounds: each row in its own round, the batch being judged, and the
   await press(r, 'Judge Fable, scoring P1 round 4');
   expect(calls).toContain('/projects/p1/competitions/fig/rounds/4/judge/Fable');
   await ReactTestRenderer.act(async () => r.unmount());
+
+  // Bail and traces from a row act on that competitor's own round, not the furthest one.
+  const {Alert} = require('react-native');
+  const spy = jest.spyOn(Alert, 'alert').mockImplementation((...a: any[]) => a[2][1].onPress());
+  const r2 = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  const row = r2.root.findAll(n => n.props.accessibilityLabel === 'P2-with-a-long-label, round 2 · building' && typeof n.props.onLongPress === 'function');
+  await ReactTestRenderer.act(async () => row[row.length - 1].props.onLongPress());
+  await flush();
+  expect(texts(r2)).toContain('Download its traces (round 1)');
+  await press(r2, 'Bail: stop its build now');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/rounds/2/P2-with-a-long-label/bail', method: 'POST', body: undefined});
+  spy.mockRestore();
+  await ReactTestRenderer.act(async () => r2.unmount());
 });
 
 test('rolling rounds is a switch on the settings sheet', async () => {

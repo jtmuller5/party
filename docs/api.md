@@ -339,7 +339,8 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   `benched` / `unbenched`. 409 if fewer than two would keep playing.
 - `PATCH /projects/{id}/competitions/{slug}` `{"timeout_min"?, "target"?, "max_rounds"?,
   "best_ball"?, "rolling"?}` → `{"changes", ...}`: settings from the next round. Minutes 10–240, target
-  1–10, rounds from those played to 50. A `settings` event lists what changed.
+  1–10, rounds from those played to 50. `rolling` takes effect when the runner starts, so it
+  is 409 while the competition is running or judging. A `settings` event lists what changed.
 - `POST /projects/{id}/competitions/{slug}/start-from` `{"label"}` → `{"start_from", "round"}`
   and `DELETE …/start-from`: best ball by hand. Before its next round's builds the runner
   resets every other playing competitor to that entry's code (each one's own head tagged

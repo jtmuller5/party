@@ -697,7 +697,9 @@ def settings(project_id: str, slug: str, body: SettingsPatch, app: Party = Depen
             else:
                 spec.pop("best_ball", None)
         if body.rolling is not None and bool(spec.get("rolling")) != body.rolling:
-            # The runner reads it when it starts: a running competition changes at its next start.
+            # The runner picks its loop when it starts, so a running one would mix the two.
+            if str(spec.get("status")) in ("running", "judging"):
+                raise HTTPException(409, "stop the competition before switching rolling rounds")
             changes.append("rolling rounds on" if body.rolling else "rolling rounds off")
             if body.rolling:
                 spec["rolling"] = True
