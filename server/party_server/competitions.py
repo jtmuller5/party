@@ -370,6 +370,8 @@ def read_competition(project_id: str, slug: str, app: Party = Depends(party)):
     return {
         **_summary(slug, folder, spec, board),
         "spec": _yaml_safe(spec),
+        # The winner's PR, once Ship the winner started its chat: {chat, label, sha, branch, started}.
+        "shipping": _yaml_safe(spec["shipping"]) if isinstance(spec.get("shipping"), dict) else None,
         "leaderboard": board,
         "brief": _text(os.path.join(folder, "brief.md")),
         "rubric": _text(os.path.join(folder, "rubric.md")),

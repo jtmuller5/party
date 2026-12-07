@@ -648,6 +648,11 @@ def test_ship_the_winner_starts_a_chat_with_its_branch(client, project, env):
     text = client.get(f"/chats/{got['chat_id']}").json()["messages"][0]["text"]
     assert "Open a pull request from compete/sample/p1 to main" in text and "aaa1111" in text
     assert "don't merge without my approval" in text
+    # Remembered on the competition, and back with it.
+    sh = _yaml.safe_load((d / "competition.yaml").read_text())["shipping"]
+    assert (sh["chat"], sh["label"], sh["sha"], sh["branch"]) == (got["chat_id"], "P1", "aaa1111", "compete/sample/p1")
+    assert got["competition"]["shipping"]["chat"] == got["chat_id"]
+    assert client.get(f"/projects/{project['id']}/competitions/sample").json()["shipping"]["label"] == "P1"
 
 
 # --- Joining and sitting out mid-competition --------------------------------------------------

@@ -422,7 +422,16 @@ def ship_winner(project_id: str, slug: str, app: Party = Depends(party)):
         raise HTTPException(409, "there is no entry to ship: nothing scored, or every entry disqualified")
     text = ship_prompt(entry, str(spec.get("base") or "main"), slug)
     chat = chatmod.create_chat(chatmod.ChatIn(project_id=project_id, text=text), app)
-    return {"chat_id": chat["id"], "branch": entry.get("branch"), "label": entry.get("label")}
+    # Remembered, so the board can show the outcome as handled (and the chat a tap away).
+    shipping = {"chat": chat["id"], "label": entry.get("label"), "sha": entry.get("sha"),
+                "branch": entry.get("branch"), "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    with _roster_lock(folder):
+        spec = comp._spec(folder)
+        if spec:
+            spec["shipping"] = shipping
+            _write_yaml(folder, spec)
+    return {"chat_id": chat["id"], "branch": entry.get("branch"), "label": entry.get("label"),
+            "shipping": shipping, "competition": fresh(app, project_id, slug)}
 
 
 # --- The roster, mid-competition -------------------------------------------------------------

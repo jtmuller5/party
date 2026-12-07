@@ -350,7 +350,9 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
 - `POST /projects/{id}/competitions/{slug}/ship-winner` → `{"chat_id", "branch", "label"}`: a
   chat in the project asked to open a pull request from the winner's branch (the spec's
   `winner`, else the best entry not disqualified) to `base`, with the leaderboard and the
-  verdict in its description, and not to merge without your approval. 409 when there is none.
+  verdict in its description, and not to merge without your approval. 409 when there is none. It records `shipping: {chat, label, sha, branch, started}` in
+  the yaml (the full competition carries it as `shipping`), so the board can show the outcome
+  as handled with the chat a tap away.
 - `POST /projects/{id}/competitions/{slug}/stop` → `{"stopping": true}`: touches `STOP`; the
   runner stops after the current round.
 - `POST /projects/{id}/competitions/{slug}/add-round` → `{"max_rounds"}`: one more round (the
