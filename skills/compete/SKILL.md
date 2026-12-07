@@ -168,6 +168,15 @@ a disqualification and the run is not resumed. Event `bailed`.
 - `max_rounds` and `target` are re-read every round. Edit `competition.yaml` with a YAML
   library, never sed: a wrapped value breaks the file and the runner with it.
 
+## Memory
+
+Heavy work waits for memory instead of crashing: before a competitor builds and before its
+harness runs, the runner waits until `min_free_gb` (yaml, default 8, or
+`COMPETE_MIN_FREE_GB`) is available, logging a `memory` event, and goes ahead after 30
+minutes regardless. Harnesses take a machine-wide lock (one at a time across every
+competition) and a crashed one is retried once. Competitors' Gradle daemons idle out after
+10 minutes (`GRADLE_OPTS`).
+
 ## Gateway competitors
 
 `kind: gateway` runs Claude Code with

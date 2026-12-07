@@ -129,6 +129,8 @@ def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_outpu
     `lean` is for models with a small context window: Claude Code's own system prompt,
     skills, MCP servers and settings are left out, and only the file tools are offered."""
     env = dict(os.environ)
+    # A competitor's Gradle daemon (an Android build) otherwise idles for 3 h holding 1-2 GB.
+    env["GRADLE_OPTS"] = (env.get("GRADLE_OPTS", "") + " -Dorg.gradle.daemon.idletimeout=600000").strip()
     argv = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose"]
     if tools is None:
         argv += ["--permission-mode", "bypassPermissions"]
@@ -216,6 +218,34 @@ def run_agent(argv, env, cwd, log, timeout, append=False, bail=None):
     if bailed:
         error = False  # handed in as it stands, never resumed
     return result, session, error, timed_out, bailed
+
+
+def mem_available_gb():
+    try:
+        for line in open("/proc/meminfo"):
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 1048576
+    except OSError:
+        pass
+    return None
+
+
+def wait_for_memory(c, rnd, who, what, need=None, give_up_min=30):
+    """Hold heavy work (a build, a harness) until the machine has `need` GB available, so a
+    busy machine slows a competition down instead of crashing its browsers. Gives up after
+    `give_up_min` minutes and goes ahead."""
+    need = float(need if need is not None else os.environ.get("COMPETE_MIN_FREE_GB", 8))
+    told, start = False, time.time()
+    while True:
+        gb = mem_available_gb()
+        if gb is None or gb >= need or time.time() - start > give_up_min * 60:
+            if told:
+                c.event(rnd, "memory", who, f"going ahead with {what}: {gb:.0f} GB available")
+            return
+        if not told:
+            c.event(rnd, "memory", who, f"waiting for memory before {what}: {gb:.1f} GB available, needs {need:.0f}")
+            told = True
+        time.sleep(15)
 
 
 HARNESS_LOCK = pathlib.Path(os.environ.get("COMPETE_HARNESS_LOCK", "~/.cache/compete/harness.lock")).expanduser()
@@ -501,6 +531,7 @@ def compete_round(c, s, rnd):
             return {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
                     "branch": c.branch(label), "sha": git(wt, "rev-parse", "--short", "HEAD"), "harness_ok": ok}
         before = git(wt, "rev-parse", "HEAD")
+        wait_for_memory(c, rnd, label, "building", s.get("min_free_gb"))
         c.event(rnd, "start", label, f"{who['kind']}:{who['model']} building")
         app = f"compete-{c.slug}-{label.lower()}"
         argv, env = claude_cmd(competitor_prompt(c, s, label, rnd, wt, out, who, bb), who["model"], who["kind"],
@@ -533,6 +564,8 @@ def compete_round(c, s, rnd):
         c.event(rnd, "submitted", label, f"{sha}" + (" (no new commits)" if git(wt, "rev-parse", "HEAD") == before else ""))
         port = 18700 + rnd * 10 + i
         cmd = s["harness"].format(worktree=wt, out=out / "evidence", port=port)
+        wait_for_memory(c, rnd, label, "its harness",
+                        s.get("min_free_gb"))
         h = run_harness(cmd, c.project)
         (out / "harness.log").write_text(f"$ {cmd}\nexit {h.returncode}\n{h.stdout}\n{h.stderr}")
         c.event(rnd, "harness", label, f"exit {h.returncode}")
