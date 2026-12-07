@@ -61,6 +61,19 @@ const competitor = (round: number, judged: boolean) => ({
   submission: '',
 });
 
+const post = (o: any) => ({ts: '2026-12-06T17:00:00Z', round: 1, author: 'P1', author_model: 'opus', judge: false, kind: 'finding',
+  text: '', status: 'visible', note: '', original: null, likes: 0, liked: false, used: 0, confirmed: 0, uses: [], ...o});
+const boardPosts = [
+  post({id: 'p2', round: 2, text: 'Clamp the bone lengths.', status: 'pending'}),
+  post({id: 'p1', text: 'The z axis is right-handed.', likes: 0, uses: [
+    {by: 'P2-with-a-long-label', how: 'Dropped the flip.', round: 2, ts: null, claimed: true, confirmed: true, confirmed_by: 'confirmed by Judge'},
+    {by: 'P3', how: 'Tried it.', round: 2, ts: null, claimed: true, confirmed: false, confirmed_by: ''}], used: 2, confirmed: 1}),
+  post({id: 'p3', author: 'P2-with-a-long-label', author_model: LONG_MODEL, kind: 'dead_end', text: 'Moving averages lag.', status: 'rewritten',
+    original: 'My moving average in figure.js lags.', note: 'Named its own approach.', likes: 3}),
+  post({id: 'p4', author: 'P3', author_model: '', text: 'Copy P1.', status: 'removed', note: 'About another entry.'}),
+  post({id: 'p5', author: 'judge Fable', author_model: '', judge: true, kind: 'open_problem', text: 'Nobody handles the hips.'}),
+];
+
 let competitions: any[] = [summary, setup];
 let board: any = full;
 let calls: string[] = [];
@@ -81,6 +94,9 @@ beforeEach(async () => {
     calls.push(path);
     const method = init?.method ?? 'GET';
     if (method !== 'GET') posts.push({path: url.replace('http://srv:8140', ''), method, body: init?.body ? JSON.parse(init.body) : undefined});
+    if (path.endsWith('/like')) {
+      return {ok: true, status: 200, text: async () => JSON.stringify({id: path.split('/')[6], liked: method === 'POST', likes: method === 'POST' ? 1 : 0})};
+    }
     if (path.endsWith('/feedback') && method === 'POST') {
       const b = JSON.parse(init.body);
       return {ok: true, status: 200, text: async () => JSON.stringify({index: 2, ts: '2026-12-06T19:00:00Z', ...b, applies: {builds: 3, judging: null, seen: false}})};
@@ -90,6 +106,7 @@ beforeEach(async () => {
       : path === '/projects/p1' ? {project, chats: [], requests: [], secrets: [], drops: [], agents: []}
       : path === '/projects/p1/loops' ? []
       : path === '/projects/p1/competitions' ? competitions
+      : path === '/projects/p1/competitions/fig/board' ? {posts: boardPosts, contribution: {P1: 2, 'P2-with-a-long-label': 0}, owner: 'you'}
       : path === '/projects/p1/competitions/fig/feedback' ? {targets: ['all', 'judge', 'P1', 'P2-with-a-long-label'], notes}
       : path === '/projects/p1/competitions/fig' ? board
       : path.startsWith('/projects/p1/competitions/fig/rounds/') ? competitor(Number(path.split('/')[6]), path.split('/')[6] !== '3')
@@ -142,6 +159,7 @@ test('the project page lists its competitions and opens one', async () => {
   expect(texts(r)).toContain('P1 · opus · 8.6 of 9.0');
   expect(texts(r)).toContain('setup · 3 rounds');
   await press(r, 'Competition Stick figure, round 2/3 · running');
+  await press(r, 'Events');
   const s = texts(r);
   expect(s).toContain('round 2/3 · running');
   expect(s).toContain('8.6');
@@ -281,6 +299,7 @@ test('the board groups its events by round, newest first, below the leaderboard'
     {ts: '2026-12-06T18:00:00Z', round: 2, kind: 'scored', who: 'P1', text: '8.60'},
   ]};
   const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r, 'Events');
   const s = texts(r);
   expect(s).toContain('P1 (opus) scored 8.6 / 10');
   expect(s.indexOf('Round 2|')).toBeLessThan(s.indexOf('Round 1|'));
@@ -358,6 +377,51 @@ test('a restarted competitor and where a note applies, in words', () => {
     .toBe('P3 (local) hit an error and was restarted: rate limited');
   expect(appliesText({applies: {builds: 3, judging: 2, seen: false}})).toBe("applies from round 3's build and round 2's judging");
   expect(appliesText({applies: {builds: null, judging: null, seen: false}})).toBe('no round left to see it');
+});
+
+test('the findings board: kinds, moderation, likes, uses and sorting', async () => {
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  let s = texts(r);
+  expect(s).toContain('Board · 5');
+  expect(s).toContain('Finding|P1 (opus) · round 2');
+  expect(s).toContain('Awaiting judge review');
+  expect(s).toContain('Dead end');
+  expect(s).toContain('Open problem|Judge Fable · round 1');
+  expect(s).toContain('used by 2 · 1 confirmed');
+  expect(s).toContain('Removed by judge: About another entry.');
+  expect(s).not.toContain('Copy P1.');
+  await press(r, 'Show the removed text');
+  expect(texts(r)).toContain('Copy P1.');
+  await press(r, 'Show the original');
+  expect(texts(r)).toContain('My moving average in figure.js lags.');
+  expect(texts(r)).toContain('Why: Named its own approach.');
+  // Like: drawn at once, then sent.
+  await press(r, 'Like, 0 likes');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/board/p5/like', method: 'POST', body: undefined});
+  // Most liked first.
+  await press(r, 'Sort by most liked');
+  s = texts(r);
+  expect(s.indexOf('Moving averages lag.')).toBeLessThan(s.indexOf('Clamp the bone lengths.'));
+  expect(s.indexOf('Copy P1') === -1 || s.indexOf('Copy P1') > s.indexOf('Nobody handles the hips.')).toBe(true);
+  // A card's uses.
+  await press(r, 'Finding by P1 (opus)');
+  s = texts(r);
+  expect(s).toContain('Confirmed by judge');
+  expect(s).toContain('Claimed');
+  expect(s).toContain('Dropped the flip.');
+  // Events still a tap away.
+  await press(r, 'Events');
+  expect(texts(r)).toContain('Round 2 judged: P1 leads');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test("a competitor's page shows its posts and its contribution", async () => {
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r, 'Rank 1, P1, 8.6 out of 10');
+  const s = texts(r);
+  expect(s).toContain('Board posts · 2');
+  expect(s).toContain('Contribution: 2 confirmed uses of its posts by others');
+  await ReactTestRenderer.act(async () => r.unmount());
 });
 
 describe('at 340 px with text at 1.3x', () => {

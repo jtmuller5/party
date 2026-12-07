@@ -107,6 +107,58 @@ export type CompetitorRound = {
   submission: string;
 };
 
+/** A competitor that used a board post: how it says it did, and whether a judge confirmed it. */
+export type PostUse = {
+  by: string;
+  how: string;
+  round: number | null;
+  ts: string | null;
+  claimed: boolean;
+  confirmed: boolean;
+  confirmed_by: string;
+};
+
+/** One post on the findings board (board.jsonl), with its likes and uses. */
+export type Post = {
+  id: string;
+  ts: string | null;
+  round: number;
+  /** "P1", or "judge <name>". */
+  author: string;
+  author_model: string;
+  judge: boolean;
+  kind: 'finding' | 'dead_end' | 'open_problem';
+  text: string;
+  status: 'pending' | 'visible' | 'rewritten' | 'removed';
+  note: string;
+  original: string | null;
+  likes: number;
+  liked: boolean;
+  used: number;
+  confirmed: number;
+  uses: PostUse[];
+};
+
+export type Board = {posts: Post[]; contribution: Record<string, number>; owner: string};
+
+export const KIND_NAMES: Record<Post['kind'], string> = {finding: 'Finding', dead_end: 'Dead end', open_problem: 'Open problem'};
+
+/** "P1 (opus)", or "Judge Fable" for a judge's post. */
+export function authorName(p: Pick<Post, 'author' | 'author_model' | 'judge'>): string {
+  if (p.judge) {
+    const name = p.author.replace(/^judge\s*/i, '').trim();
+    return name ? `Judge ${name}` : 'Judge';
+  }
+  return p.author_model ? `${p.author} (${p.author_model})` : p.author;
+}
+
+/** "used by 2 · 1 confirmed", or null when nobody did. */
+export function usedText(p: Pick<Post, 'used' | 'confirmed' | 'uses'>): string | null {
+  const n = p.uses.length;
+  if (!n) return null;
+  return p.confirmed ? `used by ${n} · ${p.confirmed} confirmed` : `used by ${n} · unconfirmed`;
+}
+
 /** One of your notes to the competitors or the judges (feedback.jsonl). */
 export type Note = {
   index: number;
@@ -156,6 +208,12 @@ export const competitionsApi = {
     call<{deleted: Note}>(
       'DELETE',
       `/projects/${enc(projectId)}/competitions/${enc(slug)}/feedback/${note.index}?ts=${enc(note.ts)}`,
+    ),
+  board: (projectId: string, slug: string) => call<Board>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/board`),
+  like: (projectId: string, slug: string, postId: string, on: boolean) =>
+    call<{id: string; liked: boolean; likes: number}>(
+      on ? 'POST' : 'DELETE',
+      `/projects/${enc(projectId)}/competitions/${enc(slug)}/board/${enc(postId)}/like`,
     ),
   round: (projectId: string, slug: string, round: number, label: string) =>
     call<CompetitorRound>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/${enc(label)}`),

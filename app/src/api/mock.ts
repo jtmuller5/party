@@ -378,6 +378,7 @@ function seed(): DB {
 
 export function resetMock() {
   db = null;
+  demoPosts = null;
   demoNotes = null;
 }
 
@@ -489,6 +490,18 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
   // Nor loops (docs/loops.md): each project has none, so its page offers to add one.
   if (parts[0] === 'projects' && parts[2] === 'loops' && method === 'GET') return [];
   // One competition on the Party project, so the board can be seen without a server.
+  // The demo competition's findings board; likes are kept for the session.
+  if (parts[0] === 'projects' && parts[2] === 'competitions' && parts[4] === 'board') {
+    const posts = (demoPosts ??= demoBoard(now));
+    if (parts[5] && parts[6] === 'like') {
+      const p = posts.find(x => x.id === parts[5]);
+      if (!p) return notFound();
+      const on = method === 'POST';
+      if (p.liked !== on) Object.assign(p, {liked: on, likes: p.likes + (on ? 1 : -1)});
+      return {id: p.id, liked: p.liked, likes: p.likes};
+    }
+    return {posts, contribution: {P1: 1, P2: 0, P3: 0}, owner: 'you'};
+  }
   // Feedback on the demo competition, kept for the session.
   if (parts[0] === 'projects' && parts[2] === 'competitions' && parts[4] === 'feedback') {
     const notes = (demoNotes ??= [
@@ -959,4 +972,31 @@ function demoCompetitor(c: ReturnType<typeof demoCompetition>, round: number, la
     verdict: current ? null : verdict,
     submission: '',
   };
+}
+
+let demoPosts: ReturnType<typeof demoBoard> | null = null;
+
+/** The demo's findings board: a finding someone used, a rewritten dead end, a removed post,
+ * a judge's open problem and one awaiting review. */
+function demoBoard(now: number) {
+  const iso = (ago: number) => new Date((now - ago) * 1000).toISOString();
+  const base = {note: '', original: null as string | null, liked: false, likes: 0, used: 0, confirmed: 0, uses: [] as any[], judge: false};
+  return [
+    {...base, id: 'e5e5e5', ts: iso(500), round: 3, author: 'P1', author_model: 'opus', kind: 'finding' as const,
+      text: 'Bone lengths drift a few percent in the source clips; clamp them per frame.', status: 'pending' as const},
+    {...base, id: 'd4d4d4', ts: iso(3000), round: 2, author: 'judge Judge', author_model: '', judge: true, kind: 'open_problem' as const,
+      text: "Nobody handles the plank's hips: they sag in every entry.", status: 'visible' as const},
+    {...base, id: 'c3c3c3', ts: iso(5000), round: 1, author: 'P3', author_model: 'other', kind: 'finding' as const,
+      text: "Copy P1's figure file.", status: 'removed' as const, note: 'About another entry, not the problem.'},
+    {...base, id: 'b2b2b2', ts: iso(5200), round: 1, author: 'P2', author_model: 'local', kind: 'dead_end' as const,
+      text: 'Smoothing the joints with a moving average makes the pose lag.', status: 'rewritten' as const,
+      note: 'Named its own approach; kept the finding.', original: 'My moving average in figure.js lags the pose by 3 frames.'},
+    {...base, id: 'a1a1a1', ts: iso(5400), round: 1, author: 'P1', author_model: 'opus', kind: 'finding' as const,
+      text: "The data's z axis is right-handed: the old viewer mirrored the body.", status: 'visible' as const,
+      liked: true, likes: 1, used: 2, confirmed: 1,
+      uses: [
+        {by: 'P2', how: 'Dropped the z flip; the muscles now face the right way.', round: 2, ts: iso(3500), claimed: true, confirmed: true, confirmed_by: 'confirmed by Judge'},
+        {by: 'P3', how: 'Tried it on the deadlift.', round: 2, ts: iso(3400), claimed: true, confirmed: false, confirmed_by: ''},
+      ]},
+  ];
 }

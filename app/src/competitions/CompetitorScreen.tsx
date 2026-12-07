@@ -18,6 +18,7 @@ import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import {FeedbackSheet, useFeedback} from './Feedback';
+import {PostList, useBoard} from './Board';
 import {ImageGrid, Section, Verdict} from './parts';
 
 const STEPS_SHOWN = 25;
@@ -74,6 +75,8 @@ export default function CompetitorScreen({
   const [all, setAll] = useState(false);
   const [writing, setWriting] = useState(false);
   const feedback = useFeedback(projectId, slug);
+  const board = useBoard(projectId, slug);
+  const boardLoad = board.load;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
@@ -83,13 +86,14 @@ export default function CompetitorScreen({
       const got = await competitionsApi.round(projectId, slug, round, label);
       if (got.round !== round) return;
       setD(got);
+      boardLoad();
       fast = got.current && isLive(got.status) && got.state !== 'scored';
       setError(null);
     } catch (e) {
       setError(errorText(e));
     }
     timer.current = setTimeout(load, fast ? 4000 : 30000);
-  }, [projectId, slug, round, label]);
+  }, [projectId, slug, round, label, boardLoad]);
 
   useEffect(() => {
     setD(null);
@@ -221,6 +225,22 @@ export default function CompetitorScreen({
               <ImageGrid projectId={projectId} slug={slug} paths={shown.evidence} title={`${label} · ${title}`} />
             </>
           ) : null}
+
+          {/* Its posts on the findings board, every round, and what they earned it. */}
+          {(() => {
+            const mine = (board.board?.posts ?? []).filter(x => x.author === label);
+            const n = board.board?.contribution?.[label] ?? 0;
+            if (!board.board || (!mine.length && !n)) return null;
+            return (
+              <>
+                <Section text={`Board posts · ${mine.length}`} />
+                <Text numberOfLines={2} style={{color: n ? t.ok : t.muted, fontSize: 13, marginBottom: 4}}>
+                  {`Contribution: ${n} confirmed ${n === 1 ? 'use' : 'uses'} of its posts by others`}
+                </Text>
+                <PostList posts={mine} models={models} onLike={board.toggle} empty="" />
+              </>
+            );
+          })()}
         </ScrollView>
       )}
       <FeedbackSheet

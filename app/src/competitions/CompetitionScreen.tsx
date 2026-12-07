@@ -26,6 +26,7 @@ import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import CompetitorScreen from './CompetitorScreen';
 import {FeedbackSheet, NotesList, useFeedback} from './Feedback';
+import {PostList, Sort, sortPosts, useBoard} from './Board';
 import {Bar, Section} from './parts';
 
 const EVENTS_SHOWN = 8;
@@ -60,6 +61,10 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const [writing, setWriting] = useState(false);
   const feedback = useFeedback(projectId, slug);
   const feedbackLoad = feedback.load;
+  const board = useBoard(projectId, slug);
+  const boardLoad = board.load;
+  const [tab, setTab] = useState<'board' | 'events' | null>(null);
+  const [sort, setSort] = useState<Sort>('newest');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
@@ -69,13 +74,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
       const got = await competitionsApi.get(projectId, slug);
       setC(got);
       feedbackLoad();
+      boardLoad();
       live = isLive(got.status);
       setError(null);
     } catch (e) {
       setError(errorText(e));
     }
     timer.current = setTimeout(load, live ? 4000 : 30000);
-  }, [projectId, slug, feedbackLoad]);
+  }, [projectId, slug, feedbackLoad, boardLoad]);
 
   useEffect(() => {
     load();
@@ -101,6 +107,8 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   if (Array.isArray(roster)) for (const r of roster) if (r && r.label && r.model) models[String(r.label)] = String(r.model);
   for (const x of c?.live ?? []) if (x.model) models[x.label] = x.model;
   for (const e of c?.leaderboard?.entries ?? []) if (e.model && !models[e.label]) models[e.label] = e.model;
+  const posts = board.board?.posts ?? [];
+  const shownTab = tab ?? (posts.length ? 'board' : 'events');
   // Newest round first; until Show all, only the first EVENTS_SHOWN events.
   let budget = allEvents ? Infinity : EVENTS_SHOWN;
   const groups = eventsByRound(events)
@@ -184,28 +192,67 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
 
           <History c={c} />
 
-          <View style={{paddingHorizontal: 4, marginTop: 10}}>
-            <Section text={events.length ? `Events · ${events.length}` : 'Events'} />
-          </View>
-          {events.length === 0 && <Text style={{color: t.faint, fontSize: 13, paddingHorizontal: 4}}>Nothing has happened yet.</Text>}
-          {groups.map(g => (
-            <View key={`round-${g.round}`}>
-              <Text numberOfLines={1} style={{color: t.text, fontSize: 13, fontWeight: '700', paddingHorizontal: 4, paddingTop: 8, paddingBottom: 2}}>
-                {g.round > 0 ? `Round ${g.round}` : 'Before the first round'}
-              </Text>
-              {g.events.map((e, i) => (
-                <EventRow key={`${g.round}-${i}-${e.ts}`} event={e} models={models} />
+          {/* The board and the events share one place: a segmented control picks (2026-12-06). */}
+          <View style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, marginTop: 14, marginBottom: 6}}>
+            <View style={{flexDirection: 'row', backgroundColor: t.surfaceHigh, borderRadius: 10, padding: 2, flexShrink: 1}}>
+              {(['board', 'events'] as const).map(k => (
+                <Pressable
+                  key={k}
+                  accessibilityRole="tab"
+                  accessibilityState={{selected: shownTab === k}}
+                  accessibilityLabel={k === 'board' ? 'Board' : 'Events'}
+                  onPress={() => setTab(k)}
+                  style={{paddingHorizontal: 12, paddingVertical: 5, borderRadius: 8, backgroundColor: shownTab === k ? t.surface : 'transparent', flexShrink: 1}}>
+                  <Text numberOfLines={1} style={{color: shownTab === k ? t.text : t.muted, fontWeight: '600', fontSize: 13}}>
+                    {k === 'board' ? `Board · ${posts.length}` : `Events · ${events.length}`}
+                  </Text>
+                </Pressable>
               ))}
             </View>
-          ))}
-          {events.length > EVENTS_SHOWN && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={allEvents ? 'Show fewer events' : `Show all ${events.length} events`}
-              onPress={() => setAllEvents(a => !a)}
-              style={{paddingHorizontal: 4, paddingVertical: 10}}>
-              <Text style={{color: t.accent, fontWeight: '600'}}>{allEvents ? 'Show fewer' : `Show all ${events.length}`}</Text>
-            </Pressable>
+            <View style={{flex: 1}} />
+            {shownTab === 'board' && posts.length > 1 && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={sort === 'newest' ? 'Sort by most liked' : 'Sort by newest'}
+                onPress={() => setSort(x => (x === 'newest' ? 'liked' : 'newest'))}
+                hitSlop={8}
+                style={{flexShrink: 0, paddingLeft: 8}}>
+                <Text numberOfLines={1} style={{color: t.accent, fontWeight: '600', fontSize: 13}}>
+                  {sort === 'newest' ? 'Newest' : 'Most liked'}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+          {shownTab === 'board' ? (
+            <PostList
+              posts={sortPosts(posts, sort)}
+              models={models}
+              onLike={board.toggle}
+              empty="Nothing posted yet. Competitors post findings and dead ends as they work; the judge posts open problems."
+            />
+          ) : (
+            <>
+            {events.length === 0 && <Text style={{color: t.faint, fontSize: 13, paddingHorizontal: 4}}>Nothing has happened yet.</Text>}
+            {groups.map(g => (
+              <View key={`round-${g.round}`}>
+                <Text numberOfLines={1} style={{color: t.text, fontSize: 13, fontWeight: '700', paddingHorizontal: 4, paddingTop: 8, paddingBottom: 2}}>
+                  {g.round > 0 ? `Round ${g.round}` : 'Before the first round'}
+                </Text>
+                {g.events.map((e, i) => (
+                  <EventRow key={`${g.round}-${i}-${e.ts}`} event={e} models={models} />
+                ))}
+              </View>
+            ))}
+            {events.length > EVENTS_SHOWN && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={allEvents ? 'Show fewer events' : `Show all ${events.length} events`}
+                onPress={() => setAllEvents(a => !a)}
+                style={{paddingHorizontal: 4, paddingVertical: 10}}>
+                <Text style={{color: t.accent, fontWeight: '600'}}>{allEvents ? 'Show fewer' : `Show all ${events.length}`}</Text>
+              </Pressable>
+            )}
+            </>
           )}
           <NotesList notes={feedback.notes ?? []} models={models} projectId={projectId} slug={slug} onChanged={feedback.load} />
         </ScrollView>
