@@ -1,5 +1,5 @@
 import React, {useState} from 'react';
-import {Image, Pressable, Text, View, useWindowDimensions} from 'react-native';
+import {Image, PixelRatio, Pressable, Text, View, useWindowDimensions} from 'react-native';
 import {ImageOff} from 'lucide-react-native';
 
 import {useConnection} from '../api/client';
@@ -25,7 +25,9 @@ export function EvidenceImage({
   const t = useTheme();
   const conn = useConnection();
   const [failed, setFailed] = useState(false);
-  const uri = conn && !conn.demo ? evidenceUri(conn.url, projectId, slug, path) : null;
+  // A thumbnail at the size it is drawn (the server makes and keeps it), not the full image.
+  const px = size ? Math.round(size * PixelRatio.get()) : undefined;
+  const uri = conn && !conn.demo ? evidenceUri(conn.url, projectId, slug, path, px) : null;
   const box = size ? {width: size, height: size} : {flex: 1, alignSelf: 'stretch' as const};
   return (
     <View style={[box, {backgroundColor: t.surfaceHigh, borderRadius: contain ? 0 : 8, overflow: 'hidden', alignItems: 'center', justifyContent: 'center'}]}>
@@ -35,6 +37,7 @@ export function EvidenceImage({
           source={{uri, headers: {Authorization: `Bearer ${conn!.token}`}}}
           onError={() => setFailed(true)}
           resizeMode={contain ? 'contain' : 'cover'}
+          resizeMethod="resize"
           style={{position: 'absolute', left: 0, top: 0, right: 0, bottom: 0}}
         />
       ) : (

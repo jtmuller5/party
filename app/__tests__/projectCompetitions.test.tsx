@@ -46,10 +46,10 @@ const live = [
   {label: 'P2-with-a-long-label', model: LONG_MODEL, kind: 'gateway', round: 3, state: 'harness_failed', since: null, sha: 'abc1234', score: null, dq: false, active_at: now - 1800, selfchecks: 0},
 ];
 const steps = [
-  {ts: '2026-12-06T22:27:28Z', kind: 'final', text: 'Submitted the figure.'},
-  {ts: '2026-12-06T22:27:15Z', kind: 'result', tool: 'Bash', text: 'exit 1', error: true},
-  {ts: '2026-12-06T22:27:14Z', kind: 'tool', tool: 'Bash', text: 'python3 tools/shoot.py . out'},
-  {ts: '2026-12-06T22:27:00Z', kind: 'text', text: 'Running the harness on my figure.'},
+  {n: 4, ts: '2026-12-06T22:27:28Z', kind: 'final', text: 'Submitted the figure.'},
+  {n: 3, ts: '2026-12-06T22:27:15Z', kind: 'result', tool: 'Bash', text: 'exit 1', error: true},
+  {n: 2, ts: '2026-12-06T22:27:14Z', kind: 'tool', tool: 'Bash', text: 'python3 tools/shoot.py . out'},
+  {n: 1, ts: '2026-12-06T22:27:00Z', kind: 'text', text: 'Running the harness on my figure.'},
 ];
 const competitor = (round: number, judged: boolean) => ({
   round, label: 'P1', model: 'opus', kind: 'claude', current: round === 3, status: 'running',
@@ -493,6 +493,37 @@ test('the menu stops after this round and adds a round', async () => {
   await press(r, 'More');
   await press(r, 'Add a round');
   expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/add-round', method: 'POST', body: undefined});
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('a long finished run: 60 steps until Show older, clamped until tapped, and no polling', async () => {
+  const many = Array.from({length: 130}, (_, i) => ({n: 130 - i, ts: '2026-12-06T22:00:00Z', kind: 'text', text: `Step ${130 - i}. ` + 'x'.repeat(400)}));
+  const finished = {...competitor(2, false), current: true, state: 'harness_ok',
+    activity: {...competitor(2, false).activity, finished: true, steps: many}};
+  (globalThis as any).fetch = ((real: any) => async (url: string, init: any) => {
+    const path = url.replace('http://srv:8140', '').split('?')[0];
+    if (path === '/projects/p1/competitions/fig/rounds/2/P1') {
+      calls.push(path);
+      return {ok: true, status: 200, text: async () => JSON.stringify(finished)};
+    }
+    return real(url, init);
+  })((globalThis as any).fetch);
+  const {default: CompetitorScreen} = require('../src/competitions/CompetitorScreen');
+  const r = await mount(<CompetitorScreen projectId="p1" slug="fig" label="P1" title="Fig" rounds={[1, 2]} round={2} />);
+  const rows = () => r.root.findAll(n => typeof n.props.accessibilityLabel === 'string' && n.props.accessibilityLabel.startsWith('Said') && typeof n.props.onPress === 'function');
+  const n0 = calls.filter(c => c.endsWith('/rounds/2/P1')).length;
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(65000); });
+  await flush();
+  expect(calls.filter(c => c.endsWith('/rounds/2/P1')).length).toBe(n0);   // finished: not polled
+  expect(texts(r)).toContain('Show older (70 more)');
+  // The first rows are clamped to 3 lines; a tap shows the whole step.
+  const first = r.root.findAll(n => (n.type as unknown) === 'Text' && typeof n.children[0] === 'string' && (n.children[0] as string).startsWith('Step 130.'));
+  expect(first[0].props.numberOfLines).toBe(3);
+  await ReactTestRenderer.act(async () => rows()[0].props.onPress());
+  const after = r.root.findAll(n => (n.type as unknown) === 'Text' && typeof n.children[0] === 'string' && (n.children[0] as string).startsWith('Step 130.'));
+  expect(after[0].props.numberOfLines).toBeUndefined();
+  await press(r, 'Show older steps, 70 more');
+  expect(texts(r)).toContain('Show older (10 more)');
   await ReactTestRenderer.act(async () => r.unmount());
 });
 

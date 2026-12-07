@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, Pressable, Text, View} from 'react-native';
 import {Heart} from 'lucide-react-native';
 
@@ -72,7 +72,7 @@ function kindColor(t: Theme, kind: Post['kind']) {
 }
 
 /** One post: its kind, who and when, the text, and at the right your heart and its uses. */
-export function PostCard({post: p, onLike, onOpen}: {post: Post; onLike: () => void; onOpen: () => void}) {
+export const PostCard = memo(function PostCard({post: p, onLike, onOpen}: {post: Post; onLike: (p: Post) => void; onOpen: (p: Post) => void}) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const removed = p.status === 'removed';
@@ -82,7 +82,7 @@ export function PostCard({post: p, onLike, onOpen}: {post: Post; onLike: () => v
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${KIND_NAMES[p.kind]} by ${authorName(p)}`}
-        onPress={onOpen}
+        onPress={() => onOpen(p)}
         style={({pressed}) => ({flex: 1, borderRadius: 8, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
         <View style={{flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6}}>
           <View style={{backgroundColor: removed ? t.surfaceHigh : kindColor(t, p.kind), borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1}}>
@@ -139,7 +139,7 @@ export function PostCard({post: p, onLike, onOpen}: {post: Post; onLike: () => v
         accessibilityRole="button"
         accessibilityLabel={p.liked ? `Unlike, ${p.likes} likes` : `Like, ${p.likes} likes`}
         accessibilityState={{selected: p.liked}}
-        onPress={onLike}
+        onPress={() => onLike(p)}
         hitSlop={8}
         style={{width: 44, alignItems: 'center', paddingTop: 2}}>
         <Heart color={p.liked ? t.error : t.faint} fill={p.liked ? t.error : 'transparent'} size={20} strokeWidth={2} />
@@ -149,7 +149,7 @@ export function PostCard({post: p, onLike, onOpen}: {post: Post; onLike: () => v
       </Pressable>
     </View>
   );
-}
+});
 
 const when = (ts: string | null) => {
   const s = seconds(ts);
@@ -213,7 +213,7 @@ export function PostList({
     <View>
       {posts.length === 0 && <Text style={{color: t.faint, fontSize: 13, paddingHorizontal: 4}}>{empty}</Text>}
       {posts.map(p => (
-        <PostCard key={p.id} post={p} onLike={() => onLike(p)} onOpen={() => setOpen(p)} />
+        <PostCard key={p.id} post={p} onLike={onLike} onOpen={setOpen} />
       ))}
       <PostSheet post={shown} models={models} onClose={() => setOpen(null)} />
     </View>

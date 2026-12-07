@@ -1,27 +1,20 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
-import {AppState, Platform, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
-
-import {errorText} from '../api/client';
-import {
-  CompetitorRound,
-  Step,
-  competitionsApi,
-  fmtScore,
-  isLive,
-  pulse,
-  seconds,
-  stateText,
-} from '../api/competitions';
+import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
+import {AppState, FlatList, Platform, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
 import {MessageSquarePlus} from 'lucide-react-native';
 
+import {errorText} from '../api/client';
+import {CompetitorRound, Step, competitionsApi, fmtScore, isLive, pulse, seconds, stateText} from '../api/competitions';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
-import {FeedbackSheet, useFeedback} from './Feedback';
 import {PostList, useBoard} from './Board';
+import {FeedbackSheet, useFeedback} from './Feedback';
 import {ImageGrid, Section, Verdict} from './parts';
 
-const STEPS_SHOWN = 25;
+/** Steps drawn at first, and how many more each "Show older" adds. */
+export const STEPS_PAGE = 60;
+/** Asked of the server: enough for a few pages of a long run. */
+const STEPS_FETCHED = 300;
 const MONO = Platform.OS === 'android' ? 'monospace' : 'Menlo';
 
 const clock = (ts: string | null) => {
@@ -38,12 +31,27 @@ function ago(s: number): string {
   return `${Math.floor(d / 86400)}d ago`;
 }
 
+/** The fields whose change is worth drawing again: a poll that brings nothing new draws nothing. */
+const signature = (d: CompetitorRound) =>
+  [d.state, d.activity.size, d.activity.finished, d.selfcheck.length, d.evidence.length, d.verdict?.score ?? '', d.status].join('|');
+
+/** Steps the page already has keep their objects, so their rows are not drawn again. */
+function keepSteps(prev: Step[] | undefined, next: Step[]): Step[] {
+  if (!prev?.length) return next;
+  const old = new Map(prev.map(s => [s.n, s]));
+  return next.map(s => old.get(s.n) ?? s);
+}
+
 /**
  * ONE COMPETITOR, ONE ROUND (2026-12-06: "Am I not able to see what they are doing during
  * the round?"): what its agent is doing, newest first, read from its live log; the
  * self-check images it made along the way ("Work in progress"); and once judged, the
- * verdict and evidence. The round can be switched; the current one polls every 4 s while
- * it is being built.
+ * verdict and evidence. The round can be switched.
+ *
+ * KEPT LIGHT FOR A SLOW PHONE (2026-12-06: "super laggy" on a finished run of 185 steps and
+ * 32 screenshots, 100% janky frames on the test phone): the steps are a virtualized list,
+ * the newest 60 until Show older, each row memoized and clamped to a few lines; the grids
+ * load server-made thumbnails; and a finished run is not polled.
  */
 export default function CompetitorScreen({
   projectId,
@@ -72,32 +80,42 @@ export default function CompetitorScreen({
   const [d, setD] = useState<CompetitorRound | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [all, setAll] = useState(false);
+  const [count, setCount] = useState(STEPS_PAGE);
   const [writing, setWriting] = useState(false);
   const feedback = useFeedback(projectId, slug);
   const board = useBoard(projectId, slug);
   const boardLoad = board.load;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seen = useRef('');
 
   const load = useCallback(async () => {
     if (timer.current) clearTimeout(timer.current);
-    let fast = false;
+    let next: number | null = null;
     try {
-      const got = await competitionsApi.round(projectId, slug, round, label);
+      const got = await competitionsApi.round(projectId, slug, round, label, STEPS_FETCHED);
       if (got.round !== round) return;
-      setD(got);
-      boardLoad();
-      fast = got.current && isLive(got.status) && got.state !== 'scored';
+      const sig = signature(got);
+      if (sig !== seen.current) {
+        seen.current = sig;
+        setD(prev => ({...got, activity: {...got.activity, steps: keepSteps(prev?.round === round ? prev.activity.steps : undefined, got.activity.steps)}}));
+        boardLoad();
+      }
+      // Its agent at work: every 4 s. Its run finished (or a past round): never; pull down, a
+      // round chip or coming back to the app loads it again.
+      const building = got.current && isLive(got.status) && (got.state === 'building' || got.state === 'waiting') && !got.activity.finished;
+      next = building ? 4000 : null;
       setError(null);
     } catch (e) {
       setError(errorText(e));
+      next = 30000;
     }
-    timer.current = setTimeout(load, fast ? 4000 : 30000);
+    if (next) timer.current = setTimeout(load, next);
   }, [projectId, slug, round, label, boardLoad]);
 
   useEffect(() => {
     setD(null);
-    setAll(false);
+    seen.current = '';
+    setCount(STEPS_PAGE);
     load();
     return () => {
       if (timer.current) clearTimeout(timer.current);
@@ -117,6 +135,87 @@ export default function CompetitorScreen({
   const beat = a?.exists ? pulse(a.updated_at, a.finished) : null;
   const subtitle = [`round ${round}`, shown ? stateText(shown) : null, live ? beat : null].filter(Boolean).join(' · ');
   const steps = a?.steps ?? [];
+  const visible = steps.slice(0, count);
+
+  const header = shown ? (
+    <View style={{paddingTop: 8}}>
+      {!!error && <Text style={{color: t.error, paddingBottom: 8}}>{error}</Text>}
+      <Section text="Activity" />
+      {!a?.exists ? (
+        <Text style={{color: t.faint, fontSize: 13, marginBottom: 8}}>
+          {shown.state === 'waiting' ? 'Not started in this round.' : 'No activity log for this round.'}
+        </Text>
+      ) : (
+        <>
+          <Text numberOfLines={2} style={{color: t.muted, fontSize: 13, marginBottom: 8}}>
+            {[
+              `${a.turns} ${a.turns === 1 ? 'turn' : 'turns'}`,
+              `${a.tool_calls} tool ${a.tool_calls === 1 ? 'call' : 'calls'}`,
+              a.last_step_at ? `last step ${ago(seconds(a.last_step_at))}` : null,
+              a.partial ? 'counts from the end of a long log' : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </Text>
+          {live && beat && (
+            <Text numberOfLines={1} style={{color: beat === 'working…' ? t.accent : t.warn, fontSize: 13, fontWeight: '600', marginBottom: 8}}>
+              {beat === 'working…' ? 'Working…' : `${beat[0].toUpperCase()}${beat.slice(1)}`}
+            </Text>
+          )}
+          {steps.length === 0 && <Text style={{color: t.faint, fontSize: 13}}>Nothing yet.</Text>}
+        </>
+      )}
+    </View>
+  ) : null;
+
+  const mine = (board.board?.posts ?? []).filter(x => x.author === label);
+  const contribution = board.board?.contribution?.[label] ?? 0;
+  const footer = shown ? (
+    <View>
+      {steps.length > count && (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Show older steps, ${steps.length - count} more`}
+          onPress={() => setCount(c => c + STEPS_PAGE)}
+          style={{paddingVertical: 10}}>
+          <Text style={{color: t.accent, fontWeight: '600'}}>{`Show older (${steps.length - count} more)`}</Text>
+        </Pressable>
+      )}
+      {shown.selfcheck.length > 0 && (
+        <>
+          <Section text={`Work in progress · ${shown.selfcheck.length}`} />
+          <ImageGrid projectId={projectId} slug={slug} paths={shown.selfcheck} title={`${label} · self-check · ${title}`} />
+        </>
+      )}
+      {shown.verdict ? (
+        <>
+          <Section text={shown.verdict.dq ? 'Judged · disqualified' : `Judged · ${fmtScore(shown.verdict.score)} / 10`} />
+          <Verdict
+            projectId={projectId}
+            slug={slug}
+            entry={shown.verdict}
+            evidence={shown.evidence.length ? shown.evidence : shown.verdict.evidence ?? []}
+            title={title}
+          />
+        </>
+      ) : shown.evidence.length > 0 ? (
+        <>
+          <Section text={`Evidence · ${shown.evidence.length}`} />
+          <ImageGrid projectId={projectId} slug={slug} paths={shown.evidence} title={`${label} · ${title}`} />
+        </>
+      ) : null}
+      {/* Its posts on the findings board, every round, and what they earned it. */}
+      {!!board.board && (mine.length > 0 || contribution > 0) && (
+        <>
+          <Section text={`Board posts · ${mine.length}`} />
+          <Text numberOfLines={2} style={{color: contribution ? t.ok : t.muted, fontSize: 13, marginBottom: 4}}>
+            {`Contribution: ${contribution} confirmed ${contribution === 1 ? 'use' : 'uses'} of its posts by others`}
+          </Text>
+          <PostList posts={mine} models={models} onLike={board.toggle} empty="" />
+        </>
+      )}
+    </View>
+  ) : null;
 
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
@@ -134,12 +233,7 @@ export default function CompetitorScreen({
               accessibilityState={{selected: r === round}}
               accessibilityLabel={`Round ${r}`}
               onPress={() => setRound(r)}
-              style={{
-                paddingHorizontal: 14,
-                paddingVertical: 6,
-                borderRadius: 16,
-                backgroundColor: r === round ? t.accent : t.surfaceHigh,
-              }}>
+              style={{paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16, backgroundColor: r === round ? t.accent : t.surfaceHigh}}>
               <Text numberOfLines={1} style={{color: r === round ? t.onAccent : t.text, fontWeight: '600', fontSize: 13}}>
                 {`Round ${r}`}
               </Text>
@@ -150,98 +244,29 @@ export default function CompetitorScreen({
       {!shown ? (
         error ? <ErrorNote text={error} onRetry={load} /> : <Loading />
       ) : (
-        <ScrollView
-          contentContainerStyle={{padding: 16, paddingTop: 8, paddingBottom: insets.bottom + 32}}
+        <FlatList
+          data={visible}
+          keyExtractor={s => String(s.n ?? `${s.ts}-${s.kind}`)}
+          renderItem={renderStep}
+          ListHeaderComponent={header}
+          ListFooterComponent={footer}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
+          contentContainerStyle={{paddingHorizontal: 16, paddingBottom: insets.bottom + 32}}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
               onRefresh={async () => {
                 setRefreshing(true);
+                seen.current = '';
                 await load();
                 setRefreshing(false);
               }}
             />
-          }>
-          {!!error && <Text style={{color: t.error, paddingBottom: 8}}>{error}</Text>}
-          <Section text="Activity" />
-          {!a?.exists ? (
-            <Text style={{color: t.faint, fontSize: 13, marginBottom: 8}}>
-              {shown.state === 'waiting' ? 'Not started in this round.' : 'No activity log for this round.'}
-            </Text>
-          ) : (
-            <>
-              <Text numberOfLines={2} style={{color: t.muted, fontSize: 13, marginBottom: 8}}>
-                {[
-                  `${a.turns} ${a.turns === 1 ? 'turn' : 'turns'}`,
-                  `${a.tool_calls} tool ${a.tool_calls === 1 ? 'call' : 'calls'}`,
-                  a.last_step_at ? `last step ${ago(seconds(a.last_step_at))}` : null,
-                  a.partial ? 'counts from the end of a long log' : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </Text>
-              {live && beat && (
-                <Text numberOfLines={1} style={{color: beat === 'working…' ? t.accent : t.warn, fontSize: 13, fontWeight: '600', marginBottom: 8}}>
-                  {beat === 'working…' ? 'Working…' : `${beat[0].toUpperCase()}${beat.slice(1)}`}
-                </Text>
-              )}
-              {steps.length === 0 && <Text style={{color: t.faint, fontSize: 13}}>Nothing yet.</Text>}
-              {(all ? steps : steps.slice(0, STEPS_SHOWN)).map((s, i) => (
-                <StepRow key={`${i}-${s.ts}`} step={s} />
-              ))}
-              {steps.length > STEPS_SHOWN && (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={all ? 'Show fewer steps' : `Show all ${steps.length} steps`}
-                  onPress={() => setAll(x => !x)}
-                  style={{paddingVertical: 10}}>
-                  <Text style={{color: t.accent, fontWeight: '600'}}>{all ? 'Show fewer' : `Show all ${steps.length}`}</Text>
-                </Pressable>
-              )}
-            </>
-          )}
-
-          {shown.selfcheck.length > 0 && (
-            <>
-              <Section text={`Work in progress · ${shown.selfcheck.length}`} />
-              <ImageGrid projectId={projectId} slug={slug} paths={shown.selfcheck} title={`${label} · self-check · ${title}`} />
-            </>
-          )}
-
-          {shown.verdict ? (
-            <>
-              <Section text={shown.verdict.dq ? 'Judged · disqualified' : `Judged · ${fmtScore(shown.verdict.score)} / 10`} />
-              <Verdict
-                projectId={projectId}
-                slug={slug}
-                entry={shown.verdict}
-                evidence={shown.evidence.length ? shown.evidence : shown.verdict.evidence ?? []}
-                title={title}
-              />
-            </>
-          ) : shown.evidence.length > 0 ? (
-            <>
-              <Section text={`Evidence · ${shown.evidence.length}`} />
-              <ImageGrid projectId={projectId} slug={slug} paths={shown.evidence} title={`${label} · ${title}`} />
-            </>
-          ) : null}
-
-          {/* Its posts on the findings board, every round, and what they earned it. */}
-          {(() => {
-            const mine = (board.board?.posts ?? []).filter(x => x.author === label);
-            const n = board.board?.contribution?.[label] ?? 0;
-            if (!board.board || (!mine.length && !n)) return null;
-            return (
-              <>
-                <Section text={`Board posts · ${mine.length}`} />
-                <Text numberOfLines={2} style={{color: n ? t.ok : t.muted, fontSize: 13, marginBottom: 4}}>
-                  {`Contribution: ${n} confirmed ${n === 1 ? 'use' : 'uses'} of its posts by others`}
-                </Text>
-                <PostList posts={mine} models={models} onLike={board.toggle} empty="" />
-              </>
-            );
-          })()}
-        </ScrollView>
+          }
+        />
       )}
       <FeedbackSheet
         open={writing}
@@ -257,14 +282,24 @@ export default function CompetitorScreen({
   );
 }
 
-/** One step of the agent's work: what it said, a tool call, a tool's answer, its final reply. */
-export function StepRow({step: s}: {step: Step}) {
+const renderStep = ({item}: {item: Step}) => <StepRow step={item} />;
+
+/** How many lines a step shows until tapped: its final reply more than the rest. */
+const CLAMP: Record<Step['kind'], number> = {final: 8, text: 3, tool: 3, result: 3};
+
+/** One step of the agent's work: what it said, a tool call, a tool's answer, its final reply.
+ * Clamped to a few lines; a tap shows all of it. */
+export const StepRow = memo(function StepRow({step: s}: {step: Step}) {
   const t = useTheme();
+  const [open, setOpen] = useState(false);
   const head =
     s.kind === 'tool' ? s.tool ?? 'Tool' : s.kind === 'result' ? `${s.tool ? `${s.tool} ` : ''}result` : s.kind === 'final' ? 'Final reply' : 'Said';
   const color = s.error ? t.error : s.kind === 'tool' ? t.accent : s.kind === 'final' ? t.ok : t.muted;
   return (
-    <View
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${head}${open ? ', shown in full' : ''}`}
+      onPress={() => setOpen(o => !o)}
       style={{
         paddingVertical: 6,
         paddingLeft: s.kind === 'result' ? 12 : 0,
@@ -281,7 +316,7 @@ export function StepRow({step: s}: {step: Step}) {
         </Text>
       </View>
       <Text
-        numberOfLines={s.kind === 'text' || s.kind === 'final' ? 8 : s.kind === 'tool' ? 3 : 4}
+        numberOfLines={open ? undefined : CLAMP[s.kind] ?? 3}
         style={{
           color: s.kind === 'result' ? t.muted : t.text,
           fontSize: s.kind === 'tool' || s.kind === 'result' ? 13 : 14,
@@ -291,6 +326,6 @@ export function StepRow({step: s}: {step: Step}) {
         }}>
         {s.text}
       </Text>
-    </View>
+    </Pressable>
   );
-}
+});

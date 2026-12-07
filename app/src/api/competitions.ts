@@ -87,6 +87,8 @@ export type Live = {
 };
 
 export type Step = {
+  /** Its number in the log, in the order read: a stable key. */
+  n: number;
   ts: string | null;
   kind: 'text' | 'tool' | 'result' | 'final';
   tool?: string;
@@ -244,13 +246,14 @@ export const competitionsApi = {
       on ? 'POST' : 'DELETE',
       `/projects/${enc(projectId)}/competitions/${enc(slug)}/board/${enc(postId)}/like`,
     ),
-  round: (projectId: string, slug: string, round: number, label: string) =>
-    call<CompetitorRound>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/${enc(label)}`),
+  round: (projectId: string, slug: string, round: number, label: string, limit = 150) =>
+    call<CompetitorRound>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/${enc(label)}?limit=${limit}`),
 };
 
 /** Where the server serves one evidence image (load it with the token, as icons are). */
-export function evidenceUri(base: string, projectId: string, slug: string, path: string): string {
-  return `${base}/projects/${enc(projectId)}/competitions/${enc(slug)}/evidence?path=${enc(path)}`;
+export function evidenceUri(base: string, projectId: string, slug: string, path: string, width?: number): string {
+  const w = width ? `&w=${Math.round(width)}` : '';
+  return `${base}/projects/${enc(projectId)}/competitions/${enc(slug)}/evidence?path=${enc(path)}${w}`;
 }
 
 /** Still moving: the board changes under you, so the page polls quickly. */
