@@ -549,6 +549,27 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
     return {targets: ['all', 'judge', 'P1', 'P2', 'P3'], notes: [...notes].reverse()};
   }
   // Every project's competitions, for the Competitions tab: the one demo competition.
+  // How the demo's models do across competitions.
+  if (path === '/competitions/models/head-to-head') {
+    return {a: q.get('a'), b: q.get('b'), meetings: 2, a_wins: 2, b_wins: 0, ties: 0, a_share: 1, rounds: [
+      {title: 'Most accurate stick figure', slug: 'stick-figure', round: 1, a: {label: 'P1', score: 7.9, dq: false}, b: {label: 'P2', score: 7.4, dq: false}, winner: 'a'},
+      {title: 'Most accurate stick figure', slug: 'stick-figure', round: 2, a: {label: 'P1', score: 8.6, dq: false}, b: {label: 'P2', score: 7.1, dq: false}, winner: 'a'}]};
+  }
+  if (path === '/competitions/models') {
+    const model = (key: string, label: string, group: string, beat: number, scores: number[], dqs: number, tokens: number) => ({
+      key, kind: key.split('/')[0], model: key.split('/')[1], label, group, rounds: scores.length, competitions: 1, beat,
+      avg_rank: 1 + (1 - beat) * 2, avg_score: scores.filter(x => x > 0).reduce((a, b) => a + b, 0) / Math.max(1, scores.filter(x => x > 0).length),
+      avg_score_with_dqs: scores.reduce((a, b) => a + b, 0) / scores.length, best_score: Math.max(...scores),
+      wins: beat > 0.8 ? scores.length : 0, competitions_won: 0, dqs, dq_rate: dqs / scores.length, improvement: 0.5,
+      tokens_per_round: {prompt: tokens, completion: Math.round(tokens / 150), rounds_measured: scores.length}, minutes_per_round: 42,
+      per_competition: [{project_id: 'p_party', project_name: 'Party', slug: 'stick-figure', title: 'Most accurate stick figure', won: false,
+        rounds: scores.map((sc, i) => ({round: i + 1, label: 'P1', score: sc, dq: sc === 0, rank: 1, entries: 3, beat, ended: null, tokens: null, minutes: 42}))}],
+    });
+    return {competitions: 1, rounds: 2, note: '', models: [
+      model('claude/opus', 'Opus (latest)', 'Claude', 1, [7.9, 8.6], 0, 9100000),
+      model('gateway/local', 'Local model', 'Local', 0.5, [7.4, 7.1], 0, 700000),
+      model('codex/sol', 'GPT Sol · Codex', 'Codex', 0, [6, 0], 1, 2400000)]};
+  }
   if (path === '/competitions' && method === 'GET') {
     const {spec: _s, leaderboard: _l, brief: _b, rubric: _r, events: _e, live: _v, rounds: _o, runner: _n, ...summary} = demoCompetition(now);
     return [{...summary, project_id: 'p_party', project_name: 'Party'}];

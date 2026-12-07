@@ -265,6 +265,68 @@ export type Judging = {round: number; active: boolean; done: boolean; judges: Ju
 /** The winner's PR under way: the chat Ship the winner started, and for which entry. */
 export type Shipping = {chat?: string | null; label?: string; sha?: string | null; branch?: string | null; started?: string};
 
+/** One model's record across competitions (GET /competitions/models). */
+export type ModelRound = {
+  round: number;
+  label: string;
+  score: number;
+  dq: boolean;
+  rank: number;
+  entries: number;
+  beat: number | null;
+  ended: number | null;
+  tokens: {prompt_tokens: number; completion_tokens: number} | null;
+  minutes: number | null;
+};
+export type ModelStats = {
+  key: string;
+  kind: string;
+  model: string;
+  label: string;
+  group: string;
+  rounds: number;
+  competitions: number;
+  beat: number | null;
+  avg_rank: number;
+  avg_score: number | null;
+  avg_score_with_dqs: number;
+  best_score: number;
+  wins: number;
+  competitions_won: number;
+  dqs: number;
+  dq_rate: number;
+  improvement: number | null;
+  tokens_per_round: {prompt: number | null; completion: number | null; rounds_measured: number};
+  minutes_per_round: number | null;
+  per_competition: {project_id: string; project_name: string; slug: string; title: string; won: boolean; rounds: ModelRound[]}[];
+};
+export type ModelFilters = {since?: string; project?: string; slug?: string};
+export type HeadToHead = {
+  a: string;
+  b: string;
+  meetings: number;
+  a_wins: number;
+  b_wins: number;
+  ties: number;
+  a_share: number | null;
+  rounds: {title: string; round: number; slug: string; a: {label: string; score: number; dq: boolean}; b: {label: string; score: number; dq: boolean}; winner: 'a' | 'b' | 'tie'}[];
+};
+
+const query = (f: ModelFilters) => {
+  const q = Object.entries(f).filter(([, v]) => !!v).map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`);
+  return q.length ? `?${q.join('&')}` : '';
+};
+
+/** "9.1M" or "52k": a token count in a few characters. */
+export function fmtTokens(n: number | null | undefined): string {
+  if (n == null) return '–';
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`;
+  if (n >= 1e3) return `${Math.round(n / 1e3)}k`;
+  return String(n);
+}
+
+export const pct = (x: number | null | undefined) => (x == null ? '–' : `${Math.round(x * 100)}%`);
+
 export type Competition = CompetitionSummary & {
   shipping?: Shipping | null;
   /** While its status is judging: each judge at work. */
@@ -328,6 +390,10 @@ export const competitionsApi = {
     call<{chat_id: string; branch: string; label: string; shipping?: Shipping; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/ship-winner`),
   addRound: (projectId: string, slug: string) =>
     call<{max_rounds: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/add-round`),
+  models: (f: ModelFilters = {}) =>
+    call<{models: ModelStats[]; competitions: number; rounds: number; note: string}>('GET', `/competitions/models${query(f)}`),
+  headToHead: (a: string, b: string, f: ModelFilters = {}) =>
+    call<HeadToHead>('GET', `/competitions/models/head-to-head${query({...f, a, b} as ModelFilters)}`),
   board: (projectId: string, slug: string) => call<Board>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/board`),
   like: (projectId: string, slug: string, postId: string, on: boolean) =>
     call<{id: string; liked: boolean; likes: number}>(

@@ -23,6 +23,8 @@ import {PaneContext} from '../wide';
 import LoopScreen from '../loops/LoopScreen';
 import CompetitionScreen from '../competitions/CompetitionScreen';
 import ChatScreen from './ChatScreen';
+import {ModelScreen, ModelView} from '../competitions/Models';
+import type {ModelStats} from '../api/competitions';
 import {ActiveCompetitions, activeLine, useActiveCompetitions} from '../competitions/ActiveCompetitions';
 import ProjectScreen from './ProjectScreen';
 import SettingsScreen from './SettingsScreen';
@@ -34,6 +36,7 @@ type Sel =
   | {kind: 'new'; projectId: string; projectName: string}
   | {kind: 'loop'; id: string; name: string}
   | {kind: 'competition'; id: string; projectId: string; name: string}
+  | {kind: 'model'; id: string; model: ModelStats; all: ModelStats[]; view: ModelView}
   | null;
 
 const RAIL = 76;
@@ -132,6 +135,8 @@ export default function WideShell() {
       <ChatScreen chatId={sel.id} projectId={sel.projectId} projectName={sel.projectName} title={sel.title} />
     ) : sel?.kind === 'loop' ? (
       <LoopScreen id={sel.id} name={sel.name} />
+    ) : sel?.kind === 'model' ? (
+      <ModelScreen model={sel.model} all={sel.all} view={sel.view} />
     ) : sel?.kind === 'competition' ? (
       <CompetitionScreen projectId={sel.projectId} slug={sel.id} title={sel.name} />
     ) : sel?.kind === 'new' ? (
@@ -207,6 +212,7 @@ export default function WideShell() {
                   <ActiveCompetitions
                     data={competitions}
                     onOpen={c => c.project_id && setSel({kind: 'competition', id: c.slug, projectId: c.project_id, name: c.title})}
+                    onOpenModel={(m, all, view) => setSel({kind: 'model', id: m.key, model: m, all, view})}
                   />
                 </View>
               )}

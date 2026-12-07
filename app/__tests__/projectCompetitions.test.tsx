@@ -1064,6 +1064,74 @@ test('auto-start and a raw log line read plainly', async () => {
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
+const modelStats = (key: string, label: string, group: string, beat: number, extra: any = {}) => ({
+  key, kind: key.split('/')[0], model: key.split('/')[1], label, group, rounds: 8, competitions: 2, beat, avg_rank: 1.5,
+  avg_score: 7.3, avg_score_with_dqs: 7.3, best_score: 8.6, wins: 6, competitions_won: 1, dqs: 0, dq_rate: 0, improvement: 0.5,
+  tokens_per_round: {prompt: 9133097, completion: 49772, rounds_measured: 8}, minutes_per_round: 54.7,
+  per_competition: [{project_id: 'p1', project_name: 'Facetious', slug: 'fig', title: 'Stick figure', won: true,
+    rounds: [{round: 1, label: 'P1', score: 7.9, dq: false, rank: 1, entries: 3, beat: 1, ended: null, tokens: null, minutes: 50},
+             {round: 2, label: 'P1', score: 0, dq: true, rank: 3, entries: 3, beat: 0, ended: null, tokens: null, minutes: 50}]}],
+  ...extra,
+});
+const modelsAnswer = {competitions: 2, rounds: 20, note: '', models: [
+  modelStats('claude/opus', 'Opus (latest)', 'Claude', 0.94),
+  modelStats('gateway/local:qwen', 'A local model with a rather long label indeed', 'Local', 0.3, {avg_score: 9.9, rounds: 14, tokens_per_round: {prompt: 100, completion: 5, rounds_measured: 14}}),
+]};
+
+function withModels() {
+  (globalThis as any).fetch = ((real: any) => async (url: string, init: any) => {
+    const [path, qs] = url.replace('http://srv:8140', '').split('?');
+    if (path === '/competitions/models') {
+      calls.push(`${path}?${qs ?? ''}`);
+      return {ok: true, status: 200, text: async () => JSON.stringify(modelsAnswer)};
+    }
+    if (path === '/competitions/models/head-to-head') {
+      calls.push(`${path}?${qs ?? ''}`);
+      return {ok: true, status: 200, text: async () => JSON.stringify({a: 'claude/opus', b: 'gateway/local:qwen', meetings: 6, a_wins: 5, b_wins: 1, ties: 0, a_share: 0.83,
+        rounds: [{title: 'Stick figure', slug: 'fig', round: 1, a: {label: 'P1', score: 7.9, dq: false}, b: {label: 'P3', score: 6, dq: false}, winner: 'a'}]})};
+    }
+    if (path === '/competitions') return {ok: true, status: 200, text: async () => JSON.stringify([{...summary, project_id: 'p1'}])};
+    return real(url, init);
+  })((globalThis as any).fetch);
+}
+
+test('models: ranked by beat %, filtered and sorted in one sheet, and a model\'s page with head to head', async () => {
+  withModels();
+  const {ActiveCompetitions, useActiveCompetitions} = require('../src/competitions/ActiveCompetitions');
+  function Tab() {
+    return <ActiveCompetitions data={useActiveCompetitions()} onOpen={() => {}} />;
+  }
+  const r = await mount(<Tab />);
+  await press(r, 'Models');
+  let s = texts(r);
+  expect(s).toContain('20 rounds in 2 competitions. Few so far: read these as indications.');
+  expect(s.indexOf('Opus (latest)')).toBeLessThan(s.indexOf('A local model with a rather long label indeed'));
+  expect(s).toContain('94%');
+  expect(s).toContain('8 rounds · 6 wins · avg 7.3 · DQ 0% · 9.1M tokens a round');
+  // Sort by average score: the local model's 9.9 first.
+  await press(r, 'Filter and sort');
+  await press(r, 'Average score');
+  s = texts(r);
+  expect(s.indexOf('A local model with a rather long label indeed')).toBeLessThan(s.indexOf('Opus (latest)'));
+  // A competition filter goes to the server.
+  await press(r, 'Stick figure');
+  expect(calls.some(c => c.startsWith('/competitions/models?') && c.includes('slug=fig'))).toBe(true);
+  await press(r, 'Reset');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(300); });
+  await flush();
+  // The model's page.
+  await press(r, 'Opus (latest), beat 94%');
+  s = texts(r);
+  expect(s).toContain('beat 94% · 8 rounds · 2 competitions');
+  expect(s).toContain('9.1M prompt · 50k completion tokens · 54.7 min');
+  expect(s).toContain('DQ · 3/3');
+  await press(r, 'Pick a model to compare');
+  await press(r, 'A local model with a rather long label indeed');
+  await flush();
+  expect(texts(r)).toContain('Opus (latest) beat A local model with a rather long label indeed in 5 of 6 rounds');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
 describe('at 340 px with text at 1.3x', () => {
   beforeEach(() => {
     jest.spyOn(Dimensions, 'get').mockReturnValue({width: 340, height: 760, scale: 2.625, fontScale: 1.3});
@@ -1166,6 +1234,20 @@ describe('at 340 px with text at 1.3x', () => {
     const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
     expect(texts(r)).toContain('Shipping P2-with-a-long-label →');
     await check(r, 'shipping');
+    await ReactTestRenderer.act(async () => r.unmount());
+  });
+
+  test('the models fit', async () => {
+    withModels();
+    const {ActiveCompetitions, useActiveCompetitions} = require('../src/competitions/ActiveCompetitions');
+    function Tab() {
+      return <ActiveCompetitions data={useActiveCompetitions()} onOpen={() => {}} />;
+    }
+    const r = await mount(<Tab />);
+    await press(r, 'Models');
+    await check(r, 'models');
+    await press(r, 'Opus (latest), beat 94%');
+    await check(r, 'a model');
     await ReactTestRenderer.act(async () => r.unmount());
   });
 

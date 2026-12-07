@@ -3,12 +3,14 @@ import {Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
 import {ChevronDown, ChevronRight} from 'lucide-react-native';
 
 import {ApiError, errorText} from '../api/client';
-import {competitionsApi, CompetitionSummary, fmtScore, seconds} from '../api/competitions';
+import {competitionsApi, CompetitionSummary, fmtScore, ModelStats as ModelStatsT, seconds} from '../api/competitions';
 import {usePref} from '../prefs';
 import {ErrorNote} from '../components/ui';
 import {usePartyData} from '../store';
 import {useTheme} from '../theme';
 import {ProjectIcon} from '../units/ProjectIcon';
+import {useNav} from '../nav';
+import {ModelScreen, ModelView, ModelsView} from './Models';
 import {CompetitionRow} from './CompetitionsSection';
 
 /**
@@ -52,8 +54,22 @@ export function useActiveCompetitions() {
 
 export type ActiveCompetitionsData = ReturnType<typeof useActiveCompetitions>;
 
-export function ActiveCompetitions({data, onOpen}: {data: ActiveCompetitionsData; onOpen: (c: CompetitionSummary) => void}) {
+export function ActiveCompetitions({
+  data,
+  onOpen,
+  onOpenModel,
+}: {
+  data: ActiveCompetitionsData;
+  onOpen: (c: CompetitionSummary) => void;
+  /** Where a model's page opens (the wide layout's page pane); by default it is pushed. */
+  onOpenModel?: (m: ModelStatsT, all: ModelStatsT[], view: ModelView) => void;
+}) {
   const t = useTheme();
+  const nav = useNav();
+  // Competitions, or how the models do across them (2026-12-07): one control, remembered.
+  const [pane, setPane] = usePref<{v: 'competitions' | 'models'}>('competitions-tab-pane', {v: 'competitions'});
+  const openModel =
+    onOpenModel ?? ((m: ModelStatsT, all: ModelStatsT[], view: ModelView) => nav.push(`model-${m.key}`, () => <ModelScreen model={m} all={all} view={view} />));
   const {projects} = usePartyData();
   const [refreshing, setRefreshing] = useState(false);
   const list = data.list ?? [];
@@ -74,6 +90,25 @@ export function ActiveCompetitions({data, onOpen}: {data: ActiveCompetitionsData
           }}
         />
       }>
+      <View accessibilityRole="tablist" style={{flexDirection: 'row', backgroundColor: t.surfaceHigh, borderRadius: 12, padding: 3, marginHorizontal: 4, marginBottom: 10}}>
+        {(['competitions', 'models'] as const).map(k => (
+          <Pressable
+            key={k}
+            accessibilityRole="tab"
+            accessibilityState={{selected: pane.v === k}}
+            accessibilityLabel={k === 'competitions' ? 'Competitions' : 'Models'}
+            onPress={() => setPane({v: k})}
+            style={{flex: 1, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: pane.v === k ? t.surface : 'transparent'}}>
+            <Text numberOfLines={1} style={{color: pane.v === k ? t.text : t.muted, fontWeight: '700', fontSize: 14}}>
+              {k === 'competitions' ? 'Competitions' : 'Models'}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+      {pane.v === 'models' ? (
+        <ModelsView competitions={[...list, ...finished]} onOpen={openModel} />
+      ) : (
+        <>
       {!!data.error && <ErrorNote text={data.error} onRetry={data.load} />}
       {!data.error && data.list !== null && list.length === 0 && (
         <View style={{padding: 24, alignItems: 'center'}}>
@@ -121,6 +156,8 @@ export function ActiveCompetitions({data, onOpen}: {data: ActiveCompetitionsData
               );
             })}
         </View>
+      )}
+        </>
       )}
     </ScrollView>
   );
