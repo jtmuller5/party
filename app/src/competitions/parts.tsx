@@ -81,12 +81,14 @@ export function ImageGrid({projectId, slug, paths, title}: {projectId: string; s
  * THE JUDGES' VERDICT ON ONE ENTRY: why it was disqualified (when it was), their summary,
  * each axis with its score and reason, the nudges sent back, and its evidence.
  */
-export function Verdict({projectId, slug, entry: e, evidence, title}: {
+export function Verdict({projectId, slug, entry: e, evidence, title, showEvidence = true}: {
   projectId: string;
   slug: string;
   entry: Omit<Entry, 'rank' | 'delta'>;
   evidence: string[];
   title: string;
+  /** Off where the page shows the evidence elsewhere. */
+  showEvidence?: boolean;
 }) {
   const t = useTheme();
   const axes = Object.entries(e.axes ?? {});
@@ -132,8 +134,8 @@ export function Verdict({projectId, slug, entry: e, evidence, title}: {
         </Text>
       ))}
 
-      <Section text={evidence.length ? `Evidence · ${evidence.length}` : 'Evidence'} />
-      {evidence.length === 0 ? (
+      {showEvidence && <Section text={evidence.length ? `Evidence · ${evidence.length}` : 'Evidence'} />}
+      {!showEvidence ? null : evidence.length === 0 ? (
         <Text style={{color: t.faint, fontSize: 13}}>No evidence for this entry.</Text>
       ) : (
         <ImageGrid projectId={projectId} slug={slug} paths={evidence} title={`${e.label} · ${title}`} />

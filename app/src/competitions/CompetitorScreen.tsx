@@ -88,6 +88,9 @@ export default function CompetitorScreen({
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [count, setCount] = useState(STEPS_PAGE);
+  // The activity tile: closed by default, and closed again on another round. A judge's page
+  // is its activity, so it opens there.
+  const [stepsOpen, setStepsOpen] = useState(judge);
   const [writing, setWriting] = useState(false);
   const feedback = useFeedback(projectId, slug);
   const board = useBoard(projectId, slug);
@@ -138,11 +141,12 @@ export default function CompetitorScreen({
     setD(null);
     seen.current = '';
     setCount(STEPS_PAGE);
+    setStepsOpen(judge);
     load();
     return () => {
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [load]);
+  }, [load, judge]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', s => {
@@ -159,64 +163,90 @@ export default function CompetitorScreen({
   const steps = a?.steps ?? [];
   const visible = steps.slice(0, count);
 
+  // The round's own story, top to bottom (2026-12-06: "move the judge feed back on top"):
+  // the verdict, the final reply, then every other step in one tile, closed by default.
+  const finalText = shown?.submission?.trim() || steps.find(x => x.kind === 'final')?.text || '';
+  const building = !!live && shown?.state === 'building';
+  const counts = a?.exists
+    ? [`${a.turns} ${a.turns === 1 ? 'turn' : 'turns'}`, `${a.tool_calls} tool ${a.tool_calls === 1 ? 'call' : 'calls'}`].join(' · ')
+    : '';
+  const latest = steps.find(x => x.kind !== 'result') ?? steps[0];
+  const openJudge = (name: string) =>
+    nav.push(`judge-${slug}-${name}-${round}`, () => (
+      <CompetitorScreen projectId={projectId} slug={slug} label={name} title={title} rounds={rounds} round={round} models={models} judge />
+    ));
+
   const header = shown ? (
     <View style={{paddingTop: 8}}>
       {!!error && <Text style={{color: t.error, paddingBottom: 8}}>{error}</Text>}
-      <Section text="Activity" />
-      {!a?.exists ? (
-        <Text style={{color: t.faint, fontSize: 13, marginBottom: 8}}>
-          {shown.state === 'waiting' ? 'Not started in this round.' : 'No activity log for this round.'}
-        </Text>
-      ) : (
+      {!judge && (
         <>
-          <Text numberOfLines={2} style={{color: t.muted, fontSize: 13, marginBottom: 8}}>
-            {[
-              `${a.turns} ${a.turns === 1 ? 'turn' : 'turns'}`,
-              `${a.tool_calls} tool ${a.tool_calls === 1 ? 'call' : 'calls'}`,
-              a.last_step_at ? `last step ${ago(seconds(a.last_step_at))}` : null,
-              a.partial ? 'counts from the end of a long log' : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </Text>
-          {!!judged?.length && (
-            <Text numberOfLines={3} style={{color: t.accent, fontSize: 13, fontWeight: '600', marginBottom: 8}}>
-              {`Being judged: ${judged.map(j => `${j.name} has looked at ${j.seen} of its ${j.total} images`).join('; ')}`}
+          {/* 1. The judge's verdict, or how judging is going, or that it has not come yet. */}
+          {shown.verdict ? (
+            <>
+              <Section text={shown.verdict.dq ? 'Judged · disqualified' : `Judged · ${fmtScore(shown.verdict.score)} / 10`} />
+              <Verdict projectId={projectId} slug={slug} entry={shown.verdict} evidence={[]} title={title} showEvidence={false} />
+            </>
+          ) : judged?.length ? (
+            <>
+              <Section text="Being judged" />
+              {judged.map(j => (
+                <Pressable
+                  key={j.name}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${j.name}'s activity`}
+                  onPress={() => openJudge(j.name)}
+                  style={{paddingVertical: 4, marginBottom: 6}}>
+                  <Text numberOfLines={3} style={{color: t.accent, fontSize: 13, fontWeight: '600'}}>
+                    {`Being judged: ${j.name} has looked at ${j.seen} of its ${j.total} images · see its activity`}
+                  </Text>
+                </Pressable>
+              ))}
+            </>
+          ) : (
+            <Text style={{color: t.faint, fontSize: 13, marginBottom: 8}}>
+              {shown.state === 'waiting' ? 'Not started in this round.' : 'Not judged yet.'}
             </Text>
           )}
-          {judge && shown.progress && shown.progress.total > 0 && (
-            <Text numberOfLines={3} style={{color: t.muted, fontSize: 13, marginBottom: 8}}>
-              {`Screenshots opened: ${shown.progress.seen} of ${shown.progress.total} · ${shown.progress.entries.map(e => `${e.label} ${e.seen}/${e.total}`).join(' · ')}`}
-            </Text>
-          )}
-          {!judge && live && shown.state === 'building' && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`Bail: stop ${label}'s build now`}
-              onPress={() =>
-                confirmBail(projectId, slug, round, label, () => {
-                  seen.current = '';
-                  load();
-                })
-              }
-              style={({pressed}) => ({
-                alignSelf: 'flex-start',
-                flexDirection: 'row',
-                alignItems: 'center',
-                paddingHorizontal: 14,
-                paddingVertical: 7,
-                borderRadius: 16,
-                borderWidth: 1,
-                borderColor: t.error,
-                marginBottom: 8,
-                opacity: pressed ? 0.7 : 1,
-              })}>
-              <Text numberOfLines={1} style={{color: t.error, fontWeight: '700', fontSize: 14}}>
-                Bail: hand in what it has
+
+          {/* 2. The final reply; while it builds, how it is doing instead. */}
+          {building ? (
+            <>
+              <Section text="Building" />
+              <Text numberOfLines={2} style={{color: beat === 'working…' ? t.accent : t.warn, fontSize: 13, fontWeight: '600', marginBottom: 8}}>
+                {[beat === 'working…' ? 'Working…' : beat ? `${beat[0].toUpperCase()}${beat.slice(1)}` : null, counts || null].filter(Boolean).join(' · ')}
               </Text>
-            </Pressable>
-          )}
-          {!judge && !shown.benched && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Bail: stop ${label}'s build now`}
+                onPress={() =>
+                  confirmBail(projectId, slug, round, label, () => {
+                    seen.current = '';
+                    load();
+                  })
+                }
+                style={({pressed}) => ({
+                  alignSelf: 'flex-start',
+                  paddingHorizontal: 14,
+                  paddingVertical: 7,
+                  borderRadius: 16,
+                  borderWidth: 1,
+                  borderColor: t.error,
+                  marginBottom: 8,
+                  opacity: pressed ? 0.7 : 1,
+                })}>
+                <Text numberOfLines={1} style={{color: t.error, fontWeight: '700', fontSize: 14}}>
+                  Bail: hand in what it has
+                </Text>
+              </Pressable>
+            </>
+          ) : finalText ? (
+            <>
+              <Section text="Final reply" />
+              <FinalReply text={finalText} />
+            </>
+          ) : null}
+          {!shown.benched && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={`Everyone starts next round from ${label}`}
@@ -227,22 +257,61 @@ export default function CompetitorScreen({
               </Text>
             </Pressable>
           )}
-          {live && beat && (
-            <Text numberOfLines={1} style={{color: beat === 'working…' ? t.accent : t.warn, fontSize: 13, fontWeight: '600', marginBottom: 8}}>
-              {beat === 'working…' ? 'Working…' : `${beat[0].toUpperCase()}${beat.slice(1)}`}
+        </>
+      )}
+      {judge && shown.progress && shown.progress.total > 0 && (
+        <Text numberOfLines={3} style={{color: t.muted, fontSize: 13, marginBottom: 8}}>
+          {`Screenshots opened: ${shown.progress.seen} of ${shown.progress.total} · ${shown.progress.entries.map(e => `${e.label} ${e.seen}/${e.total}`).join(' · ')}`}
+        </Text>
+      )}
+
+      {/* 3. Every other step, in one tile. */}
+      {!a?.exists ? (
+        <Text style={{color: t.faint, fontSize: 13, marginVertical: 8}}>No activity log for this round.</Text>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{expanded: stepsOpen}}
+          accessibilityLabel={stepsOpen ? 'Hide the activity' : 'Show the activity'}
+          onPress={() => setStepsOpen(o => !o)}
+          style={({pressed}) => ({
+            backgroundColor: pressed ? t.surfaceHigh : t.surface,
+            borderRadius: 12,
+            borderWidth: 1,
+            borderColor: t.line,
+            padding: 12,
+            marginTop: 8,
+            marginBottom: stepsOpen ? 4 : 8,
+          })}>
+          <View style={{flexDirection: 'row', alignItems: 'center'}}>
+            <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 14, fontWeight: '700'}}>
+              {`Activity · ${counts}`}
+            </Text>
+            <Text numberOfLines={1} style={{flexShrink: 0, marginLeft: 8, color: t.accent, fontSize: 13, fontWeight: '600'}}>
+              {stepsOpen ? 'Hide' : 'Show'}
+            </Text>
+          </View>
+          {!stepsOpen && building && latest && (
+            <Text numberOfLines={1} style={{color: t.muted, fontSize: 12, marginTop: 4}}>
+              {`${latest.kind === 'tool' ? latest.tool ?? 'Tool' : latest.kind === 'text' ? 'Said' : 'Final reply'}: ${latest.text}`}
             </Text>
           )}
-          {steps.length === 0 && <Text style={{color: t.faint, fontSize: 13}}>Nothing yet.</Text>}
-        </>
+          {a.last_step_at && (
+            <Text numberOfLines={1} style={{color: t.faint, fontSize: 11, marginTop: 2}}>
+              {[`last step ${ago(seconds(a.last_step_at))}`, a.partial ? 'counts from the end of a long log' : null].filter(Boolean).join(' · ')}
+            </Text>
+          )}
+        </Pressable>
       )}
     </View>
   ) : null;
 
   const mine = (board.board?.posts ?? []).filter(x => x.author === label);
   const contribution = board.board?.contribution?.[label] ?? 0;
+  const evidence = shown ? (shown.evidence.length ? shown.evidence : shown.verdict?.evidence ?? []) : [];
   const footer = shown ? (
     <View>
-      {steps.length > count && (
+      {stepsOpen && steps.length > count && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`Show older steps, ${steps.length - count} more`}
@@ -251,29 +320,19 @@ export default function CompetitorScreen({
           <Text style={{color: t.accent, fontWeight: '600'}}>{`Show older (${steps.length - count} more)`}</Text>
         </Pressable>
       )}
+      {/* 4. What it made, then what it posted. */}
       {shown.selfcheck.length > 0 && (
         <>
           <Section text={`Work in progress · ${shown.selfcheck.length}`} />
           <ImageGrid projectId={projectId} slug={slug} paths={shown.selfcheck} title={`${label} · self-check · ${title}`} />
         </>
       )}
-      {shown.verdict ? (
+      {evidence.length > 0 && (
         <>
-          <Section text={shown.verdict.dq ? 'Judged · disqualified' : `Judged · ${fmtScore(shown.verdict.score)} / 10`} />
-          <Verdict
-            projectId={projectId}
-            slug={slug}
-            entry={shown.verdict}
-            evidence={shown.evidence.length ? shown.evidence : shown.verdict.evidence ?? []}
-            title={title}
-          />
+          <Section text={`Evidence · ${evidence.length}`} />
+          <ImageGrid projectId={projectId} slug={slug} paths={evidence} title={`${label} · ${title}`} />
         </>
-      ) : shown.evidence.length > 0 ? (
-        <>
-          <Section text={`Evidence · ${shown.evidence.length}`} />
-          <ImageGrid projectId={projectId} slug={slug} paths={shown.evidence} title={`${label} · ${title}`} />
-        </>
-      ) : null}
+      )}
       {/* Its posts on the findings board, every round, and what they earned it. */}
       {!!board.board && (mine.length > 0 || contribution > 0) && (
         <>
@@ -338,7 +397,7 @@ export default function CompetitorScreen({
         error ? <ErrorNote text={error} onRetry={load} /> : <Loading />
       ) : (
         <FlatList
-          data={visible}
+          data={stepsOpen ? visible : []}
           keyExtractor={s => String(s.n ?? `${s.ts}-${s.kind}`)}
           renderItem={renderStep}
           ListHeaderComponent={header}
@@ -427,4 +486,17 @@ export const StepRow = memo(function StepRow({step: s, compact}: {step: Step; co
 function progressFor(name: string, p: JudgeProgress, label: string) {
   const e = p.entries.find(x => x.label === label);
   return {name, seen: e?.seen ?? 0, total: e?.total ?? 0};
+}
+
+/** A competitor's final reply: about eight lines until tapped. */
+function FinalReply({text}: {text: string}) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={open ? 'Final reply, shown in full' : 'Final reply'} onPress={() => setOpen(o => !o)}>
+      <Text numberOfLines={open ? undefined : 8} style={{color: t.text, fontSize: 14, lineHeight: 20, marginBottom: 8}}>
+        {text}
+      </Text>
+    </Pressable>
+  );
 }

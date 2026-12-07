@@ -1,7 +1,9 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {RefreshControl, ScrollView, Text, View} from 'react-native';
 
+import {ApiError, errorText} from '../api/client';
 import {competitionsApi, CompetitionSummary} from '../api/competitions';
+import {ErrorNote} from '../components/ui';
 import {usePartyData} from '../store';
 import {useTheme} from '../theme';
 import {ProjectIcon} from '../units/ProjectIcon';
@@ -23,8 +25,13 @@ export function useActiveCompetitions() {
       setList(Array.isArray(got) ? got : []);
       setError('');
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setList(l => l ?? []);
+      // Never the server's bare words ("Not Found"): what it means, and Retry beside it.
+      setError(
+        e instanceof ApiError && e.status === 404
+          ? 'This server does not know about competitions yet: it is older than the app. Update or restart the server, then retry.'
+          : `Could not load the competitions: ${errorText(e)}`,
+      );
+      // Keep what was shown; with nothing yet, show nothing rather than "None running".
     }
   }, []);
   useEffect(() => {
@@ -55,11 +62,10 @@ export function ActiveCompetitions({data, onOpen}: {data: ActiveCompetitionsData
           }}
         />
       }>
-      {data.list !== null && list.length === 0 && (
+      {!!data.error && <ErrorNote text={data.error} onRetry={data.load} />}
+      {!data.error && data.list !== null && list.length === 0 && (
         <View style={{padding: 24, alignItems: 'center'}}>
-          <Text style={{color: t.muted, textAlign: 'center'}}>
-            {data.error || 'No competition is running. Start one from a project’s page.'}
-          </Text>
+          <Text style={{color: t.muted, textAlign: 'center'}}>No competition is running. Start one from a project’s page.</Text>
         </View>
       )}
       {list.map(c => {

@@ -217,10 +217,17 @@ test('a scored row opens the competitor: its activity, then the verdict and evid
   const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
   await press(r, 'Rank 1, P1, 8.6 out of 10');
   expect(calls).toContain('/projects/p1/competitions/fig/rounds/2/P1');
-  const s = texts(r);
+  let s = texts(r);
   expect(s).toContain('P1 · opus');
   expect(s).toContain('round 2 · scored 7.9');
-  expect(s).toContain('12 turns · 30 tool calls');
+  expect(s).toContain('Activity · 12 turns · 30 tool calls');
+  expect(s).not.toContain('python3 tools/shoot.py . out');            // the steps are in a closed tile
+  // Top to bottom: the verdict, the final reply, the activity tile, the images.
+  expect(s.indexOf('Judged · 7.9 / 10')).toBeLessThan(s.indexOf('Final reply'));
+  expect(s.indexOf('Final reply')).toBeLessThan(s.indexOf('Activity · 12 turns'));
+  expect(s.indexOf('Activity · 12 turns')).toBeLessThan(s.indexOf('Work in progress · 1'));
+  await press(r, 'Show the activity');
+  s = texts(r);
   expect(s).toContain('python3 tools/shoot.py . out');
   expect(s).toContain('Work in progress · 1');
   expect(s).toContain('Judged · 7.9 / 10');
@@ -523,6 +530,24 @@ test('the menu stops after this round and adds a round', async () => {
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
+test('while it builds: no verdict yet, how it is doing, its latest step on the closed tile, and the tile closes on another round', async () => {
+  board = {...full, round: 3, rounds: [1, 2, 3], live};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r, 'P1, building');
+  let s = texts(r);
+  expect(s).toContain('Not judged yet.');
+  expect(s).toContain('Working… · 12 turns · 30 tool calls');
+  expect(s).toContain('Final reply: Submitted the figure.');
+  expect(s).not.toContain('|Final reply|');                          // no Final reply section while building
+  await press(r, 'Show the activity');
+  expect(texts(r)).toContain('Running the harness on my figure.');
+  await press(r, 'Round 1');
+  s = texts(r);
+  expect(s).not.toContain('Running the harness on my figure.');      // closed again on another round
+  expect(s).toContain('Judged · 7.9 / 10');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
 test('a long finished run: 60 steps until Show older, clamped until tapped, and no polling', async () => {
   const many = Array.from({length: 130}, (_, i) => ({n: 130 - i, ts: '2026-12-06T22:00:00Z', kind: 'text', text: `Step ${130 - i}. ` + 'x'.repeat(400)}));
   const finished = {...competitor(2, false), current: true, state: 'harness_ok',
@@ -537,6 +562,7 @@ test('a long finished run: 60 steps until Show older, clamped until tapped, and 
   })((globalThis as any).fetch);
   const {default: CompetitorScreen} = require('../src/competitions/CompetitorScreen');
   const r = await mount(<CompetitorScreen projectId="p1" slug="fig" label="P1" title="Fig" rounds={[1, 2]} round={2} />);
+  await press(r, 'Show the activity');
   const rows = () => r.root.findAll(n => typeof n.props.accessibilityLabel === 'string' && n.props.accessibilityLabel.startsWith('Said') && typeof n.props.onPress === 'function');
   const n0 = calls.filter(c => c.endsWith('/rounds/2/P1')).length;
   await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(65000); });
@@ -851,6 +877,36 @@ test('keep going that fails puts the finished state back and says why', async ()
   expect(texts(r)).not.toContain('starting');
   keepGoingAnswer = null;
   spy.mockRestore();
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('the Competitions tab says plainly when the server is older than the app, with a retry', async () => {
+  const {ActiveCompetitions, useActiveCompetitions, activeLine} = require('../src/competitions/ActiveCompetitions');
+  let status = 404;
+  (globalThis as any).fetch = ((real: any) => async (url: string, init: any) => {
+    if (url.replace('http://srv:8140', '').split('?')[0] === '/competitions') {
+      return status === 200
+        ? {ok: true, status: 200, text: async () => JSON.stringify([{...summary, project_id: 'p1'}])}
+        : {ok: false, status, text: async () => JSON.stringify({detail: 'Not Found'})};
+    }
+    return real(url, init);
+  })((globalThis as any).fetch);
+  let line: string | undefined;
+  function Tab() {
+    const data = useActiveCompetitions();
+    line = activeLine(data.list);
+    return <ActiveCompetitions data={data} onOpen={() => {}} />;
+  }
+  const r = await mount(<Tab />);
+  let s = texts(r);
+  expect(s).toContain('This server does not know about competitions yet: it is older than the app.');
+  expect(s).not.toContain('Not Found');
+  expect(line).toBeUndefined();                                      // not "None running"
+  status = 200;
+  await press(r, 'Try again');
+  s = texts(r);
+  expect(s).toContain('Stick figure');
+  expect(s).not.toContain('older than the app');
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
