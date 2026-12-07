@@ -61,7 +61,7 @@ def _gateway_models(gateway: str) -> list[dict]:
 
 def options(gateway: str) -> dict:
     """Competitors: Claude through its CLI (`kind: claude`, the CLI's alias) and every
-    local or role model on the gateway (`kind: gateway`, its id). Judges: Claude only (they
+    local model the gateway lists as served (`kind: gateway`, its id). Judges: Claude only (they
     must read images)."""
     claude = [{"kind": "claude", "model": a, "label": f"Claude {a.capitalize()}"} for a in CLAUDE_ALIASES]
     local = []
@@ -73,7 +73,9 @@ def options(gateway: str) -> dict:
                 for c in claude:
                     if c["model"] == alias and m.get("label"):
                         c["label"] = str(m["label"])
-        elif m.get("kind") == "openai" and mid:
+        # One row per model: a role (swarm, role:fast) reaches a server already on the list
+        # as `local:*`, and a model its machine is not serving cannot compete.
+        elif m.get("kind") == "openai" and mid and m.get("provider") != "role" and not m.get("unavailable"):
             local.append({"kind": "gateway", "model": mid, "label": str(m.get("label") or mid),
                           "context": int(m["context"]) if m.get("context") else None})
     return {"competitors": claude + local, "judges": [{"model": c["model"], "label": c["label"]} for c in claude],

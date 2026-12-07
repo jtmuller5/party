@@ -408,11 +408,14 @@ from party_server import competition_control as cc
 def test_the_options_are_claude_and_the_gateways_local_models(client, project, monkeypatch):
     monkeypatch.setattr(cc, "_gateway_models", lambda g: [
         {"id": "claude:opus", "kind": "cli", "label": "Opus"}, {"id": "gemini:pro", "kind": "cli"},
-        {"id": "local", "kind": "openai", "label": "Local"}, {"id": "role:smart", "kind": "openai"}])
+        {"id": "local", "kind": "openai", "label": "Local"},
+        {"id": "role:smart", "kind": "openai", "provider": "role"},
+        {"id": "local:qwen38", "kind": "openai", "provider": "local", "unavailable": "Not being served"}])
     o = client.get(f"/projects/{project['id']}/competitions-options").json()
     assert {"kind": "claude", "model": "opus", "label": "Opus"} in o["competitors"]
     assert {"kind": "gateway", "model": "local", "label": "Local", "context": None} in o["competitors"]
-    assert {"kind": "gateway", "model": "role:smart", "label": "role:smart", "context": None} in o["competitors"]
+    # A role duplicates a local server, and an unserved model cannot compete.
+    assert not any(x["model"] in ("role:smart", "local:qwen38") for x in o["competitors"])
     assert not any(x["model"] == "gemini:pro" for x in o["competitors"])
     assert [j["model"] for j in o["judges"]] == ["opus", "sonnet", "fable", "haiku"]
     assert o["defaults"]["judge"] == "fable"
