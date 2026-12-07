@@ -574,15 +574,29 @@ def compete_round(c, s, rnd):
         began = time.time()
         bail = out / "BAIL"
         res, session, error, timed_out, bailed = run_agent(argv, env, wt, out / "agent.log", timeout, bail=bail)
-        for _ in range(5):  # a crash (an API error, a reply over the cap) is not the end of a round
+        nudges = 0
+        for _ in range(7):  # a crash, or quitting early with nothing done, is not the end of a round
             left = deadline - time.time()
-            if bailed or not error or timed_out or not session or left < 300:
+            if bailed or timed_out or not session or left < 300:
                 break
-            c.event(rnd, "resumed", label, f"after an error: {res[:160]}")
+            idle = not error and git(wt, "rev-parse", "HEAD") == before and not git(wt, "status", "--porcelain")
+            if error:
+                c.event(rnd, "resumed", label, f"after an error: {res[:160]}")
+                prompt = (f"Your last step failed with: {res[:400]}\nCarry on from where you were. Make "
+                          "smaller changes (small Edit calls, never a whole file at once), then finish as instructed.")
+            elif idle and left > 900 and nudges < 2:
+                # A run that stops with most of its time left and nothing changed (a garbled last
+                # reply, or giving up) wastes the round: send it back to work, twice at most.
+                nudges += 1
+                c.event(rnd, "resumed", label, f"stopped early with nothing changed and {left / 60:.0f} min left: told to keep going")
+                prompt = (f"You stopped with {left / 60:.0f} minutes of this round left and no changes made: "
+                          "nothing is committed on your branch, so your entry would be judged as the starting "
+                          "point. Keep going: make a concrete improvement, run the harness, commit, then finish.")
+            else:
+                break
             resumes += 1
             argv, env = claude_cmd(
-                f"Your last step failed with: {res[:400]}\nCarry on from where you were. Make smaller "
-                "changes (small Edit calls, never a whole file at once), then finish as instructed.",
+                prompt,
                 who["model"], who["kind"], app, wt, add_dirs=[out, c.dir],
                 max_output=who.get("max_output"), resume=session, lean=bool(who.get("lean")), context=who.get("context"),
                 raw_log=raw)
