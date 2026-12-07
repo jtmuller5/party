@@ -309,6 +309,20 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
 - The full competition also has `runner`: `{"alive", "pid", "stopping"}`. A runner is alive
   while `runner.pid` names a live `compete.py run` for this competition, or any such process
   runs (one started by hand).
+- `GET /projects/{id}/competitions/{slug}/rounds/{n}/judging` → a round's judging: `{"round",
+  "active", "done", "judges": [{"name", "model", "started_at", "active_at", "exists", "finished",
+  "turns", "tool_calls", "steps": [latest 3, newest first], "progress": {"seen", "total",
+  "entries": [{"label", "seen", "total"}]}}]}`. A judge's log is
+  `rounds/<n>/judge-<name, lowercased>/judge.log` (stream-json, read as a competitor's is).
+  `progress` counts the evidence images (`rounds/<n>/<label>/evidence/`) its Read calls have
+  opened, per entry; paths may be absolute or relative to the round's folder. `started_at` is
+  the round's `judging` event for that judge, `active_at` the log's modification time.
+  `active` while the status is judging this round and nothing is scored; `done` once an entry
+  is. The full competition carries the current round's as `judging` while its status is
+  `judging` (else `null`).
+- `GET /projects/{id}/competitions/{slug}/rounds/{n}/judge/{name}[?limit=]` → one judge's
+  activity in a competitor round's shape (`kind: "judge"`, `state: waiting|judging|scored`,
+  `activity`), plus `progress`. 404 for a judge the round does not have.
 - `GET /projects/{id}/competitions/{slug}/evidence?path=<path>` → one image (PNG, JPEG,
   WebP, GIF), by its path relative to the competition's folder, as an entry's `evidence`
   lists it, or a `selfcheck/` image. The resolved path (symlinks followed) must stay inside the folder; anything

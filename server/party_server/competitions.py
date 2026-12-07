@@ -338,7 +338,113 @@ def read_competition(project_id: str, slug: str, app: Party = Depends(party)):
         "events": events[-EVENTS_KEPT:],
         "rounds": _rounds(folder, _int(spec.get("round"))),
         "runner": _runner(app, project_id, folder, slug),
+        "judging": _judging(folder, spec, _int(spec.get("round")), events)
+        if str(spec.get("status") or "") == "judging" else None,
         "live": _live(folder, spec, events),
+    }
+
+
+# --- Judging -------------------------------------------------------------------------------
+
+def _judges(folder: str, spec: dict, rnd: int) -> list[dict]:
+    """The round's judges: the spec's, and any `judge-<name>` folder the round has."""
+    out: dict[str, dict] = {}
+    judges = spec.get("judges")
+    for j in judges if isinstance(judges, list) else []:
+        if isinstance(j, dict) and j.get("name"):
+            name = str(j["name"])
+            out[name.lower()] = {"name": name, "model": str(j.get("model") or "")}
+    try:
+        for d in sorted(os.listdir(os.path.join(folder, "rounds", str(rnd)))):
+            if d.startswith("judge-") and d[6:] and d[6:] not in out:
+                out[d[6:]] = {"name": d[6:].capitalize(), "model": ""}
+    except OSError:
+        pass
+    return list(out.values())
+
+
+def _judge_log(folder: str, rnd: int, name: str) -> str:
+    return os.path.join(folder, "rounds", str(rnd), f"judge-{name.lower()}", "judge.log")
+
+
+def _evidence_by_entry(folder: str, rnd: int) -> dict[str, set]:
+    """Each entry's evidence images this round, as real paths."""
+    out: dict[str, set] = {}
+    base = os.path.join(folder, "rounds", str(rnd))
+    try:
+        labels = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for label in labels:
+        ev = os.path.join(base, label, "evidence")
+        if label.startswith("judge-") or not os.path.isdir(ev):
+            continue
+        out[label] = {os.path.realpath(os.path.join(folder, p)) for p in _images(ev, folder)}
+    return out
+
+
+def _progress(folder: str, rnd: int, log: str) -> dict:
+    """How many of each entry's evidence images the judge has opened (a Read call on it)."""
+    base = os.path.join(folder, "rounds", str(rnd))
+    opened = set()
+    for p in competition_logs.reads(log):
+        full = p if os.path.isabs(p) else os.path.join(base, p)   # it works in the round's folder
+        opened.add(os.path.realpath(os.path.expanduser(full)))
+    entries = []
+    for label, imgs in _evidence_by_entry(folder, rnd).items():
+        entries.append({"label": label, "seen": len(imgs & opened), "total": len(imgs)})
+    return {"seen": sum(e["seen"] for e in entries), "total": sum(e["total"] for e in entries), "entries": entries}
+
+
+def _judging(folder: str, spec: dict, rnd: int, events: list[dict]) -> dict:
+    started = {str(e.get("who", "")).lower(): e.get("ts") for e in events
+               if e.get("kind") == "judging" and _int(e.get("round"), -1) == rnd}
+    scored = any(e.get("kind") == "scored" and _int(e.get("round"), -1) == rnd for e in events)
+    judges = []
+    for j in _judges(folder, spec, rnd):
+        log = _judge_log(folder, rnd, j["name"])
+        a = competition_logs.activity(log, 3)
+        judges.append({**j, "started_at": started.get(j["name"].lower()), "active_at": a["updated_at"],
+                       "exists": a["exists"], "finished": a["finished"], "turns": a["turns"],
+                       "tool_calls": a["tool_calls"], "steps": a["steps"],
+                       "progress": _progress(folder, rnd, log) if a["exists"] else
+                       {"seen": 0, "total": 0, "entries": []}})
+    status = str(spec.get("status") or "")
+    return {"round": rnd, "active": status == "judging" and rnd == _int(spec.get("round")) and not scored,
+            "done": scored, "judges": judges}
+
+
+@router.get("/projects/{project_id}/competitions/{slug}/rounds/{rnd}/judging")
+def read_judging(project_id: str, slug: str, rnd: int, app: Party = Depends(party)):
+    """A round's judging: each judge, when it started, whether its log is moving, how many of
+    each entry's evidence images it has opened, and its latest three steps."""
+    folder = _folder(app, project_id, slug)
+    return _judging(folder, _spec(folder), rnd, _events(folder, keep=5000))
+
+
+@router.get("/projects/{project_id}/competitions/{slug}/rounds/{rnd}/judge/{name}")
+def read_judge(project_id: str, slug: str, rnd: int, name: str, limit: int = 150, app: Party = Depends(party)):
+    """One judge's activity in a round, in a competitor round's shape (the app shows both on
+    one page), with its evidence progress."""
+    folder = _folder(app, project_id, slug)
+    spec = _spec(folder)
+    if not SLUG.match(name or "") or ".." in name:
+        raise HTTPException(404, "no such judge")
+    j = next((x for x in _judges(folder, spec, rnd) if x["name"].lower() == name.lower()), None)
+    if j is None:
+        raise HTTPException(404, "no such judge")
+    log = _judge_log(folder, rnd, j["name"])
+    a = competition_logs.activity(log, limit)
+    events = _events(folder, keep=5000)
+    scored = any(e.get("kind") == "scored" and _int(e.get("round"), -1) == rnd for e in events)
+    started = next((e.get("ts") for e in events if e.get("kind") == "judging" and _int(e.get("round"), -1) == rnd
+                    and str(e.get("who", "")).lower() == j["name"].lower()), None)
+    return {
+        "round": rnd, "label": j["name"], "model": j["model"], "kind": "judge",
+        "current": rnd == _int(spec.get("round")), "status": _summary("", folder, spec, None)["status"],
+        "state": "scored" if scored else "judging" if started else "waiting", "since": started,
+        "sha": None, "score": None, "dq": False, "activity": a, "selfcheck": [], "evidence": [],
+        "verdict": None, "submission": "", "progress": _progress(folder, rnd, log) if a["exists"] else None,
     }
 
 

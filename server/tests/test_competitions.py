@@ -528,3 +528,73 @@ def test_each_step_has_a_stable_number(client, project, env):
     ns = [s["n"] for s in after]
     assert ns == sorted(ns, reverse=True) and len(set(ns)) == len(ns)
     assert {s["n"]: s["text"] for s in first}.items() <= {s["n"]: s["text"] for s in after}.items()
+
+
+# --- Judging, live -----------------------------------------------------------------------
+
+def _judge_log_lines(d, finished=False) -> str:
+    ev = d / "rounds" / "2"
+    lines = [
+        _line(type="assistant", timestamp="2026-12-06T22:10:00Z", message={"id": "j1", "content": [
+            {"type": "text", "text": "Scoring the entries blind."},
+            {"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": str(ev / "P1" / "evidence" / "front.png")}}]}),
+        _line(type="user", timestamp="2026-12-06T22:10:01Z", message={"content": [
+            {"type": "tool_result", "tool_use_id": "r1", "content": [{"type": "image"}]}]}),
+        # Relative to the round's folder, where the judge works; and the same image again.
+        _line(type="assistant", timestamp="2026-12-06T22:11:00Z", message={"id": "j2", "content": [
+            {"type": "tool_use", "id": "r2", "name": "Read", "input": {"file_path": "P2/evidence/front.png"}},
+            {"type": "tool_use", "id": "r3", "name": "Read", "input": {"file_path": str(ev / "P1" / "evidence" / "front.png")}},
+            {"type": "tool_use", "id": "r4", "name": "Read", "input": {"file_path": str(ev / "P1" / "submission.md")}}]}),
+    ]
+    if finished:
+        lines.append(_line(type="result", subtype="success", result="{}", written_at="2026-12-06T22:20:00Z"))
+    return "".join(lines)
+
+
+def _judging_sample(env, status="judging"):
+    d = _with_sample(env)
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    spec["status"] = status
+    (d / "competition.yaml").write_text(_yaml.safe_dump(spec))
+    with open(d / "events.jsonl", "a") as f:
+        f.write(json.dumps({"ts": "2026-12-06T22:09:00Z", "round": 2, "kind": "judging", "who": "Judge", "text": "scoring entries"}) + "\n")
+    jd = d / "rounds" / "2" / "judge-judge"
+    jd.mkdir(parents=True)
+    (jd / "judge.log").write_text(_judge_log_lines(d))
+    return d
+
+
+def test_judging_shows_each_judges_progress_through_the_evidence(client, project, env):
+    d = _judging_sample(env)
+    url = f"/projects/{project['id']}/competitions/sample"
+    j = client.get(f"{url}/rounds/2/judging").json()
+    assert j["round"] == 2 and j["active"] and not j["done"]
+    [judge] = j["judges"]
+    assert (judge["name"], judge["model"], judge["started_at"]) == ("Judge", "judge", "2026-12-06T22:09:00Z")
+    assert judge["exists"] and not judge["finished"] and judge["active_at"]
+    pr = judge["progress"]
+    assert {e["label"]: (e["seen"], e["total"]) for e in pr["entries"]} == {"P1": (1, 2), "P2": (1, 1)}
+    assert (pr["seen"], pr["total"]) == (2, 3)
+    assert [s["kind"] for s in judge["steps"]] == ["tool", "tool", "tool"]   # its latest three
+    # The board carries it while judging.
+    assert client.get(url).json()["judging"]["judges"][0]["progress"]["seen"] == 2
+    # A judge's own feed, in a competitor round's shape.
+    f = client.get(f"{url}/rounds/2/judge/judge").json()
+    assert (f["label"], f["kind"], f["state"]) == ("Judge", "judge", "judging")
+    assert f["activity"]["tool_calls"] == 4 and f["progress"]["seen"] == 2
+    assert client.get(f"{url}/rounds/2/judge/nobody").status_code == 404
+
+
+def test_after_judging_the_round_is_done_and_the_board_drops_the_panel(client, project, env):
+    d = _judging_sample(env, status="running")
+    (d / "rounds" / "2" / "judge-judge" / "judge.log").write_text(_judge_log_lines(d, finished=True))
+    with open(d / "events.jsonl", "a") as f:
+        f.write(json.dumps({"ts": "2026-12-06T22:21:00Z", "round": 2, "kind": "scored", "who": "P1", "text": "8.60"}) + "\n")
+    url = f"/projects/{project['id']}/competitions/sample"
+    j = client.get(f"{url}/rounds/2/judging").json()
+    assert j["done"] and not j["active"] and j["judges"][0]["finished"]
+    assert client.get(url).json()["judging"] is None
+    assert client.get(f"{url}/rounds/2/judge/Judge").json()["state"] == "scored"
+    # A round with no judging yet: the spec's judge, nothing read.
+    j1 = client.get(f"{url}/rounds/1/judging").json()
+    assert [(x["name"], x["exists"], x["progress"]["total"]) for x in j1["judges"]] == [("Judge", False, 0)]

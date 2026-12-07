@@ -24,8 +24,9 @@ STEPS_KEPT = 300
 TEXT_MAX = 600
 RESULT_MAX = 240
 SUMMARY_MAX = 200
-FIRST_READ_MAX = 24 * 1024 * 1024   # a first look reads at most this much from the end
-CHUNK_MAX = 24 * 1024 * 1024        # and any one poll at most this much new
+FIRST_READ_MAX = 256 * 1024 * 1024  # a first look reads at most this much from the end
+CHUNK_MAX = 16 * 1024 * 1024        # read in pieces this big, until caught up
+READS_KEPT = 20000
 LOGS_CACHED = 64
 
 _lock = threading.Lock()
@@ -78,6 +79,7 @@ class _Log:
         self.finished = False
         self.model = ""
         self.seq = 0   # each step's number, in the order read: a stable key for the app
+        self.reads: set = set()   # every file a Read call opened (a judge's evidence progress)
 
     def feed(self, o: dict) -> None:
         kind = o.get("type")
@@ -119,6 +121,9 @@ class _Log:
             elif kind == "assistant" and t == "tool_use":
                 name = str(b.get("name") or "tool")
                 self.tool_calls += 1
+                inp = b.get("input")
+                if name == "Read" and isinstance(inp, dict) and inp.get("file_path") and len(self.reads) < READS_KEPT:
+                    self.reads.add(str(inp["file_path"]))
                 if b.get("id"):
                     self.tools[str(b["id"])] = name
                     if len(self.tools) > 2000:
@@ -168,29 +173,48 @@ def _read_new(log: _Log, path: str, size: int) -> None:
     log.offset = start + last + 1
 
 
+def _update(path: str):
+    """The log's state, caught up with the file: (_Log, stat) or (None, None) when missing."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None, None
+    log = _cache.get(path)
+    if log is None or log.ino != st.st_ino or st.st_size < log.offset:
+        log = _Log(st.st_ino)
+        _cache[path] = log
+        while len(_cache) > LOGS_CACHED:
+            _cache.pop(next(iter(_cache)))
+    # In pieces, so a first look at a big log (a judge's runs to tens of MB) is read whole.
+    while st.st_size > log.offset:
+        before = log.offset
+        try:
+            _read_new(log, path, st.st_size)
+        except OSError:
+            break
+        if log.offset == before:
+            break   # a half-written last line: the rest next time
+    return log, st
+
+
 def activity(path: str, limit: int = 150) -> dict:
     """The log's steps (newest first, at most `limit`), counts and times. A missing log is
     `exists: false` with nothing in it."""
     limit = max(1, min(limit, STEPS_KEPT))
-    try:
-        st = os.stat(path)
-    except OSError:
-        return {"exists": False, "steps": [], "turns": 0, "tool_calls": 0, "last_step_at": None,
-                "updated_at": None, "finished": False, "size": 0, "partial": False}
     with _lock:
-        log = _cache.get(path)
-        if log is None or log.ino != st.st_ino or st.st_size < log.offset:
-            log = _Log(st.st_ino)
-            _cache[path] = log
-            while len(_cache) > LOGS_CACHED:
-                _cache.pop(next(iter(_cache)))
-        if st.st_size > log.offset:
-            try:
-                _read_new(log, path, st.st_size)
-            except OSError:
-                pass
+        log, st = _update(path)
+        if log is None:
+            return {"exists": False, "steps": [], "turns": 0, "tool_calls": 0, "last_step_at": None,
+                    "updated_at": None, "finished": False, "size": 0, "partial": False}
         steps = list(log.steps)[-limit:]
         steps.reverse()
         return {"exists": True, "steps": steps, "turns": log.turn_count, "tool_calls": log.tool_calls,
                 "last_step_at": log.last_step_at, "updated_at": st.st_mtime, "finished": log.finished,
                 "size": st.st_size, "partial": log.partial}
+
+
+def reads(path: str) -> set:
+    """Every file the log's Read calls opened, so far."""
+    with _lock:
+        log, _ = _update(path)
+        return set(log.reads) if log else set()
