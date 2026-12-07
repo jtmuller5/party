@@ -338,3 +338,111 @@ def test_archive_backfills_a_competition_without_saved_prompts(mod, repo, tmp_pa
     assert not (root / "rounds" / "1" / "P1" / "selfcheck").exists()
     assert mod.traces.archive(c, c.spec(), c.board()) == root       # again: same place, nothing new
     assert len((root / "manifest.jsonl").read_text().splitlines()) == 2
+
+
+# --- Rolling rounds: each competitor at its own pace ------------------------------------------
+
+FAKE_ROLLING = r'''
+import json, os, re, subprocess, sys, time
+prompt = sys.argv[sys.argv.index("-p") + 1]
+if "blind judge" in prompt:
+    main = prompt.split("## Reference entries")[0]
+    entries = re.findall(r"^- (P\d+): folder \S*/rounds/(\d+)/P\d+", main, re.M)
+    time.sleep(float(os.environ.get("JUDGE_SLEEP", "0")))
+    scores = json.loads(os.environ.get("SCORES", "{}"))
+    v = {"entries": [{"label": l, "dq": False, "dq_reasons": [], "summary": "ok", "nudges": [],
+                      "axes": {"Quality": {"score": scores.get(f"{l}:{n}", scores.get(l, 6)), "why": "ok"}}} for l, n in entries]}
+    print(json.dumps({"type": "result", "result": json.dumps(v), "session_id": "j"}), flush=True)
+else:
+    label = re.search(r"You are competitor (P\d+)", prompt).group(1)
+    time.sleep(float(json.loads(os.environ.get("BUILD_SLEEP", "{}")).get(label, 0)))
+    open(f"{label}.txt", "a").write(f"{time.time()}\n")
+    subprocess.run(["git", "add", "-A"], check=True)
+    subprocess.run(["git", "commit", "-qm", f"{label} work"], check=True)
+    print(json.dumps({"type": "result", "result": f"{label} done", "session_id": label}), flush=True)
+'''
+
+
+def _rolling(mod, repo, tmp_path, monkeypatch, roster=("P1", "P2"), max_rounds=3, target=9, **env):
+    import os
+    import sys
+    fake = tmp_path / "claude_rolling.py"
+    fake.write_text(FAKE_ROLLING)
+    monkeypatch.setattr(mod, "claude_cmd", lambda prompt, model, kind, app, cwd, **kw: ([sys.executable, str(fake), "-p", prompt], dict(os.environ)))
+    monkeypatch.setenv("COMPETE_MIN_FREE_GB", "0")
+    monkeypatch.setenv("PARTY_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(mod, "HARNESS_LOCK", tmp_path / "harness.lock")
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    c = mod.Comp(str(repo), "roll")
+    c.dir.mkdir(parents=True)
+    (c.dir / "brief.md").write_text("# Brief\n")
+    (c.dir / "rubric.md").write_text("| Quality | 10 | good |\n")
+    s = {"title": "Roll", "status": "ready", "round": 0, "max_rounds": max_rounds, "target": target, "base": "main",
+         "timeout_min": 5, "rolling": True, "harness": "mkdir -p {out} && echo ok > {out}/shot.txt",
+         "roster": [{"label": l, "kind": "claude", "model": "opus"} for l in roster],
+         "judges": [{"name": "J", "model": "opus"}]}
+    (c.dir / "competition.yaml").write_text(yaml.safe_dump(s))
+    return c
+
+
+def _hist(c):
+    return c.board().get("history", [])
+
+
+def test_rolling_lets_the_fast_competitor_run_ahead(mod, repo, tmp_path, monkeypatch):
+    c = _rolling(mod, repo, tmp_path, monkeypatch, BUILD_SLEEP=json.dumps({"P2": 3}))
+    mod.cmd_run(c)
+    hist = _hist(c)
+    order = [(h["label"], h["round"]) for h in hist]
+    # P1 had all three of its rounds judged before the slow P2 had its second.
+    assert order.index(("P1", 3)) < order.index(("P2", 2))
+    assert sorted(order) == [("P1", 1), ("P1", 2), ("P1", 3), ("P2", 1), ("P2", 2), ("P2", 3)]
+    assert all(h.get("ts") for h in hist)
+    board = c.board()
+    assert board["rolling"] is True and {e["label"]: e["round"] for e in board["entries"]} == {"P1": 3, "P2": 3}
+    assert c.spec()["status"] == "done"
+    # Each competitor's round N lives in rounds/<N>/<label>/, as before.
+    assert (c.dir / "rounds" / "3" / "P1" / "judge.json").exists() and (c.dir / "rounds" / "3" / "P2" / "harness.log").exists()
+    # The judges saw the others' latest entries as reference, not to score.
+    prompts = sorted((c.dir / "rounds" / "batches").glob("*/judge-j/prompt.md"))
+    assert any("Reference entries (already judged; for calibration only, do NOT score them)" in p.read_text() for p in prompts)
+
+
+def test_rolling_judges_waiting_entries_together(mod, repo, tmp_path, monkeypatch):
+    c = _rolling(mod, repo, tmp_path, monkeypatch, roster=("P1", "P2", "P3"), max_rounds=2, JUDGE_SLEEP="1.5")
+    mod.cmd_run(c)
+    sizes = [len(json.loads(p.read_text())["entries"]) for p in (c.dir / "rounds" / "batches").glob("*/batch.json")]
+    assert max(sizes) >= 2 and sum(sizes) == 6 and max(sizes) <= 3
+    assert all(json.loads(p.read_text())["done"] for p in (c.dir / "rounds" / "batches").glob("*/batch.json"))
+
+
+def test_rolling_stops_new_builds_once_the_target_is_reached(mod, repo, tmp_path, monkeypatch):
+    c = _rolling(mod, repo, tmp_path, monkeypatch, max_rounds=5, SCORES=json.dumps({"P1:2": 9.5}),
+                 BUILD_SLEEP=json.dumps({"P2": 2}))
+    mod.cmd_run(c)
+    spec = c.spec()
+    assert (spec["status"], spec["winner"]) == ("done", "P1")
+    hist = _hist(c)
+    assert max(h["round"] for h in hist if h["label"] == "P1") == 2        # P1 stopped at the winning entry
+    p2 = [h for h in hist if h["label"] == "P2"]
+    assert 1 <= len(p2) < 5                                                 # P2's build in progress finished and was judged
+    events = [json.loads(l) for l in (c.dir / "events.jsonl").read_text().splitlines()]
+    assert any(e["kind"] == "winner" and e["who"] == "P1" for e in events)
+
+
+def test_rolling_restarts_where_each_competitor_was(mod, repo, tmp_path, monkeypatch):
+    c = _rolling(mod, repo, tmp_path, monkeypatch, max_rounds=2)
+    # Before the "restart": P1 judged in round 1 and built round 2 (harness done), P2 nothing yet.
+    wt = c.ensure_worktree("P1", "main")
+    sh(wt, "commit", "-q", "--allow-empty", "-m", "p1 r1")
+    c.write_board({"rolling": True, "round": 1, "entries": [{"label": "P1", "score": 6.0, "dq": False, "round": 1, "model": "opus", "kind": "claude"}],
+                   "history": [{"round": 1, "label": "P1", "score": 6.0, "dq": False, "model": "opus", "kind": "claude", "ts": "2026-12-07T00:00:00Z"}]})
+    r2 = c.dir / "rounds" / "2" / "P1"
+    (r2 / "evidence").mkdir(parents=True)
+    (r2 / "agent.log").write_text("built before the restart\n")
+    (r2 / "harness.log").write_text("$ x\nexit 0\n")
+    mod.cmd_run(c)
+    assert (r2 / "agent.log").read_text() == "built before the restart\n"   # reused, not rebuilt
+    order = sorted((h["label"], h["round"]) for h in _hist(c))
+    assert order == [("P1", 1), ("P1", 2), ("P2", 1), ("P2", 2)]

@@ -1123,3 +1123,58 @@ def test_traces_download_as_a_link_that_needs_no_token(env, project):
     assert c.post(url, json={"round": 9}).status_code == 404
     assert bare.get("/downloads/" + "x" * 32 + ".zip").status_code == 404
     assert bare.get("/downloads/short.zip").status_code == 401                # not a link's shape: the token is needed
+
+
+# --- Rolling rounds in Party -----------------------------------------------------------------------
+
+def _rolling_fixture(env):
+    d = _comps(env) / "roll"
+    (d / "rounds" / "batches" / "2").mkdir(parents=True)
+    (d / "competition.yaml").write_text(_yaml.safe_dump({"title": "Roll", "status": "running", "rolling": True, "round": 3,
+        "max_rounds": 5, "target": 9, "judges": [{"name": "Fable", "model": "fable"}],
+        "roster": [{"label": "P1", "kind": "claude", "model": "opus"}, {"label": "P2", "kind": "gateway", "model": "local"}]}))
+    hist = [("P1", 1, 7.0, "2026-12-07T01:00:00Z"), ("P2", 1, 6.0, "2026-12-07T01:00:00Z"),
+            ("P1", 2, 8.0, "2026-12-07T01:30:00Z"), ("P1", 3, 5.0, "2026-12-07T02:00:00Z")]
+    (d / "leaderboard.json").write_text(json.dumps({"rolling": True, "round": 3, "entries": [], "history": [
+        {"label": l, "round": r, "score": sc, "dq": False, "model": "opus" if l == "P1" else "local",
+         "kind": "claude" if l == "P1" else "gateway", "ts": ts} for l, r, sc, ts in hist]}))
+    ev = [{"round": 3, "kind": "start", "who": "P1", "text": "building"}, {"round": 3, "kind": "submitted", "who": "P1", "text": "abc"},
+          {"round": 3, "kind": "harness", "who": "P1", "text": "exit 0"},
+          {"round": 2, "kind": "start", "who": "P2", "text": "building"}]
+    (d / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in ev))
+    (d / "rounds" / "batches" / "2" / "batch.json").write_text(json.dumps({"entries": [{"label": "P1", "round": 3}], "started": "2026-12-07T01:59:00Z", "done": False}))
+    ev3 = d / "rounds" / "3" / "P1" / "evidence"
+    ev3.mkdir(parents=True)
+    (ev3 / "a.png").write_bytes(b"\x89PNG")
+    (ev3 / "b.png").write_bytes(b"\x89PNG")
+    jd = d / "rounds" / "batches" / "2" / "judge-fable"
+    jd.mkdir()
+    (jd / "judge.log").write_text(json.dumps({"type": "assistant", "timestamp": "2026-12-07T02:00:00Z", "message": {"id": "m", "content": [
+        {"type": "tool_use", "id": "t", "name": "Read", "input": {"file_path": str(ev3 / "a.png")}}]}}) + "\n")
+    return d
+
+
+def test_a_rolling_competition_shows_each_competitors_own_round(client, project, env):
+    _rolling_fixture(env)
+    c = client.get(f"/projects/{project['id']}/competitions/roll").json()
+    assert c["rolling"] is True and c["judged"] == {"P1": 3, "P2": 1}
+    live = {x["label"]: x for x in c["live"]}
+    assert (live["P1"]["round"], live["P1"]["state"]) == (3, "judging")          # in the open batch
+    assert (live["P2"]["round"], live["P2"]["state"]) == (2, "building")
+    j = c["judging"]
+    assert j["rolling"] and j["entries"] == [{"label": "P1", "round": 3}]
+    assert j["judges"][0]["progress"] == {"seen": 1, "total": 2, "entries": [{"label": "P1", "seen": 1, "total": 2}]}
+
+
+def test_rolling_beat_compares_with_the_others_latest_at_the_time(client, project, env):
+    _rolling_fixture(env)
+    m = {x["key"]: x for x in client.get("/competitions/models?slug=roll").json()["models"]}
+    # P1: r1 (7) vs P2's 6 → beat; r2 (8) vs P2's latest (6) → beat; r3 (5) vs 6 → lost. P2's r1 vs P1's r1: lost.
+    assert m["claude/opus"]["beat"] == round(2 / 3, 4) and m["gateway/local"]["beat"] == 0.0
+
+
+def test_rolling_is_a_setting(client, project, env):
+    slug = _create(client, project, rolling=True).json()["slug"]
+    assert _yaml.safe_load((_comps(env) / slug / "competition.yaml").read_text())["rolling"] is True
+    got = client.patch(f"/projects/{project['id']}/competitions/{slug}", json={"rolling": False}).json()
+    assert got["rolling"] is False and "rolling rounds off" in got["changes"]

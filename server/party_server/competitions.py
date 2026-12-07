@@ -200,7 +200,19 @@ def _summary(slug: str, folder: str, spec: dict, board: Optional[dict]) -> dict:
                 "score": _score(top), "dq": bool(top.get("dq"))} if top else None,
         "updated": _updated(folder, spec, board),
         "setup_chat": str(spec["setup_chat"]) if spec.get("setup_chat") else None,
+        # Rolling rounds (each competitor at its own pace): how many entries each has had judged.
+        "rolling": bool(spec.get("rolling")),
+        "judged": _judged_counts(board) if spec.get("rolling") else None,
     }
+
+
+def _judged_counts(board: Optional[dict]) -> dict:
+    out: dict[str, int] = {}
+    for h in (board or {}).get("history", []):
+        label = str(h.get("label") or "")
+        if label:
+            out[label] = max(out.get(label, 0), _int(h.get("round")))
+    return out
 
 
 # --- The round in progress ------------------------------------------------------------
@@ -275,13 +287,24 @@ def _live(folder: str, spec: dict, events: list[dict]) -> list[dict]:
             m = re.search(r"round (\d+)", str(e.get("text") or ""))
             if m:
                 joined_at[str(e.get("who", ""))] = int(m.group(1))
+    rolling = bool(spec.get("rolling"))
+    batch = _active_batch(folder) if rolling else None
+    in_batch = {str(e.get("label")) for e in (batch[1].get("entries") or [])} if batch else set()
     out = []
     for r in _roster(spec):
         if not r["joined"] and r["label"] in joined_at:
             r = {**r, "joined": joined_at[r["label"]]}
+        if rolling:
+            # Each competitor's own round: the latest it has an event in.
+            own = [_int(e.get("round")) for e in events if str(e.get("who")) == r["label"]
+                   and e.get("kind") in ("start", "submitted", "harness", "scored", "bailed")]
+            rnd = max(own) if own else 1
         base = os.path.join(folder, "rounds", str(rnd), r["label"])
         selfcheck = os.path.join(base, "selfcheck")
-        out.append({**r, **_state_of(events, rnd, r["label"]), "round": rnd,
+        state = _state_of(events, rnd, r["label"])
+        if rolling and r["label"] in in_batch and state["state"] != "scored":
+            state["state"] = "judging"
+        out.append({**r, **state, "round": rnd,
                     "active_at": _mtime(os.path.join(base, "agent.log")),
                     "selfchecks": len(_images(selfcheck, folder)) if os.path.isdir(selfcheck) else 0})
     return out
@@ -378,8 +401,9 @@ def read_competition(project_id: str, slug: str, app: Party = Depends(party)):
         "events": events[-EVENTS_KEPT:],
         "rounds": _rounds(folder, _int(spec.get("round"))),
         "runner": _runner(app, project_id, folder, slug),
-        "judging": _judging(folder, spec, _int(spec.get("round")), events)
-        if str(spec.get("status") or "") == "judging" else None,
+        "judging": (_rolling_judging(folder, spec) if spec.get("rolling") and str(spec.get("status")) == "running"
+                    else _judging(folder, spec, _int(spec.get("round")), events)
+                    if str(spec.get("status") or "") == "judging" else None),
         "live": _live(folder, spec, events),
     }
 
@@ -434,6 +458,50 @@ def _progress(folder: str, rnd: int, log: str) -> dict:
     for label, imgs in _evidence_by_entry(folder, rnd).items():
         entries.append({"label": label, "seen": len(imgs & opened), "total": len(imgs)})
     return {"seen": sum(e["seen"] for e in entries), "total": sum(e["total"] for e in entries), "entries": entries}
+
+
+def _active_batch(folder: str) -> Optional[tuple[str, dict]]:
+    """Rolling rounds: the judging batch under way (rounds/batches/<n>/, batch.json not done)."""
+    root = os.path.join(folder, "rounds", "batches")
+    try:
+        nums = sorted((int(n) for n in os.listdir(root) if n.isdigit()), reverse=True)
+    except OSError:
+        return None
+    for n in nums[:3]:
+        path = os.path.join(root, str(n))
+        try:
+            with open(os.path.join(path, "batch.json")) as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(meta, dict) and not meta.get("done"):
+            return path, meta
+    return None
+
+
+def _rolling_judging(folder: str, spec: dict) -> Optional[dict]:
+    """The rolling batch being judged now: its entries (label and own round), each judge's
+    progress through their evidence, its latest steps."""
+    hit = _active_batch(folder)
+    if not hit:
+        return None
+    bdir, meta = hit
+    entries = [{"label": str(e.get("label")), "round": _int(e.get("round"))} for e in meta.get("entries") or []]
+    judges = []
+    for j in _judges(folder, spec, 0) or [{"name": "Judge", "model": ""}]:
+        log = os.path.join(bdir, f"judge-{j['name'].lower()}", "judge.log")
+        a = competition_logs.activity(log, 3)
+        opened = {os.path.realpath(p if os.path.isabs(p) else os.path.join(bdir, p)) for p in competition_logs.reads(log)}
+        prog = []
+        for e in entries:
+            ev = os.path.join(folder, "rounds", str(e["round"]), e["label"], "evidence")
+            imgs = {os.path.realpath(os.path.join(folder, p)) for p in _images(ev, folder)} if os.path.isdir(ev) else set()
+            prog.append({"label": e["label"], "seen": len(imgs & opened), "total": len(imgs)})
+        judges.append({**j, "started_at": meta.get("started"), "active_at": a["updated_at"], "exists": a["exists"],
+                       "finished": a["finished"], "turns": a["turns"], "tool_calls": a["tool_calls"], "steps": a["steps"],
+                       "progress": {"seen": sum(x["seen"] for x in prog), "total": sum(x["total"] for x in prog), "entries": prog}})
+    return {"round": max([e["round"] for e in entries] or [0]), "active": True, "done": False, "rolling": True,
+            "entries": entries, "judges": judges}
 
 
 def _judging(folder: str, spec: dict, rnd: int, events: list[dict]) -> dict:

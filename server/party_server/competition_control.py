@@ -129,6 +129,7 @@ class CompetitionIn(BaseModel):
     minutes: int = 60
     best_ball: bool = False
     auto_start: bool = True
+    rolling: bool = False
 
 
 def slugify(title: str) -> str:
@@ -219,6 +220,8 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
         spec["best_ball"] = True
     if body.auto_start:
         spec["auto_start"] = True
+    if body.rolling:
+        spec["rolling"] = True
     _write_yaml(folder, spec)
     with open(os.path.join(folder, "brief.md"), "w", encoding="utf-8") as f:
         f.write(f"# {title}\n\n## What to build (draft, to be finished during setup)\n\n{build or '(not given)'}\n")
@@ -652,6 +655,7 @@ def configure(project_id: str, slug: str, label: str, body: CompetitorPatch, app
 
 class SettingsPatch(BaseModel):
     best_ball: Optional[bool] = None
+    rolling: Optional[bool] = None
     timeout_min: Optional[int] = None
     target: Optional[float] = None
     max_rounds: Optional[int] = None
@@ -692,10 +696,18 @@ def settings(project_id: str, slug: str, body: SettingsPatch, app: Party = Depen
                 spec["best_ball"] = True
             else:
                 spec.pop("best_ball", None)
+        if body.rolling is not None and bool(spec.get("rolling")) != body.rolling:
+            # The runner reads it when it starts: a running competition changes at its next start.
+            changes.append("rolling rounds on" if body.rolling else "rolling rounds off")
+            if body.rolling:
+                spec["rolling"] = True
+            else:
+                spec.pop("rolling", None)
         if changes:
             _write_yaml(folder, spec)
             _event(folder, comp._int(spec.get("round")), "settings", "you", f"{'; '.join(changes)} from round {next_round(spec)}")
-    return {"competition": fresh(app, project_id, slug), "changes": changes, "best_ball": bool(spec.get("best_ball")), "timeout_min": spec.get("timeout_min"),
+    return {"competition": fresh(app, project_id, slug), "changes": changes, "best_ball": bool(spec.get("best_ball")),
+            "rolling": bool(spec.get("rolling")), "timeout_min": spec.get("timeout_min"),
             "target": spec.get("target"), "max_rounds": spec.get("max_rounds")}
 
 

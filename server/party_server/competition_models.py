@@ -7,7 +7,10 @@ through the `config` events ("model local → claude:sonnet from round 4"). A mo
 `<kind>/<model>`: claude/opus, codex/luna, antigravity/pro, gateway/local:qwen.
 
 BEAT % is the main number: in each round, the share of the other entries it outscored
-(a tie counts half; a DQ scores 0), averaged over its rounds. It does not depend on how a
+(a tie counts half; a DQ scores 0), averaged over its rounds. In a ROLLING competition
+(each competitor at its own pace, so round numbers are per competitor) an entry is compared
+with every other competitor's latest entry judged up to the same moment (its `ts`), and its
+rank is among those. It does not depend on how a
 rubric spreads its scores, which the average score does. Rank, wins (rounds ranked first;
 competitions won), DQ rate, and improvement (rounds where it beat its own previous round in
 that competition) come with it.
@@ -127,6 +130,7 @@ def entries(app: Party, project: str = "", slug: str = "", since: float = 0.0) -
                     "score": 0.0 if h.get("dq") else float(comp._num(h.get("score")) or 0.0), "dq": bool(h.get("dq")),
                     "ended": ended or None, "minutes": minutes,
                     "tokens": tokens,
+                    "rolling": bool(spec.get("rolling")), "ts": comp._iso_seconds(str(h.get("ts") or "")) or None,
                     "won_competition": str(spec.get("status")) == "done" and str(spec.get("winner") or "") == label
                     and rnd == max(comp._int(x.get("round")) for x in board["history"] if str(x.get("label")) == label),
                 })
@@ -134,11 +138,31 @@ def entries(app: Party, project: str = "", slug: str = "", since: float = 0.0) -
     return out
 
 
+def _compare(r: dict, others: list[dict]) -> None:
+    r["entries"] = len(others) + 1
+    r["rank"] = 1 + sum(1 for o in others if o["score"] > r["score"])
+    r["beat"] = (sum(1.0 if r["score"] > o["score"] else 0.5 if r["score"] == o["score"] else 0.0 for o in others)
+                 / len(others)) if others else None
+
+
 def _rank(rows: list[dict]) -> None:
-    """Each entry's rank, beat share and improvement within its competition's round."""
+    """Each entry's rank, beat share and improvement within its competition's round (rolling:
+    against the others' latest entries judged up to the same moment)."""
     rounds: dict[tuple, list[dict]] = defaultdict(list)
+    rolling: dict[tuple, list[dict]] = defaultdict(list)
     for r in rows:
-        rounds[(r["project_id"], r["slug"], r["round"])].append(r)
+        if r.get("rolling") and r.get("ts"):
+            rolling[(r["project_id"], r["slug"])].append(r)
+        else:
+            rounds[(r["project_id"], r["slug"], r["round"])].append(r)
+    for comp_rows in rolling.values():
+        for r in comp_rows:
+            latest: dict[str, dict] = {}
+            for o in comp_rows:
+                if o["label"] != r["label"] and o["ts"] <= r["ts"]:
+                    if o["label"] not in latest or o["ts"] >= latest[o["label"]]["ts"]:
+                        latest[o["label"]] = o
+            _compare(r, list(latest.values()))
     for group in rounds.values():
         for r in group:
             others = [o for o in group if o is not r]

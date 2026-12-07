@@ -21,6 +21,7 @@ import tempfile
 import sys
 import threading
 import time
+import types
 import urllib.request
 
 import yaml
@@ -346,7 +347,9 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
         parts.append(best_ball_note(bb, label))
     bd = Board(c.dir)
     cli = f"python3 {pathlib.Path(__file__).resolve().parent / 'board.py'} {c.dir}"
-    seen = bd.render(bd.visible_before(rnd))
+    # Rolling, rounds are per competitor: a build sees every post moderated before it starts.
+    seen = bd.render([p for p in bd.posts() if p["status"] in ("visible", "rewritten")] if s.get("rolling")
+                     else bd.visible_before(rnd))
     parts.append(
         "\n## Findings board\nEvery competitor and the judge share this board. Post what you LEARN "
         "about the problem, never your solution: facts about the data, the harness or the "
@@ -379,18 +382,21 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
     return "\n".join(parts)
 
 
-def judge_board(c, rnd):
+def judge_board(c, rnd, rolling=False):
     bd = Board(c.dir)
     pending = [p for p in bd.posts() if p["status"] == "pending"]
     ids = {p["id"]: p for p in bd.posts()}
-    claims = [x for x in bd.credits() if x["kind"] == "used" and x["round"] == rnd and x["post"] in ids]
+    confirmed = {(x["post"], x["by"]) for x in bd.credits() if x["kind"] == "confirmed"}
+    claims = [x for x in bd.credits() if x["kind"] == "used" and x["post"] in ids
+              and ((x["post"], x["by"]) not in confirmed if rolling else x["round"] == rnd)]
     out = ["\n## Findings board\nCompetitors share findings about the problem on a board; a post "
            "must never give away a solution (code, or a description of the poster's approach)."]
     if pending:
         out.append("Moderate these new posts: keep, rewrite (keep the fact, drop any solution "
                    "detail) or remove (no value, or a solution):\n"
                    + "\n".join(f"- [{p['id']}] {p['kind']} by {p['author']}: {p['text']}" for p in pending))
-    readable = [p for p in bd.visible_before(rnd) if not p["author"].startswith("judge")]
+    shown = [p for p in bd.posts() if p["status"] in ("visible", "rewritten")] if rolling else bd.visible_before(rnd)
+    readable = [p for p in shown if not p["author"].startswith("judge")]
     if readable:
         out.append("Competitors could read these posts this round. Crediting a rival costs a "
                    "competitor points, so do not wait for claims: for each entry, find the posts "
@@ -407,8 +413,14 @@ def judge_board(c, rnd):
     return "\n".join(out)
 
 
-def judge_prompt(c, s, judge, rnd, entries):
+def judge_prompt(c, s, judge, rnd, entries, reference=None):
     axes = "\n".join(f"- {e['label']}: folder {e['dir']}" for e in entries)
+    if reference:
+        axes += ("\n\n## Reference entries (already judged; for calibration only, do NOT score them)\n"
+                 "Score the entries above against the rubric. These are the other competitors' latest judged "
+                 "entries, with the scores they got, so your scale stays the same across time:\n"
+                 + "\n".join(f"- {r['label']}: folder {r['dir']}, scored {r['score']:.1f}{' (DQ)' if r.get('dq') else ''}"
+                             for r in reference))
     return f"""You are {judge['name']}, a blind judge in round {rnd} of a competition. Focus: {judge.get('focus', 'everything')}.
 
 ## Brief
@@ -424,7 +436,7 @@ empty evidence folder means the harness failed, which is a DQ).
 {axes}
 
 {("## Feedback from the person running this competition" + chr(10) + feedback(c, ("judge", "all")) + chr(10) + "Weigh it in your scoring." + chr(10)) if feedback(c, ("judge", "all")) else ""}
-{judge_board(c, rnd)}
+{judge_board(c, rnd, bool(s.get('rolling')))}
 
 Check every DQ gate first. Open and look at EVERY image in every evidence folder before
 scoring (use the Read tool on each PNG). Score each rubric axis 0-10 with concrete
@@ -539,113 +551,105 @@ def best_ball_note(bb, label):
             "Improve on it: fix what the judges' nudges say, and take it further than the others will.")
 
 
-def compete_round(c, s, rnd):
+def build_entry(c, s, rnd, i, who, bb, timeout):
+    """One competitor's build for round `rnd` in rounds/<rnd>/<label>/: its agent run (resumed after
+    an error, nudged back to work if it quits early with nothing done), the commit, the diff and
+    the harness. A build that already has its harness.log (before a restart) is reused."""
     rdir = c.dir / "rounds" / str(rnd)
-    # A benched competitor sits this round out; its earlier rounds stay on the board.
-    roster = [w for w in s["roster"] if not w.get("benched")]
-    if not roster:
-        raise RuntimeError("every competitor is benched: bring one back")
-    bb = best_ball(c, s, rnd, roster)
-    timeout = int(s.get("timeout_min", 60)) * 60
-
-    def one(i, who):
-        label = who["label"]
-        out = rdir / label
-        (out / "evidence").mkdir(parents=True, exist_ok=True)
-        wt = c.ensure_worktree(label, s.get("base", "main"))
-        done = out / "harness.log"
-        if done.exists():  # built and tested before a restart: reuse it
-            ok = done.read_text().splitlines()[1:2] == ["exit 0"]
-            return {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
-                    "branch": c.branch(label), "sha": git(wt, "rev-parse", "--short", "HEAD"), "harness_ok": ok}
-        before = git(wt, "rev-parse", "HEAD")
-        wait_for_memory(c, rnd, label, "building", s.get("min_free_gb"))
-        c.event(rnd, "start", label, f"{who['kind']}:{who['model']} building")
-        app = f"compete-{c.slug}-{label.lower()}"
-        prompt = competitor_prompt(c, s, label, rnd, wt, out, who, bb)
-        (out / "prompt.md").write_text(prompt)
-        raw = out / "agent.raw.log" if who["kind"] in AGENT_KINDS else None
-        argv, env = claude_cmd(prompt, who["model"], who["kind"],
-                               app, wt, add_dirs=[out, c.dir], max_output=who.get("max_output"), lean=bool(who.get("lean")), context=who.get("context"),
-                               raw_log=raw)
-        rec = traces.run_record(who["kind"], who["model"], argv, env, prompt, timeout, who)
-        resumes = 0
-        deadline = time.time() + timeout
-        began = time.time()
-        bail = out / "BAIL"
-        res, session, error, timed_out, bailed = run_agent(argv, env, wt, out / "agent.log", timeout, bail=bail)
-        nudges = 0
-        for _ in range(7):  # a crash, or quitting early with nothing done, is not the end of a round
-            left = deadline - time.time()
-            if bailed or timed_out or not session or left < 300:
-                break
-            idle = not error and git(wt, "rev-parse", "HEAD") == before and not git(wt, "status", "--porcelain")
-            if error:
-                c.event(rnd, "resumed", label, f"after an error: {res[:160]}")
-                prompt = (f"Your last step failed with: {res[:400]}\nCarry on from where you were. Make "
-                          "smaller changes (small Edit calls, never a whole file at once), then finish as instructed.")
-            elif idle and left > 900 and nudges < 2:
-                # A run that stops with most of its time left and nothing changed (a garbled last
-                # reply, or giving up) wastes the round: send it back to work, twice at most.
-                nudges += 1
-                c.event(rnd, "resumed", label, f"stopped early with nothing changed and {left / 60:.0f} min left: told to keep going")
-                prompt = (f"You stopped with {left / 60:.0f} minutes of this round left and no changes made: "
-                          "nothing is committed on your branch, so your entry would be judged as the starting "
-                          "point. Keep going: make a concrete improvement, run the harness, commit, then finish.")
-            else:
-                break
-            resumes += 1
-            argv, env = claude_cmd(
-                prompt,
-                who["model"], who["kind"], app, wt, add_dirs=[out, c.dir],
-                max_output=who.get("max_output"), resume=session, lean=bool(who.get("lean")), context=who.get("context"),
-                raw_log=raw)
-            res, session, error, timed_out, bailed = run_agent(argv, env, wt, out / "agent.log", left, append=True, bail=bail)
-        traces.finish_record(rec, out, out / "agent.log",
-                             "bailed" if bailed else "timed_out" if timed_out else "error" if error else "finished",
-                             resumes, session)
-        if bailed:
-            c.event(rnd, "bailed", label, f"stopped by the owner after {max(1, round((time.time() - began) / 60))} min")
-        if git(wt, "status", "--porcelain"):
-            git(wt, "add", "-A")
-            git(wt, "commit", "-qm", f"compete {c.slug} {label}: round {rnd} (uncommitted work)")
-        if bailed and not res:
-            res = "(the build was stopped before a final reply: judge the branch as it stands)"
-        (out / "submission.md").write_text(res or "(no submission: the agent produced no final reply)")
-        sha = git(wt, "rev-parse", "--short", "HEAD")
-        (out / "diff.patch").write_text(git(wt, "diff", f"{s.get('base', 'main')}...HEAD"))
-        c.event(rnd, "submitted", label, f"{sha}" + (" (no new commits)" if git(wt, "rev-parse", "HEAD") == before else ""))
-        port = 18700 + rnd * 10 + i
-        cmd = s["harness"].format(worktree=wt, out=out / "evidence", port=port)
-        wait_for_memory(c, rnd, label, "its harness",
-                        s.get("min_free_gb"))
-        h = run_harness(cmd, c.project, lock=s.get("harness_lock", True))
-        (out / "harness.log").write_text(f"$ {cmd}\nexit {h.returncode}\n{h.stdout}\n{h.stderr}")
-        c.event(rnd, "harness", label, f"exit {h.returncode}")
+    label = who["label"]
+    out = rdir / label
+    (out / "evidence").mkdir(parents=True, exist_ok=True)
+    wt = c.ensure_worktree(label, s.get("base", "main"))
+    done = out / "harness.log"
+    if done.exists():  # built and tested before a restart: reuse it
+        ok = done.read_text().splitlines()[1:2] == ["exit 0"]
         return {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
-                "branch": c.branch(label), "sha": sha, "harness_ok": h.returncode == 0}
+                "branch": c.branch(label), "sha": git(wt, "rev-parse", "--short", "HEAD"), "harness_ok": ok}
+    before = git(wt, "rev-parse", "HEAD")
+    wait_for_memory(c, rnd, label, "building", s.get("min_free_gb"))
+    c.event(rnd, "start", label, f"{who['kind']}:{who['model']} building")
+    app = f"compete-{c.slug}-{label.lower()}"
+    prompt = competitor_prompt(c, s, label, rnd, wt, out, who, bb)
+    (out / "prompt.md").write_text(prompt)
+    raw = out / "agent.raw.log" if who["kind"] in AGENT_KINDS else None
+    argv, env = claude_cmd(prompt, who["model"], who["kind"],
+                           app, wt, add_dirs=[out, c.dir], max_output=who.get("max_output"), lean=bool(who.get("lean")), context=who.get("context"),
+                           raw_log=raw)
+    rec = traces.run_record(who["kind"], who["model"], argv, env, prompt, timeout, who)
+    resumes = 0
+    deadline = time.time() + timeout
+    began = time.time()
+    bail = out / "BAIL"
+    res, session, error, timed_out, bailed = run_agent(argv, env, wt, out / "agent.log", timeout, bail=bail)
+    nudges = 0
+    for _ in range(7):  # a crash, or quitting early with nothing done, is not the end of a round
+        left = deadline - time.time()
+        if bailed or timed_out or not session or left < 300:
+            break
+        idle = not error and git(wt, "rev-parse", "HEAD") == before and not git(wt, "status", "--porcelain")
+        if error:
+            c.event(rnd, "resumed", label, f"after an error: {res[:160]}")
+            prompt = (f"Your last step failed with: {res[:400]}\nCarry on from where you were. Make "
+                      "smaller changes (small Edit calls, never a whole file at once), then finish as instructed.")
+        elif idle and left > 900 and nudges < 2:
+            # A run that stops with most of its time left and nothing changed (a garbled last
+            # reply, or giving up) wastes the round: send it back to work, twice at most.
+            nudges += 1
+            c.event(rnd, "resumed", label, f"stopped early with nothing changed and {left / 60:.0f} min left: told to keep going")
+            prompt = (f"You stopped with {left / 60:.0f} minutes of this round left and no changes made: "
+                      "nothing is committed on your branch, so your entry would be judged as the starting "
+                      "point. Keep going: make a concrete improvement, run the harness, commit, then finish.")
+        else:
+            break
+        resumes += 1
+        argv, env = claude_cmd(
+            prompt,
+            who["model"], who["kind"], app, wt, add_dirs=[out, c.dir],
+            max_output=who.get("max_output"), resume=session, lean=bool(who.get("lean")), context=who.get("context"),
+            raw_log=raw)
+        res, session, error, timed_out, bailed = run_agent(argv, env, wt, out / "agent.log", left, append=True, bail=bail)
+    traces.finish_record(rec, out, out / "agent.log",
+                         "bailed" if bailed else "timed_out" if timed_out else "error" if error else "finished",
+                         resumes, session)
+    if bailed:
+        c.event(rnd, "bailed", label, f"stopped by the owner after {max(1, round((time.time() - began) / 60))} min")
+    if git(wt, "status", "--porcelain"):
+        git(wt, "add", "-A")
+        git(wt, "commit", "-qm", f"compete {c.slug} {label}: round {rnd} (uncommitted work)")
+    if bailed and not res:
+        res = "(the build was stopped before a final reply: judge the branch as it stands)"
+    (out / "submission.md").write_text(res or "(no submission: the agent produced no final reply)")
+    sha = git(wt, "rev-parse", "--short", "HEAD")
+    (out / "diff.patch").write_text(git(wt, "diff", f"{s.get('base', 'main')}...HEAD"))
+    c.event(rnd, "submitted", label, f"{sha}" + (" (no new commits)" if git(wt, "rev-parse", "HEAD") == before else ""))
+    port = 18700 + rnd * 10 + i
+    cmd = s["harness"].format(worktree=wt, out=out / "evidence", port=port)
+    wait_for_memory(c, rnd, label, "its harness",
+                    s.get("min_free_gb"))
+    h = run_harness(cmd, c.project, lock=s.get("harness_lock", True))
+    (out / "harness.log").write_text(f"$ {cmd}\nexit {h.returncode}\n{h.stdout}\n{h.stderr}")
+    c.event(rnd, "harness", label, f"exit {h.returncode}")
+    return {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
+            "branch": c.branch(label), "sha": sha, "harness_ok": h.returncode == 0}
 
-    with cf.ThreadPoolExecutor(len(roster)) as ex:
-        entries = list(ex.map(lambda a: one(*a), enumerate(roster)))
-    if c.stopped():
-        return None
 
-    c.save(status="judging")
-    # Blind: judges see labels and folders only, in a shuffled-but-stable order.
-    blind = sorted(entries, key=lambda e: hash((c.slug, rnd, e["label"])) % 997)
+def run_judges(c, s, rnd, entries, jroot, reference=None, what=None):
+    """Every judge scores `entries` (blind: labels and folders), its prompt, log and run record
+    in jroot/judge-<name>/. With `reference` (rolling rounds), already-judged entries are shown
+    for calibration and not re-scored. Returns the verdicts; raises when no judge answered."""
     verdicts = []
     for j in s["judges"]:
-        c.event(rnd, "judging", j["name"], "scoring entries")
-        jdir = rdir / f"judge-{j['name'].lower()}"
-        jdir.mkdir(exist_ok=True)
-        jprompt = judge_prompt(c, s, j, rnd, blind)
+        c.event(rnd, "judging", j["name"], what or "scoring entries")
+        jdir = jroot / f"judge-{j['name'].lower()}"
+        jdir.mkdir(parents=True, exist_ok=True)
+        jprompt = judge_prompt(c, s, j, rnd, entries, reference)
         (jdir / "prompt.md").write_text(jprompt)
         argv, env = claude_cmd(jprompt, j["model"], "claude", "", c.project,
-                               add_dirs=[rdir], tools=["Read", "Glob", "Grep", "Bash(ls:*)", "Bash(cat:*)"])
+                               add_dirs=[c.dir / "rounds"], tools=["Read", "Glob", "Grep", "Bash(ls:*)", "Bash(cat:*)"])
         jrec = traces.run_record("claude", j["model"], argv, env, jprompt, 3600)
         for attempt in range(2):
             jrec["attempts"] = attempt + 1
-            res = run_agent(argv, env, rdir, jdir / "judge.log", 3600)[0]
+            res = run_agent(argv, env, jroot, jdir / "judge.log", 3600)[0]
             traces.finish_record(jrec, jdir, jdir / "judge.log", "finished" if res else "error")
             try:
                 verdicts.append(dict(parse_json(res), _judge=j["name"]))
@@ -654,7 +658,12 @@ def compete_round(c, s, rnd):
                 c.event(rnd, "error", j["name"], f"unreadable verdict ({e}), retrying")
     if not verdicts:
         raise RuntimeError("no judge returned a verdict")
+    return verdicts
 
+
+def score_entries(c, s, entries, verdicts, rnd, board):
+    """The verdicts as scored rows (one per entry, its judge.json written), after the board's
+    moderation, confirmed uses and open problems. `board` is the leaderboard before."""
     bd = Board(c.dir)
     bd.moderate([d for v in verdicts for d in (v.get("moderation") or [])])
     done = {(x["post"], x["by"]) for x in bd.credits() if x["kind"] == "confirmed"}
@@ -672,7 +681,6 @@ def compete_round(c, s, rnd):
     with_board = bool(bd.posts())
     contrib = bd.contribution([e["label"] for e in entries])
     weights = rubric_weights(c)
-    board = c.board()
     prev = {e["label"]: e["score"] for e in board.get("entries", [])}
     rows = []
     for e in entries:
@@ -710,6 +718,32 @@ def compete_round(c, s, rnd):
                      "nudges": [n for x in vs for n in x.get("nudges", [])],
                      "branch": e["branch"], "sha": e["sha"], "evidence": ev})
         (pathlib.Path(e["dir"]) / "judge.json").write_text(json.dumps(rows[-1], indent=1))
+    return rows
+
+
+def compete_round(c, s, rnd):
+    rdir = c.dir / "rounds" / str(rnd)
+    # A benched competitor sits this round out; its earlier rounds stay on the board.
+    roster = [w for w in s["roster"] if not w.get("benched")]
+    if not roster:
+        raise RuntimeError("every competitor is benched: bring one back")
+    bb = best_ball(c, s, rnd, roster)
+    timeout = int(s.get("timeout_min", 60)) * 60
+
+    def one(i, who):
+        return build_entry(c, s, rnd, i, who, bb, timeout)
+
+    with cf.ThreadPoolExecutor(len(roster)) as ex:
+        entries = list(ex.map(lambda a: one(*a), enumerate(roster)))
+    if c.stopped():
+        return None
+
+    c.save(status="judging")
+    # Blind: judges see labels and folders only, in a shuffled-but-stable order.
+    blind = sorted(entries, key=lambda e: hash((c.slug, rnd, e["label"])) % 997)
+    verdicts = run_judges(c, s, rnd, blind, rdir)
+    board = c.board()
+    rows = score_entries(c, s, entries, verdicts, rnd, board)
     rows.sort(key=lambda r: -r["score"])
     # Which model produced each round's score: a competitor's model can change between rounds.
     hist = board.get("history", []) + [{"round": rnd, "label": r["label"], "score": r["score"], "dq": r["dq"],
@@ -730,6 +764,17 @@ def cmd_run(c):
     s = c.spec()
     (c.dir / "STOP").unlink(missing_ok=True)
     c.save(status="running", started=s.get("started") or now())
+    if s.get("rolling"):
+        # Each competitor at its own pace (rolling.py).
+        import rolling
+        try:
+            # This module's functions as `cm` (a namespace over its globals: loaded by path or not).
+            rolling.run(sys.modules.get(__name__) or types.SimpleNamespace(**globals()), c)
+        except Exception as e:
+            c.save(status="failed")
+            c.event(c.spec().get("round", 0), "error", "compete", repr(e))
+            raise
+        return
     rnd = int(s.get("round") or 0)
     start = rnd if rnd and int(c.board().get("round") or 0) < rnd else rnd + 1
     try:
