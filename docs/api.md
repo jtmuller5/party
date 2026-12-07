@@ -235,7 +235,7 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
             "error": false, "sub": false}]}
 ```
 
-  `n` numbers the steps in the order read (a stable key). A `tool` step's text is a summary of its input (the command's first line, the file, the
+  `n` numbers the steps in the order read (a stable key). A `raw` step is a log line that is not JSON (a CLI's own output), shown as it is. A `tool` step's text is a summary of its input (the command's first line, the file, the
   pattern); a `result` is the tool's output, cut short; `final` is the run's last reply.
   Thinking and system lines are left out, and so is a half-written last line. Only what was
   appended since the last call is read; a log too big for one read is read from near its end
@@ -285,13 +285,19 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   theirs (older lines carry a name in `by`), folded in order: `likes` is 0 or 1. Liking twice
   adds nothing. 404 for an unknown post.
 - `GET /projects/{id}/competitions-options` → `{"competitors": [{"kind": "claude", "model":
-  "opus", "label"}, {"kind": "gateway", "model": "local", "label"}], "judges": [{"model",
+  "opus", "label", "group": "Claude"}, {"kind": "codex", "model": "sol", "label", "group":
+  "Codex"}, {"kind": "antigravity", "model": "pro", "label", "group": "Gemini"}, {"kind":
+  "gateway", "model": "local", "label", "group": "Local"}], "judges": [{"model",
   "label"}], "defaults": {"judge": "fable", "rounds": 3, "target": 9.0, "minutes": 60}}`:
   what a new competition can use. Claude runs through its CLI (`kind: claude`, the CLI's
   alias: opus, sonnet, fable, haiku); every local or role model on the server's gateway runs
   through it (`kind: gateway`, the gateway's id). Judges are Claude only.
 - `POST /projects/{id}/competitions` `{"title", "build", "judge_by", "competitors": [{"kind",
-  "model"}] (2–4), "judge", "rounds", "target", "minutes", "best_ball"?}` → `{"slug", "setup_chat"}`.
+  "model"}] (2–8), "judge", "rounds", "target", "minutes", "best_ball"?, "auto_start"? (default
+  true)}` → `{"slug", "setup_chat"}`. With `auto_start`, the server starts the runner itself when
+  the competition's status goes to `ready` (it looks at startup and every 15 s; event
+  `autostart`). Competitor kinds: `claude`, `codex` and `antigravity` (other vendors' agent CLIs,
+  on their own logins), and `gateway`; see the compete skill's SKILL.md.
   Scaffolds `.party/competitions/<slug>/` (as `compete.py init` does) with the spec filled in
   and `status: setup`, writes `build` and `judge_by` into `brief.md` and `rubric.md` as
   drafts, and starts a chat in the project that finishes the setup with the compete skill

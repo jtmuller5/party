@@ -42,8 +42,9 @@ from .state import Party, party
 router = APIRouter()
 
 RUNNER = Path(__file__).resolve().parents[2] / "skills" / "compete" / "compete.py"
+AGENT_KINDS = ("codex", "antigravity")
 CLAUDE_ALIASES = ("opus", "sonnet", "fable", "haiku")
-LABELS = ("P1", "P2", "P3", "P4")
+LABELS = tuple(f"P{i}" for i in range(1, 9))
 
 
 # --- Which models can compete and judge -----------------------------------------------
@@ -59,11 +60,22 @@ def _gateway_models(gateway: str) -> list[dict]:
         return []
 
 
+# Other vendors' agent CLIs the runner drives (skills/compete/agents.py): the gateway's ids
+# for them, and the families each CLI knows when no gateway lists them.
+AGENT_PREFIXES = {"codex:": "codex", "gemini:": "antigravity", "agy:": "antigravity"}
+AGENT_DEFAULTS = {"codex": ("codex", ("sol", "astra", "terra", "luna"), "GPT {} · Codex"),
+                  "antigravity": ("agy", ("pro", "flash"), "Gemini {} · Antigravity")}
+GROUPS = {"claude": "Claude", "codex": "Codex", "antigravity": "Gemini", "gateway": "Local"}
+
+
 def options(gateway: str) -> dict:
-    """Competitors: Claude through its CLI (`kind: claude`, the CLI's alias) and every
-    local model the gateway lists as served (`kind: gateway`, its id). Judges: Claude only (they
-    must read images)."""
-    claude = [{"kind": "claude", "model": a, "label": f"Claude {a.capitalize()}"} for a in CLAUDE_ALIASES]
+    """Competitors, grouped by provider as the gateway lists them: Claude through its CLI
+    (`kind: claude`, the CLI's alias), OpenAI's Codex CLI (`kind: codex`, a family such as
+    `sol`), Google's Antigravity CLI (`kind: antigravity`, `pro` or `flash`), each on its own
+    plan login, and every local model the gateway lists as served (`kind: gateway`, its id).
+    Judges: Claude only (they must read images)."""
+    claude = [{"kind": "claude", "model": a, "label": f"Claude {a.capitalize()}", "group": "Claude"} for a in CLAUDE_ALIASES]
+    agents: list[dict] = []
     local = []
     for m in _gateway_models(gateway):
         mid = str(m.get("id") or "")
@@ -75,10 +87,21 @@ def options(gateway: str) -> dict:
                         c["label"] = str(m["label"])
         # One row per model: a role (swarm, role:fast) reaches a server already on the list
         # as `local:*`, and a model its machine is not serving cannot compete.
+        elif m.get("kind") == "cli" and any(mid.startswith(p) for p in AGENT_PREFIXES):
+            prefix = next(p for p in AGENT_PREFIXES if mid.startswith(p))
+            kind = AGENT_PREFIXES[prefix]
+            family = mid[len(prefix):]
+            if family and not any(a["kind"] == kind and a["model"] == family for a in agents):
+                agents.append({"kind": kind, "model": family, "label": str(m.get("label") or mid), "group": GROUPS[kind]})
         elif m.get("kind") == "openai" and mid and m.get("provider") != "role" and not m.get("unavailable"):
             local.append({"kind": "gateway", "model": mid, "label": str(m.get("label") or mid),
-                          "context": int(m["context"]) if m.get("context") else None})
-    return {"competitors": claude + local, "judges": [{"model": c["model"], "label": c["label"]} for c in claude],
+                          "context": int(m["context"]) if m.get("context") else None, "group": "Local"})
+    # No gateway to list them: the CLIs this machine has, at their usual families.
+    for kind, (binary, families, label) in AGENT_DEFAULTS.items():
+        if not any(a["kind"] == kind for a in agents) and shutil.which(binary):
+            agents += [{"kind": kind, "model": f, "label": label.format(f.capitalize()), "group": GROUPS[kind]} for f in families]
+    agents.sort(key=lambda a: (a["kind"] != "codex", 0))
+    return {"competitors": claude + agents + local, "judges": [{"model": c["model"], "label": c["label"]} for c in claude],
             "defaults": {"judge": "fable", "rounds": 3, "target": 9.0, "minutes": 60}}
 
 
@@ -105,6 +128,7 @@ class CompetitionIn(BaseModel):
     target: float = 9.0
     minutes: int = 60
     best_ball: bool = False
+    auto_start: bool = True
 
 
 def slugify(title: str) -> str:
@@ -141,7 +165,8 @@ def setup_prompt(slug: str, skill: str) -> str:
         "4. Set `harness:` (with {worktree}, {out} and {port} as needed) and `status: ready` in"
         " competition.yaml. Edit it with a YAML library, never sed.",
         "",
-        "Do not start the competition. When it is set up, tell me it is ready to start (it starts from Party).",
+        "Do not start the competition yourself. When everything is ready, set status: ready; the competition"
+        " starts on its own (if auto_start is off, it waits for Start in Party). Then tell me it is ready.",
     ])
 
 
@@ -152,8 +177,8 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
     title = body.title.strip()
     if not title:
         raise HTTPException(400, "give it a title")
-    if not 2 <= len(body.competitors) <= 4:
-        raise HTTPException(400, "pick 2 to 4 competitors")
+    if not 2 <= len(body.competitors) <= len(LABELS):
+        raise HTTPException(400, f"pick 2 to {len(LABELS)} competitors")
     allowed = {(c["kind"], c["model"]) for c in options(app.config.gateway)["competitors"]}
     roster = []
     for label, c in zip(LABELS, body.competitors):
@@ -161,8 +186,10 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
             raise HTTPException(400, f"{c.model} is not a Claude model")
         if c.kind == "gateway" and (c.kind, c.model) not in allowed:
             raise HTTPException(400, f"{c.model} is not on the gateway's list")
-        if c.kind not in ("claude", "gateway"):
-            raise HTTPException(400, "kind must be claude or gateway")
+        if c.kind in AGENT_KINDS and (c.kind, c.model) not in allowed:
+            raise HTTPException(400, f"{c.kind}:{c.model} is not offered here")
+        if c.kind not in ("claude", "gateway", *AGENT_KINDS):
+            raise HTTPException(400, "kind must be claude, codex, antigravity or gateway")
         roster.append({"label": label, "kind": c.kind, "model": c.model})
     if body.judge not in CLAUDE_ALIASES:
         raise HTTPException(400, "the judge must be a Claude model")
@@ -190,6 +217,8 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
     }
     if body.best_ball:
         spec["best_ball"] = True
+    if body.auto_start:
+        spec["auto_start"] = True
     _write_yaml(folder, spec)
     with open(os.path.join(folder, "brief.md"), "w", encoding="utf-8") as f:
         f.write(f"# {title}\n\n## What to build (draft, to be finished during setup)\n\n{build or '(not given)'}\n")
@@ -289,6 +318,13 @@ def _env(app: Party) -> dict:
 
 @router.post("/projects/{project_id}/competitions/{slug}/start")
 def start(project_id: str, slug: str, app: Party = Depends(party)):
+    got = start_runner(app, project_id, slug)
+    return {**got, "competition": fresh(app, project_id, slug)}
+
+
+def start_runner(app: Party, project_id: str, slug: str) -> dict:
+    """Start the competition's runner (the Start button, and auto-start). Raises
+    HTTPException(409) when it cannot start."""
     project_path = comp._project_path(app, project_id)
     folder = comp._folder(app, project_id, slug)
     spec = comp._spec(folder)
@@ -338,7 +374,7 @@ def start(project_id: str, slug: str, app: Party = Depends(party)):
     finally:
         log.close()
     Path(folder, "runner.pid").write_text(f"{proc.pid}\n")
-    return {"started": True, "pid": proc.pid, "scope": unit, "note": note, "competition": fresh(app, project_id, slug)}
+    return {"started": True, "pid": proc.pid, "scope": unit, "note": note}
 
 
 @router.post("/projects/{project_id}/competitions/{slug}/stop")
@@ -468,6 +504,12 @@ def _choice(model: str, gateway: str) -> dict:
     alias = m.split(":", 1)[1] if m.startswith("claude:") else m
     if alias in CLAUDE_ALIASES:
         return {"kind": "claude", "model": alias}
+    for prefix, kind in AGENT_PREFIXES.items():
+        if m.startswith(prefix):
+            family = m[len(prefix):]
+            if any(o["kind"] == kind and o["model"] == family for o in options(gateway)["competitors"]):
+                return {"kind": kind, "model": family}
+            raise HTTPException(400, f"{m} is not offered here")
     for g in _gateway_models(gateway):
         if g.get("kind") == "openai" and g.get("id") == m:
             out = {"kind": "gateway", "model": m}
@@ -533,7 +575,10 @@ class CompetitorPatch(BaseModel):
 
 
 def _name(entry: dict) -> str:
-    return entry["model"] if entry.get("kind") == "gateway" else f"claude:{entry['model']}"
+    kind = entry.get("kind")
+    if kind == "gateway":
+        return entry["model"]
+    return f"{'gemini' if kind == 'antigravity' else kind or 'claude'}:{entry['model']}"
 
 
 @router.patch("/projects/{project_id}/competitions/{slug}/roster/{label}")
@@ -558,7 +603,7 @@ def configure(project_id: str, slug: str, label: str, body: CompetitorPatch, app
                 for k in ("kind", "model", "context", "max_output"):
                     hit.pop(k, None)
                 hit.update(got)
-                if got["kind"] == "claude":
+                if got["kind"] != "gateway":
                     hit.pop("lean", None)
                 changes.append(f"model {_name(before) if before.get('model') else '?'} → {_name(hit)}")
         if hit.get("kind") == "gateway":
@@ -805,3 +850,65 @@ def bail(project_id: str, slug: str, rnd: int, label: str, app: Party = Depends(
     pids = builds(project_path, slug, label)
     threading.Thread(target=_bail_later, args=(folder, project_path, slug, rnd, label, st["since"]), daemon=True).start()
     return {"bailing": label, "round": rnd, "builds": pids}
+
+
+# --- Auto-start: a competition starts on its own once its setup is done -------------------------
+
+AUTO_START_EVERY = 15.0
+
+
+def auto_start_once(app: Party) -> list[str]:
+    """Start every competition that is `ready` with `auto_start: true` and has no live runner
+    (its setup just finished, or the server restarted in between). Returns what it started."""
+    from .projects import all_projects
+    started = []
+    with app.conn() as conn:
+        projects = all_projects(conn, archived=False)
+    for p in projects:
+        root = comp._root(p["path"])
+        try:
+            slugs = sorted(os.listdir(root))
+        except OSError:
+            continue
+        for slug in slugs:
+            folder = os.path.join(root, slug)
+            if not comp.SLUG.match(slug) or not os.path.isdir(folder):
+                continue
+            spec = comp._spec(folder)
+            if spec.get("status") != "ready" or not spec.get("auto_start"):
+                continue
+            if runner_pid(p["path"], folder, slug):
+                continue
+            try:
+                start_runner(app, p["id"], slug)
+            except HTTPException:
+                continue  # no harness yet, or the like: next pass
+            _event(folder, 0, "autostart", "party", "started automatically after setup")
+            started.append(f"{p['id']}/{slug}")
+    return started
+
+
+class AutoStarter:
+    """Looks for competitions to auto-start: once at startup, then every AUTO_START_EVERY s."""
+
+    def __init__(self, app: Party, every: float = AUTO_START_EVERY):
+        self.app, self.every = app, every
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    def start(self) -> None:
+        if self.every <= 0:
+            return
+        self._thread = threading.Thread(target=self._loop, name="competition-autostart", daemon=True)
+        self._thread.start()
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                auto_start_once(self.app)
+            except Exception:  # noqa: BLE001 -- a bad folder must not end the loop
+                pass
+            self._stop.wait(self.every)
+
+    def shutdown(self) -> None:
+        self._stop.set()

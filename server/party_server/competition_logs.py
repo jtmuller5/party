@@ -9,7 +9,8 @@ end, and its counts say so (`partial`).
 
 A STEP is one of: `text` (the agent's own words), `tool` (a tool call: its name and a
 short summary of the input: the command, the file, the pattern), `result` (a tool's
-output, shortened) and `final` (the run's `result` line: its reply, or why it ended).
+output, shortened), `final` (the run's `result` line: its reply, or why it ended) and
+`raw` (a line that is not JSON, shown as it is).
 Thinking and the system's own lines are left out.
 """
 from __future__ import annotations
@@ -134,6 +135,10 @@ class _Log:
                 self._add(ts, {"kind": "result", "tool": name, "text": _short(_result_text(b.get("content")), RESULT_MAX),
                                "error": bool(b.get("is_error")), "sub": sub})
 
+    def raw(self, text: str) -> None:
+        if text.strip():
+            self._add(None, {"kind": "raw", "text": _short(text, RESULT_MAX)})
+
     def _add(self, ts: Any, step: dict) -> None:
         if ts:
             self.last_step_at = str(ts)
@@ -167,6 +172,10 @@ def _read_new(log: _Log, path: str, size: int) -> None:
         try:
             o = json.loads(line)
         except ValueError:
+            # Not JSON: a CLI's own output (another vendor's agent, a crash, the runner's
+            # notes). Shown as it is, rather than lost; a cut-off JSON line is skipped.
+            if not line.startswith(b"{"):
+                log.raw(line.decode("utf-8", errors="replace"))
             continue
         if isinstance(o, dict):
             log.feed(o)

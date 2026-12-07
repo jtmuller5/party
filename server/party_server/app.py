@@ -28,8 +28,12 @@ def create_app(config: Config) -> FastAPI:
         app_state.requests.start()
         todo_watcher = todos.Watcher(app_state)
         todo_watcher.start()
+        # Competitions that finished their setup start on their own (off with scan_interval 0, as in tests).
+        autostart = competition_control.AutoStarter(app_state, every=competition_control.AUTO_START_EVERY if config.scan_interval else 0)
+        autostart.start()
         xp.backfill_in_background(app_state)
         yield
+        autostart.shutdown()
         todo_watcher.shutdown()
         app_state.requests.shutdown()
         app_state.scanner.shutdown()

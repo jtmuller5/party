@@ -210,11 +210,12 @@ def test_a_competitors_round_reads_its_log_as_steps(client, project, env):
         ("final", "", "Submitted."),
         ("result", "Bash", "exit 1"),
         ("tool", "Bash", "python3 shoot.py"),
+        ("raw", "", "this line is not json"),                          # not JSON: shown as it is
         ("result", "Read", "<html>xxxxxxxxxxxxxxxxxxxxxxxx"),
         ("tool", "Read", "viewer/index.html"),
         ("text", "", "Reading the viewer first."),
     ]
-    assert a["steps"][1]["error"] is True and len(a["steps"][3]["text"]) <= 240
+    assert a["steps"][1]["error"] is True and len(a["steps"][4]["text"]) <= 240
     assert r["evidence"] == ["rounds/2/P1/evidence/front.png", "rounds/2/P1/evidence/side.png"]
     assert client.get(f"/projects/{project['id']}/competitions/sample/rounds/2/P1?limit=2").json()["activity"]["steps"][0]["kind"] == "final"
 
@@ -414,8 +415,9 @@ def test_the_options_are_claude_and_the_gateways_local_models(client, project, m
         {"id": "role:smart", "kind": "openai", "provider": "role"},
         {"id": "local:qwen38", "kind": "openai", "provider": "local", "unavailable": "Not being served"}])
     o = client.get(f"/projects/{project['id']}/competitions-options").json()
-    assert {"kind": "claude", "model": "opus", "label": "Opus"} in o["competitors"]
-    assert {"kind": "gateway", "model": "local", "label": "Local", "context": None} in o["competitors"]
+    assert {"kind": "claude", "model": "opus", "label": "Opus", "group": "Claude"} in o["competitors"]
+    assert {"kind": "gateway", "model": "local", "label": "Local", "context": None, "group": "Local"} in o["competitors"]
+    assert {"kind": "antigravity", "model": "pro", "label": "gemini:pro", "group": "Gemini"} in o["competitors"]
     # A role duplicates a local server, and an unserved model cannot compete.
     assert not any(x["model"] in ("role:smart", "local:qwen38") for x in o["competitors"])
     assert not any(x["model"] == "gemini:pro" for x in o["competitors"])
@@ -918,6 +920,79 @@ def test_a_started_runner_lives_outside_the_servers_cgroup(client, project, env,
         assert f"/{r['scope']}.scope" in cg                                     # its own scope
         assert Path(f"/proc/{os.getpid()}/cgroup").read_text() != cg            # not the server's
         assert client.get(f"/projects/{project['id']}/competitions/{slug}").json()["runner"]["alive"] is True
+    finally:
+        os.kill(pid, 9)
+        try:
+            os.waitpid(pid, 0)
+        except ChildProcessError:
+            pass
+
+
+# --- Other vendors' agent CLIs, more competitors, auto-start ------------------------------------
+
+GW_WITH_AGENTS = [
+    {"id": "claude:opus", "kind": "cli", "label": "Opus (latest)"},
+    {"id": "codex:sol", "kind": "cli", "label": "GPT Sol · Codex", "provider": "codex"},
+    {"id": "codex:luna", "kind": "cli", "label": "GPT Luna · Codex", "provider": "codex"},
+    {"id": "gemini:pro", "kind": "cli", "label": "Gemini Pro · Antigravity", "provider": "antigravity"},
+    {"id": "local", "kind": "openai", "label": "Local", "provider": "local"},
+]
+
+
+def test_the_picker_offers_codex_and_gemini_grouped_by_provider(client, project, monkeypatch):
+    monkeypatch.setattr(cc, "_gateway_models", lambda g: GW_WITH_AGENTS)
+    comp = client.get(f"/projects/{project['id']}/competitions-options").json()["competitors"]
+    assert {"kind": "codex", "model": "sol", "label": "GPT Sol · Codex", "group": "Codex"} in comp
+    assert {"kind": "antigravity", "model": "pro", "label": "Gemini Pro · Antigravity", "group": "Gemini"} in comp
+    assert [c["group"] for c in comp] == sorted([c["group"] for c in comp], key=["Claude", "Codex", "Gemini", "Local"].index)
+    judges = client.get(f"/projects/{project['id']}/competitions-options").json()["judges"]
+    assert all(j["model"] in cc.CLAUDE_ALIASES for j in judges)                # judges stay Claude
+
+
+def test_up_to_eight_competitors_of_any_kind_and_auto_start_on_by_default(client, project, env, monkeypatch):
+    monkeypatch.setattr(cc, "_gateway_models", lambda g: GW_WITH_AGENTS)
+    six = [{"kind": "claude", "model": "opus"}, {"kind": "codex", "model": "sol"}, {"kind": "codex", "model": "luna"},
+           {"kind": "antigravity", "model": "pro"}, {"kind": "gateway", "model": "local"}, {"kind": "claude", "model": "haiku"}]
+    r = _create(client, project, competitors=six)
+    assert r.status_code == 200, r.text
+    d = _comps(env) / r.json()["slug"]
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    assert [x["label"] for x in spec["roster"]] == ["P1", "P2", "P3", "P4", "P5", "P6"]
+    assert spec["roster"][1] == {"label": "P2", "kind": "codex", "model": "sol"}
+    assert spec["auto_start"] is True
+    assert _create(client, project, competitors=six * 2).status_code == 400              # 12 > 8
+    assert _create(client, project, competitors=[{"kind": "codex", "model": "nova"}, {"kind": "claude", "model": "opus"}]).status_code == 400
+    off = _create(client, project, auto_start=False).json()["slug"]
+    assert "auto_start" not in _yaml.safe_load((_comps(env) / off / "competition.yaml").read_text())
+    # A Codex competitor can join, or be swapped in.
+    url = f"/projects/{project['id']}/competitions/{r.json()['slug']}/roster"
+    assert client.post(url, json={"model": "gemini:pro"}).json()["kind"] == "antigravity"
+    got = client.patch(f"{url}/P5", json={"model": "codex:luna"}).json()
+    assert got["entry"] == {"label": "P5", "kind": "codex", "model": "luna"} and got["changes"] == ["model local → codex:luna"]
+    # The setup chat is told the competition starts on its own.
+    chat = client.get(f"/chats/{r.json()['setup_chat']}").json()
+    assert "the competition starts on its own" in chat["messages"][0]["text"]
+
+
+def test_a_ready_competition_starts_on_its_own_once(client, project, env, monkeypatch):
+    slug = _create(client, project).json()["slug"]
+    d = _comps(env) / slug
+    fake = env.tmp / "compete.py"
+    fake.write_text("import time\ntime.sleep(30)\n")
+    monkeypatch.setattr(cc, "runner_argv", lambda p, s: [_sys.executable, str(fake), "run", p, s])
+    app = client.app.state.party
+    assert cc.auto_start_once(app) == []                                     # still in setup
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    spec.update(status="ready", harness="true")
+    (d / "competition.yaml").write_text(_yaml.safe_dump(spec))
+    started = cc.auto_start_once(app)
+    pid = int((d / "runner.pid").read_text())
+    try:
+        assert started == [f"{project['id']}/{slug}"]
+        assert _yaml.safe_load((d / "competition.yaml").read_text())["status"] == "running"
+        ev = [json.loads(l) for l in (d / "events.jsonl").read_text().splitlines()]
+        assert [(e["kind"], e["text"]) for e in ev] == [("autostart", "started automatically after setup")]
+        assert cc.auto_start_once(app) == []                                 # running now: once only
     finally:
         os.kill(pid, 9)
         try:

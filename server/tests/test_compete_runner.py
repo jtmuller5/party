@@ -152,6 +152,9 @@ def test_a_bailed_build_is_handed_in_harnessed_and_judged(mod, repo, tmp_path, m
     monkeypatch.setenv("CHILD_PID_FILE", str(child_file))
     monkeypatch.setattr(mod, "claude_cmd", lambda prompt, model, kind, app, cwd, **kw: ([sys.executable, str(fake), "-p", prompt], dict(os.environ)))
     monkeypatch.setattr(mod, "BAIL_POLL", 0.2)
+    # Neither wait for this machine's memory nor queue behind real competitions' harnesses.
+    monkeypatch.setenv("COMPETE_MIN_FREE_GB", "0")
+    monkeypatch.setattr(mod, "HARNESS_LOCK", tmp_path / "harness.lock")
     monkeypatch.setattr(mod, "KILL_GRACE", 2)
     c = mod.Comp(str(repo), "fig")
     c.dir.mkdir(parents=True)
@@ -188,3 +191,92 @@ def test_a_bailed_build_is_handed_in_harnessed_and_judged(mod, repo, tmp_path, m
     assert [e["kind"] for e in ev if e["who"] == "P1"].count("bailed") == 1
     assert not [e for e in ev if e["kind"] == "resumed"]
     assert by["P2"]["score"] == 6.0 and (c.dir / "rounds" / "1" / "P2" / "submission.md").read_text() == "P2 is done."
+
+
+# --- Other vendors' agent CLIs: the command, and their streams as Claude Code's ------------------
+
+AGENTS = Path(__file__).resolve().parents[2] / "skills" / "compete" / "agents.py"
+
+FAKE_CODEX = r'''#!/usr/bin/env python3
+import json, sys
+sys.stdin.read()
+for e in [{"type": "thread.started", "thread_id": "th-123"},
+          {"type": "item.completed", "item": {"id": "i1", "type": "agent_message", "text": "Writing the file."}},
+          {"type": "item.started", "item": {"id": "i2", "type": "command_execution", "command": "/bin/bash -lc 'echo hi > hello.txt'"}},
+          {"type": "item.completed", "item": {"id": "i2", "type": "command_execution", "command": "/bin/bash -lc 'echo hi > hello.txt'", "aggregated_output": "", "exit_code": 0}},
+          {"type": "item.completed", "item": {"id": "i3", "type": "agent_message", "text": "Done."}},
+          {"type": "turn.completed", "usage": {"input_tokens": 1000, "cached_input_tokens": 400, "output_tokens": 50}}]:
+    print(json.dumps(e), flush=True)
+print("a line that is not JSON", flush=True)
+'''
+
+FAKE_AGY = r'''#!/usr/bin/env python3
+import json, sys
+json.loads(sys.stdin.readline())
+for e in [{"event": "init", "conversation_id": "conv-9"},
+          {"event": "step_update", "step_update": {"step_index": 1, "step_type": "tool", "state": "ACTIVE", "tool_info": {"name": "write_file", "parameters": {"TargetFile": "/w/hello.txt"}}}},
+          {"event": "step_update", "step_update": {"step_index": 1, "step_type": "tool", "state": "DONE", "tool_info": {"name": "write_file", "output": "ok"}}},
+          {"event": "step_update", "step_update": {"step_index": 2, "step_type": "agent_response", "state": "ACTIVE", "text_delta": "Created "}},
+          {"event": "step_update", "step_update": {"step_index": 2, "step_type": "agent_response", "state": "DONE", "text_delta": "it."}},
+          {"event": "result", "result": {"status": "SUCCESS", "response": "Created it.", "usage": {"input_tokens": 900, "output_tokens": 30}}}]:
+    print(json.dumps(e), flush=True)
+'''
+
+
+def _fake(tmp_path, name, body):
+    p = tmp_path / name
+    p.write_text(body)
+    p.chmod(0o755)
+    return p
+
+
+def _translate(tmp_path, kind, env_var, fake, model):
+    import os
+    import subprocess as sp
+    import sys
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("make hello.txt")
+    env = {**os.environ, env_var: str(fake), "COMPETE_GATEWAY": "http://127.0.0.1:9"}   # no gateway: still fine
+    out = sp.run([sys.executable, str(AGENTS), kind, "--model", model, "--prompt-file", str(prompt), "--app", "t"],
+                 cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert not prompt.exists()                                         # read, then removed
+    return out.returncode, out.stdout.splitlines()
+
+
+def test_codex_streams_as_claude_code(tmp_path):
+    rc, lines = _translate(tmp_path, "codex", "COMPETE_CODEX_BIN", _fake(tmp_path, "codex", FAKE_CODEX), "gpt-test")
+    assert rc == 0
+    events = [json.loads(l) for l in lines if l.startswith("{")]
+    assert events[0] == {"type": "system", "subtype": "init", "session_id": "th-123", "model": "gpt-test", "cwd": str(tmp_path)}
+    tools = [b for e in events if e["type"] == "assistant" for b in e["message"]["content"] if b["type"] == "tool_use"]
+    assert [(t["name"], t["input"]) for t in tools] == [("Bash", {"command": "echo hi > hello.txt"})]
+    result = events[-1]
+    assert (result["type"], result["is_error"], result["result"], result["session_id"]) == ("result", False, "Done.", "th-123")
+    assert result["usage"] == {"input_tokens": 600, "cache_read_input_tokens": 400, "output_tokens": 50}
+    assert "a line that is not JSON" in lines                          # kept raw, for the log
+
+
+def test_antigravity_streams_as_claude_code(tmp_path):
+    rc, lines = _translate(tmp_path, "antigravity", "COMPETE_AGY_BIN", _fake(tmp_path, "agy", FAKE_AGY), "gemini-test-low")
+    assert rc == 0
+    events = [json.loads(l) for l in lines]
+    assert events[0]["session_id"] == "conv-9"
+    tool = next(b for e in events if e["type"] == "assistant" for b in e["message"]["content"] if b["type"] == "tool_use")
+    assert (tool["name"], tool["input"]["file_path"]) == ("Write", "/w/hello.txt")
+    text = [b["text"] for e in events if e["type"] == "assistant" for b in e["message"]["content"] if b["type"] == "text"]
+    assert text == ["Created it."]
+    assert (events[-1]["type"], events[-1]["is_error"], events[-1]["result"]) == ("result", False, "Created it.")
+
+
+def test_the_runner_runs_codex_and_antigravity_competitors_through_agents_py(mod):
+    import sys
+    argv, env = mod.claude_cmd("the prompt", "sol", "codex", "compete-fig-p2", "/w", add_dirs=["/c"], resume="th-1")
+    assert argv[:3] == [sys.executable, str(AGENTS), "codex"]
+    i = argv.index("--prompt-file")
+    assert Path(argv[i + 1]).read_text() == "the prompt"
+    Path(argv[i + 1]).unlink()
+    assert argv[argv.index("--model") + 1] == "sol" and argv[argv.index("--resume") + 1] == "th-1"
+    assert argv[argv.index("--app") + 1] == "compete-fig-p2" and argv[argv.index("--add-dir") + 1] == "/c"
+    argv, _ = mod.claude_cmd("p", "pro", "antigravity", "a", "/w")
+    assert argv[2] == "antigravity"
+    Path(argv[argv.index("--prompt-file") + 1]).unlink()
