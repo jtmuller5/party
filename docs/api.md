@@ -231,11 +231,11 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
 ```json
 {"exists": true, "finished": false, "turns": 52, "tool_calls": 58, "partial": false,
  "last_step_at": "2026-12-06T22:27:28Z", "updated_at": 1765000000.0, "size": 11531451,
- "steps": [{"ts": "...", "kind": "text|tool|result|final", "tool": "Bash", "text": "python3 shoot.py",
+ "steps": [{"n": 185, "ts": "...", "kind": "text|tool|result|final", "tool": "Bash", "text": "python3 shoot.py",
             "error": false, "sub": false}]}
 ```
 
-  A `tool` step's text is a summary of its input (the command's first line, the file, the
+  `n` numbers the steps in the order read (a stable key). A `tool` step's text is a summary of its input (the command's first line, the file, the
   pattern); a `result` is the tool's output, cut short; `final` is the run's last reply.
   Thinking and system lines are left out, and so is a half-written last line. Only what was
   appended since the last call is read; a log too big for one read is read from near its end
@@ -312,7 +312,9 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
 - `GET /projects/{id}/competitions/{slug}/evidence?path=<path>` → one image (PNG, JPEG,
   WebP, GIF), by its path relative to the competition's folder, as an entry's `evidence`
   lists it, or a `selfcheck/` image. The resolved path (symlinks followed) must stay inside the folder; anything
-  else, and anything that is not an image, is 404. Load it with the token like any call.
+  else, and anything that is not an image, is 404. Load it with the token like any call. With `&w=<px>`,
+  a JPEG thumbnail at most that wide (rounded up to 160, 320, 480, 720 or 1080), made once and
+  kept in `rounds/.thumbs/`; an image already that narrow comes back as it is.
 
 ## Roots (watched folders)
 

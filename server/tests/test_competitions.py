@@ -490,3 +490,41 @@ def test_start_runs_a_detached_runner_once_and_stop_and_add_round(client, projec
         except ChildProcessError:
             pass
     assert client.get(base).json()["runner"]["alive"] is False
+
+
+def test_evidence_thumbnails_are_made_once_and_kept_in_rounds(client, project, env):
+    import io
+    from PIL import Image
+    d = _with_sample(env)
+    big = d / "rounds" / "2" / "P1" / "selfcheck"
+    big.mkdir(parents=True)
+    Image.new("RGBA", (1260, 1560), (10, 20, 30, 255)).save(big / "sheet.png")
+    url = f"/projects/{project['id']}/competitions/sample/evidence"
+    r = client.get(url, params={"path": "rounds/2/P1/selfcheck/sheet.png", "w": 300})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    assert Image.open(io.BytesIO(r.content)).size == (320, 396)          # 300 rounds up to 320
+    cached = list((d / "rounds" / ".thumbs").glob("*.jpg"))
+    assert len(cached) == 1
+    assert client.get(url, params={"path": "rounds/2/P1/selfcheck/sheet.png", "w": 310}).content == r.content
+    assert len(list((d / "rounds" / ".thumbs").glob("*.jpg"))) == 1
+    # Already small: the original, as it is.
+    small = client.get(url, params={"path": "rounds/2/P1/evidence/front.png", "w": 320})
+    assert small.headers["content-type"] == "image/png"
+    # The folder rule still holds with w.
+    assert client.get(url, params={"path": "../../../secret.png", "w": 320}).status_code == 404
+
+
+def test_each_step_has_a_stable_number(client, project, env):
+    d = _with_sample(env)
+    log = _round(d, 2, "P1") / "agent.log"
+    full = _agent_log()
+    cut = full.index('"Submitted."') - 30
+    log.write_text(full[:cut])
+    url = f"/projects/{project['id']}/competitions/sample/rounds/2/P1"
+    first = client.get(url).json()["activity"]["steps"]
+    with open(log, "a") as f:
+        f.write(full[cut:])
+    after = client.get(url).json()["activity"]["steps"]
+    ns = [s["n"] for s in after]
+    assert ns == sorted(ns, reverse=True) and len(set(ns)) == len(ns)
+    assert {s["n"]: s["text"] for s in first}.items() <= {s["n"]: s["text"] for s in after}.items()

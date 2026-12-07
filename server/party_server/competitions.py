@@ -19,6 +19,7 @@ included) and must stay inside it, and only images are served.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -373,10 +374,48 @@ def read_competitor_round(project_id: str, slug: str, rnd: int, label: str, limi
     }
 
 
+THUMB_WIDTHS = (160, 320, 480, 720, 1080)
+
+
+def thumbnail(folder: str, full: str, width: int) -> Optional[str]:
+    """A JPEG of the image at most `width` wide (rounded up to one of THUMB_WIDTHS), made
+    once and kept in `rounds/.thumbs/` (gitignored with rounds/). None when the image is
+    already that narrow or will not open: then the original is served."""
+    w = next((x for x in THUMB_WIDTHS if x >= width), THUMB_WIDTHS[-1])
+    st = os.stat(full)
+    key = hashlib.sha1(f"{os.path.relpath(full, folder)}|{st.st_mtime_ns}|{st.st_size}|{w}".encode()).hexdigest()[:20]
+    cache = os.path.join(folder, "rounds", ".thumbs")
+    out = os.path.join(cache, f"{key}.jpg")
+    if os.path.isfile(out):
+        return out
+    try:
+        from PIL import Image
+        with Image.open(full) as im:
+            if im.width <= w:
+                return None
+            im.thumbnail((w, w * 8))
+            if im.mode in ("RGBA", "LA", "P"):
+                im = im.convert("RGBA")
+                bg = Image.new("RGB", im.size, (255, 255, 255))
+                bg.paste(im, mask=im.split()[-1])
+                im = bg
+            elif im.mode != "RGB":
+                im = im.convert("RGB")
+            os.makedirs(cache, exist_ok=True)
+            tmp = out + f".{os.getpid()}.tmp"
+            im.save(tmp, "JPEG", quality=82, optimize=True)
+            os.replace(tmp, out)
+            return out
+    except Exception:  # noqa: BLE001 -- not an image Pillow reads: the original it is
+        return None
+
+
 @router.get("/projects/{project_id}/competitions/{slug}/evidence")
-def read_evidence(project_id: str, slug: str, path: str = "", app: Party = Depends(party)):
+def read_evidence(project_id: str, slug: str, path: str = "", w: int = 0, app: Party = Depends(party)):
     """One image from the competition's folder, by its path relative to it (as the
-    leaderboard's `evidence` lists it). Nothing outside the folder, and images only."""
+    leaderboard's `evidence` lists it). Nothing outside the folder, and images only. With
+    `w`, a JPEG thumbnail at most that wide (for a grid: a phone need not decode a
+    1260×1560 contact sheet to draw it 330 px wide)."""
     folder = os.path.realpath(_folder(app, project_id, slug))
     if not path or "\x00" in path or os.path.isabs(path) or path.startswith("~"):
         raise HTTPException(404, "no such file")
@@ -386,4 +425,8 @@ def read_evidence(project_id: str, slug: str, path: str = "", app: Party = Depen
     kind = IMAGE_TYPES.get(os.path.splitext(full)[1].lower())
     if not kind:
         raise HTTPException(404, "not an image")
+    if w > 0:
+        thumb = thumbnail(folder, full, w)
+        if thumb:
+            return FileResponse(thumb, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
     return FileResponse(full, media_type=kind, headers={"Cache-Control": "private, max-age=300"})

@@ -77,6 +77,7 @@ class _Log:
         self.last_step_at: Optional[str] = None
         self.finished = False
         self.model = ""
+        self.seq = 0   # each step's number, in the order read: a stable key for the app
 
     def feed(self, o: dict) -> None:
         kind = o.get("type")
@@ -131,7 +132,8 @@ class _Log:
     def _add(self, ts: Any, step: dict) -> None:
         if ts:
             self.last_step_at = str(ts)
-        self.steps.append({"ts": str(ts) if ts else None, **step})
+        self.seq += 1
+        self.steps.append({"n": self.seq, "ts": str(ts) if ts else None, **step})
 
 
 def _read_new(log: _Log, path: str, size: int) -> None:
