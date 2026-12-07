@@ -44,6 +44,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   const [picking, setPicking] = useState<number | 'judge' | null>(null);
   const [busy, setBusy] = useState(false);
   const [bestBall, setBestBall] = useState(false);
+  const [rolling, setRolling] = useState(false);
   const [autoStart, setAutoStart] = useState(true);
   // What the picker shows while it slides away: the one that was open, not the other.
   const shownPick = useLast(picking);
@@ -82,6 +83,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
         target: parseFloat(target) || 9,
         minutes: parseInt(minutes, 10) || 60,
         best_ball: bestBall,
+        rolling,
         auto_start: autoStart,
       });
       onCreated?.();
@@ -225,6 +227,15 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
               </Text>
             </View>
             <Switch accessibilityLabel="Best ball: everyone starts each round from the leader" value={bestBall} onValueChange={setBestBall} />
+          </View>
+          <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 16}}>
+            <View style={{flex: 1}}>
+              <Text style={{color: t.text, fontSize: 14, fontWeight: '700'}}>Rolling rounds</Text>
+              <Text style={{color: t.faint, fontSize: 12, marginTop: 2}}>
+                Each competitor builds and is judged at its own pace, so fast models get more rounds. Scores are compared across batches, not one round.
+              </Text>
+            </View>
+            <Switch accessibilityLabel="Rolling rounds: each competitor at its own pace" value={rolling} onValueChange={setRolling} />
           </View>
           <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 16}}>
             <View style={{flex: 1}}>

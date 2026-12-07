@@ -491,17 +491,22 @@ def _rolling_judging(folder: str, spec: dict) -> Optional[dict]:
     for j in _judges(folder, spec, 0) or [{"name": "Judge", "model": ""}]:
         log = os.path.join(bdir, f"judge-{j['name'].lower()}", "judge.log")
         a = competition_logs.activity(log, 3)
-        opened = {os.path.realpath(p if os.path.isabs(p) else os.path.join(bdir, p)) for p in competition_logs.reads(log)}
-        prog = []
-        for e in entries:
-            ev = os.path.join(folder, "rounds", str(e["round"]), e["label"], "evidence")
-            imgs = {os.path.realpath(os.path.join(folder, p)) for p in _images(ev, folder)} if os.path.isdir(ev) else set()
-            prog.append({"label": e["label"], "seen": len(imgs & opened), "total": len(imgs)})
         judges.append({**j, "started_at": meta.get("started"), "active_at": a["updated_at"], "exists": a["exists"],
                        "finished": a["finished"], "turns": a["turns"], "tool_calls": a["tool_calls"], "steps": a["steps"],
-                       "progress": {"seen": sum(x["seen"] for x in prog), "total": sum(x["total"] for x in prog), "entries": prog}})
+                       "progress": _batch_progress(folder, bdir, entries, log)})
     return {"round": max([e["round"] for e in entries] or [0]), "active": True, "done": False, "rolling": True,
-            "entries": entries, "judges": judges}
+            "batch": _int(os.path.basename(bdir)), "entries": entries, "judges": judges}
+
+
+def _batch_progress(folder: str, bdir: str, entries: list[dict], log: str) -> dict:
+    """How many of a rolling batch's evidence images a judge has opened, per entry."""
+    opened = {os.path.realpath(p if os.path.isabs(p) else os.path.join(bdir, p)) for p in competition_logs.reads(log)}
+    prog = []
+    for e in entries:
+        ev = os.path.join(folder, "rounds", str(e["round"]), e["label"], "evidence")
+        imgs = {os.path.realpath(os.path.join(folder, p)) for p in _images(ev, folder)} if os.path.isdir(ev) else set()
+        prog.append({"label": e["label"], "seen": len(imgs & opened), "total": len(imgs)})
+    return {"seen": sum(x["seen"] for x in prog), "total": sum(x["total"] for x in prog), "entries": prog}
 
 
 def _judging(folder: str, spec: dict, rnd: int, events: list[dict]) -> dict:
@@ -531,9 +536,10 @@ def read_judging(project_id: str, slug: str, rnd: int, app: Party = Depends(part
 
 
 @router.get("/projects/{project_id}/competitions/{slug}/rounds/{rnd}/judge/{name}")
-def read_judge(project_id: str, slug: str, rnd: int, name: str, limit: int = 150, app: Party = Depends(party)):
+def read_judge(project_id: str, slug: str, rnd: int, name: str, limit: int = 150, batch: Optional[int] = None,
+               app: Party = Depends(party)):
     """One judge's activity in a round, in a competitor round's shape (the app shows both on
-    one page), with its evidence progress."""
+    one page), with its evidence progress. Rolling rounds: `batch` names the judging batch."""
     folder = _folder(app, project_id, slug)
     spec = _spec(folder)
     if not SLUG.match(name or "") or ".." in name:
@@ -541,6 +547,23 @@ def read_judge(project_id: str, slug: str, rnd: int, name: str, limit: int = 150
     j = next((x for x in _judges(folder, spec, rnd) if x["name"].lower() == name.lower()), None)
     if j is None:
         raise HTTPException(404, "no such judge")
+    if batch is not None:
+        bdir = os.path.join(folder, "rounds", "batches", str(int(batch)))
+        try:
+            with open(os.path.join(bdir, "batch.json")) as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            raise HTTPException(404, "no such judging batch")
+        entries = [{"label": str(e.get("label")), "round": _int(e.get("round"))} for e in meta.get("entries") or []]
+        log = os.path.join(bdir, f"judge-{j['name'].lower()}", "judge.log")
+        a = competition_logs.activity(log, limit)
+        return {
+            "round": rnd, "label": j["name"], "model": j["model"], "kind": "judge", "current": not meta.get("done"),
+            "status": _summary("", folder, spec, None)["status"], "state": "scored" if meta.get("done") else "judging",
+            "since": meta.get("started"), "sha": None, "score": None, "dq": False, "activity": a, "selfcheck": [],
+            "evidence": [], "verdict": None, "submission": "", "batch": entries,
+            "progress": _batch_progress(folder, bdir, entries, log) if a["exists"] else None,
+        }
     log = _judge_log(folder, rnd, j["name"])
     a = competition_logs.activity(log, limit)
     events = _events(folder, keep=5000)
@@ -576,11 +599,20 @@ def read_competitor_round(project_id: str, slug: str, rnd: int, label: str, limi
         except ValueError:
             verdict = None
     submission = _text(os.path.join(base, "submission.md"))
+    state = _state_of(_events(folder, keep=5000), rnd, label)
+    current = rnd == _int(spec.get("round"))
+    if spec.get("rolling"):
+        # Each competitor has its own round: this one is current until it is judged.
+        current = verdict is None and str(spec.get("status")) == "running"
+        batch = _active_batch(folder)
+        if batch and state["state"] != "scored" and any(str(e.get("label")) == label and _int(e.get("round")) == rnd
+                                                         for e in batch[1].get("entries") or []):
+            state["state"] = "judging"
     return {
         "round": rnd, "label": label, "model": (who or {}).get("model", ""), "kind": (who or {}).get("kind", ""),
         "benched": bool((who or {}).get("benched")), "joined": (who or {}).get("joined"),
-        "current": rnd == _int(spec.get("round")), "status": _summary(slug, folder, spec, None)["status"],
-        **_state_of(_events(folder, keep=5000), rnd, label),
+        "current": current, "status": _summary(slug, folder, spec, None)["status"],
+        **state,
         "activity": competition_logs.activity(os.path.join(base, "agent.log"), limit),
         "selfcheck": _images(os.path.join(base, "selfcheck"), folder),
         "evidence": _images(os.path.join(base, "evidence"), folder),

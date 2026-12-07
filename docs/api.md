@@ -198,7 +198,13 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
  "updated": "2026-12-06T18:00:00Z" | 1765000000.0 | null}
 ```
 
-  `top` is the best score on the board (a DQ scores 0). `updated` is the leaderboard's time,
+  `top` is the best score on the board (a DQ scores 0). A rolling competition (each
+  competitor at its own pace; see the compete skill) also has `"rolling": true` and `judged`,
+  each label's number of judged entries (`{"P1": 4, "P3": 2}`); otherwise `rolling` is false and
+  `judged` null. In a rolling competition each `live` row's `round` is that competitor's own
+  round, its state is `judging` while its entry is in the open batch, and `judging` (while
+  running) is `{"rolling": true, "round", "entries": [{"label", "round"}], "judges", ...}` for
+  that batch, its progress counted over those entries' evidence. `updated` is the leaderboard's time,
   else the yaml's, else the newest file's modification time (epoch seconds).
 
 - `GET /projects/{id}/competitions/{slug}` → the same fields, plus `spec` (the yaml as
@@ -293,7 +299,7 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   alias: opus, sonnet, fable, haiku); every local or role model on the server's gateway runs
   through it (`kind: gateway`, the gateway's id). Judges are Claude only.
 - `POST /projects/{id}/competitions` `{"title", "build", "judge_by", "competitors": [{"kind",
-  "model"}] (2–8), "judge", "rounds", "target", "minutes", "best_ball"?, "auto_start"? (default
+  "model"}] (2–8), "judge", "rounds", "target", "minutes", "best_ball"?, "rolling"? (default false), "auto_start"? (default
   true)}` → `{"slug", "setup_chat"}`. With `auto_start`, the server starts the runner itself when
   the competition's status goes to `ready` (it looks at startup and every 15 s; event
   `autostart`). Competitor kinds: `claude`, `codex` and `antigravity` (other vendors' agent CLIs,
@@ -332,7 +338,7 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   back. Events: `config` listing what changed ("model local → claude:sonnet from round 4"),
   `benched` / `unbenched`. 409 if fewer than two would keep playing.
 - `PATCH /projects/{id}/competitions/{slug}` `{"timeout_min"?, "target"?, "max_rounds"?,
-  "best_ball"?}` → `{"changes", ...}`: settings from the next round. Minutes 10–240, target
+  "best_ball"?, "rolling"?}` → `{"changes", ...}`: settings from the next round. Minutes 10–240, target
   1–10, rounds from those played to 50. A `settings` event lists what changed.
 - `POST /projects/{id}/competitions/{slug}/start-from` `{"label"}` → `{"start_from", "round"}`
   and `DELETE …/start-from`: best ball by hand. Before its next round's builds the runner

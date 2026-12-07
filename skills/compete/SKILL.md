@@ -114,6 +114,9 @@ never to judges.
    scores per axis, DQs and nudges. Several judges are averaged per axis.
 5. Stop when the top entry is ≥ target with no DQ, or after `max_rounds`.
 
+That is a synchronous round, the default. With `rolling: true` each competitor runs at its
+own pace instead (see Rolling rounds).
+
 ## The findings board (lift all ships without converging)
 
 Cross-talk raises every entry above what its own model would reach, but shared
@@ -151,6 +154,42 @@ The trade-off: it raises the floor (nobody keeps polishing a weak start) but cut
 approaches have had a round or two to differ, and pair it with the findings board, which keeps
 knowledge moving without making the code converge. It is applied only before anyone builds a
 round; changing it mid-round counts from the next one.
+
+## Rolling rounds
+
+With `rolling: true` (off by default; a switch on Party's new-competition form and in the
+competition's settings) each competitor runs its own loop, build → harness → judged → next
+build, up to `max_rounds` judged entries of its own, with the same time limit per build. Fast
+competitors are not held back by the slowest. Round numbers are per competitor: P1's round 4
+is still `rounds/4/P1/`, so it can sit beside P3's round 2.
+
+- **Judging** starts as soon as an entry's harness is done. One judge call takes every
+  waiting entry (up to 3) and never waits for the others. Judges stay blind, and they also see
+  each other competitor's latest judged entry and its score, for calibration only (not
+  re-scored). Judge folders are `rounds/batches/<n>/judge-<name>/`; `batch.json` names the
+  entries and whether the batch is done.
+- **Leaderboard:** `entries` holds each competitor's latest judged entry with its own
+  `round`; `history` rows carry that round and `ts`, when it was judged. The top has
+  `"rolling": true`.
+- **Board, best ball, feedback** work per build: a build sees the posts moderated before it
+  starts (moderation happens at every judging), best ball resets a competitor to the current
+  leader's latest entry before its next build, and feedback reaches the next build or judging.
+- **The end:** every active competitor has `max_rounds` judged entries, or an entry reaches
+  the target with no DQ. Then no new build starts; builds already running finish and are
+  judged, so their work is not wasted. Stop works the same way.
+- **Restart:** each competitor carries on at its judged count + 1; an entry built before the
+  restart goes straight to judging. Bail, bench, model swaps, the memory gate and the harness
+  lock all work per competitor; a competitor added or brought back mid-run starts within a
+  few seconds.
+- **Comparing models:** "beat %" for a rolling entry counts each other competitor's latest
+  entry judged by the same moment, not a shared round number. Synchronous competitions keep
+  the per-round comparison.
+
+The trade-off: rolling uses the time better and gives fast models more tries, but entries are
+judged in smaller groups at different times, so scores drift a little more between batches
+(the reference entries limit this), and a fast competitor reads fewer of the slow one's
+findings before it builds. Use synchronous rounds when a fair round-by-round comparison
+matters more than throughput.
 
 ## Bail
 

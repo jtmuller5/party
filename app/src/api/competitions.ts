@@ -18,6 +18,10 @@ export type CompetitionSummary = {
   winner: string | null;
   entries: number;
   top: {label: string; model: string; score: number; dq: boolean} | null;
+  /** Rolling rounds: each competitor at its own pace, with its own round numbers. */
+  rolling?: boolean;
+  /** Rolling: each label's number of judged entries. */
+  judged?: Record<string, number> | null;
   /** An ISO time from the files, or epoch seconds, or null. */
   updated: string | number | null;
   /** The chat finishing its setup, while it is being set up. */
@@ -68,10 +72,11 @@ export type NewCompetition = {
   target: number;
   minutes: number;
   best_ball?: boolean;
+  rolling?: boolean;
   auto_start?: boolean;
 };
 
-export type Settings = {timeout_min?: number; target?: number; max_rounds?: number; best_ball?: boolean};
+export type Settings = {timeout_min?: number; target?: number; max_rounds?: number; best_ball?: boolean; rolling?: boolean};
 export type CompetitorConfig = {model?: string; lean?: boolean; context?: number; max_output?: number; benched?: boolean};
 
 export type Axis = {score?: number; weight?: number; why?: string};
@@ -79,6 +84,8 @@ export type Axis = {score?: number; weight?: number; why?: string};
 export type Entry = {
   rank: number;
   label: string;
+  /** Rolling rounds: the competitor's own round this entry is from. */
+  round?: number;
   model?: string;
   kind?: string;
   score?: number;
@@ -95,7 +102,7 @@ export type Entry = {
   delta: number | null;
 };
 
-export type HistoryPoint = {round: number; label: string; score: number; dq?: boolean; model?: string; kind?: string};
+export type HistoryPoint = {round: number; label: string; score: number; dq?: boolean; model?: string; kind?: string; ts?: string};
 
 export type CompetitionEvent = {ts?: string | number; round?: number; kind?: string; who?: string; text?: string};
 
@@ -260,7 +267,19 @@ export type JudgeNow = {
   progress: JudgeProgress;
 };
 
-export type Judging = {round: number; active: boolean; done: boolean; judges: JudgeNow[]};
+export type Judging = {
+  round: number;
+  active: boolean;
+  done: boolean;
+  judges: JudgeNow[];
+  /** Rolling rounds: the batch being judged and its entries, each with its own round. */
+  rolling?: boolean;
+  batch?: number;
+  entries?: {label: string; round: number}[];
+};
+
+/** "P1 round 4, P3 round 2": the entries a rolling batch is scoring. */
+export const batchText = (entries: {label: string; round: number}[]) => entries.map(e => `${e.label} round ${e.round}`).join(', ');
 
 /** The winner's PR under way: the chat Ship the winner started, and for which entry. */
 export type Shipping = {chat?: string | null; label?: string; sha?: string | null; branch?: string | null; started?: string};
@@ -408,8 +427,11 @@ export const competitionsApi = {
     ),
   judging: (projectId: string, slug: string, round: number) =>
     call<Judging>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/judging`),
-  judge: (projectId: string, slug: string, round: number, name: string, limit = 150) =>
-    call<CompetitorRound>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/judge/${enc(name)}?limit=${limit}`),
+  judge: (projectId: string, slug: string, round: number, name: string, limit = 150, batch?: number) =>
+    call<CompetitorRound>(
+      'GET',
+      `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/judge/${enc(name)}?limit=${limit}${batch ? `&batch=${batch}` : ''}`,
+    ),
   round: (projectId: string, slug: string, round: number, label: string, limit = 150) =>
     call<CompetitorRound>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/${enc(label)}?limit=${limit}`),
 };
@@ -424,7 +446,16 @@ export function evidenceUri(base: string, projectId: string, slug: string, path:
 export const isLive = (s: CompetitionStatus) => s === 'running' || s === 'judging';
 
 /** "round 2/3 · running", or "setup · 3 rounds" before the first round. */
-export function statusLine(c: Pick<CompetitionSummary, 'status' | 'round' | 'max_rounds' | 'winner'>): string {
+export function statusLine(c: Pick<CompetitionSummary, 'status' | 'round' | 'max_rounds' | 'winner' | 'rolling' | 'judged'>): string {
+  if (c.rolling && c.round > 0) {
+    // Each competitor has its own round: say how far the slowest and the fastest are.
+    const n = Object.values(c.judged ?? {});
+    const lo = n.length ? Math.min(...n) : 0;
+    const hi = n.length ? Math.max(...n) : 0;
+    const judged = lo === hi ? `${hi} judged so far` : `${lo} to ${hi} judged so far`;
+    const end = c.status === 'done' && c.winner ? `${c.winner} won` : c.status === 'running' || c.status === 'judging' ? null : c.status;
+    return ['rolling', judged, end].filter(Boolean).join(' · ');
+  }
   if (c.round <= 0) {
     const word = c.status === 'setup' ? 'setting up' : c.status === 'ready' ? 'ready to start' : c.status;
     return [word, c.max_rounds ? `${c.max_rounds} rounds` : null].filter(Boolean).join(' · ');

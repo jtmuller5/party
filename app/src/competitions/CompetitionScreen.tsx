@@ -217,7 +217,12 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const apply = (x?: Competition | null) => (x ? setC(x) : load());
   const boardRound = c?.leaderboard?.round ?? 0;
   // The round being built: every competitor's state in it, above the last judged board.
-  const inProgress = !!c && (c.live?.length ?? 0) > 0 && (isStarting || (c.round > 0 && (!c.leaderboard || boardRound < c.round)));
+  // Rolling: each competitor has its own round, so the rows show while it runs.
+  const rolling = !!c?.rolling;
+  const inProgress =
+    !!c &&
+    (c.live?.length ?? 0) > 0 &&
+    (isStarting || (rolling ? c.round > 0 && isLive(c.status) : c.round > 0 && (!c.leaderboard || boardRound < c.round)));
   // While a round is starting, everyone is waiting for it.
   const liveRows = isStarting
     ? (c?.live ?? []).filter(x => !x.benched).map(x => ({...x, round: starting!, state: 'waiting' as const, sha: null, score: null, dq: false, since: null}))
@@ -228,12 +233,13 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
     nav.push(`competitor-${slug}-${label}`, () => (
       <CompetitorScreen projectId={projectId} slug={slug} label={label} model={model} title={name} rounds={rounds} round={round} models={models} />
     ));
-  const openJudge = (judgeName: string, round: number) =>
-    nav.push(`judge-${slug}-${judgeName}-${round}`, () => (
-      <CompetitorScreen projectId={projectId} slug={slug} label={judgeName} title={name} rounds={rounds} round={round} models={models} judge />
+  const openJudge = (judgeName: string, round: number, batch?: number) =>
+    nav.push(`judge-${slug}-${judgeName}-${round}${batch ? `-b${batch}` : ''}`, () => (
+      <CompetitorScreen projectId={projectId} slug={slug} label={judgeName} title={name} rounds={rounds} round={round} models={models} judge batch={batch} />
     ));
   const judgeNames = (((c?.spec as {judges?: {name?: string}[]} | undefined)?.judges ?? []).map(j => j?.name).filter(Boolean) as string[]);
-  const openEntry = (e: Entry) => openCompetitor(e.label, e.model, boardRound || c?.round || 1);
+  // Rolling: an entry is its competitor's latest, with its own round.
+  const openEntry = (e: Entry) => openCompetitor(e.label, e.model, (rolling ? e.round : null) || boardRound || c?.round || 1);
 
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
@@ -402,7 +408,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             />
           )}
           {!!c.judging?.active && c.judging.judges.length > 0 && (
-            <JudgingPanel judging={c.judging} onOpen={j => openJudge(j.name, c.judging!.round)} />
+            <JudgingPanel judging={c.judging} onOpen={j => openJudge(j.name, c.judging!.round, c.judging!.batch)} />
           )}
           {!!c.goal && (
             <Text style={{color: t.muted, fontSize: 14, lineHeight: 20, paddingHorizontal: 4, paddingBottom: 6}}>{c.goal}</Text>
@@ -416,14 +422,25 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
           {inProgress && (
             <>
               <View style={{paddingHorizontal: 4}}>
-                <Section text={isStarting ? `Round ${liveRound} · starting` : isLive(c.status) ? `Round ${liveRound} · in progress` : `Round ${liveRound}`} />
+                <Section
+                  text={
+                    isStarting
+                      ? `Round ${liveRound} · starting`
+                      : rolling
+                      ? 'In progress · each at its own pace'
+                      : isLive(c.status)
+                      ? `Round ${liveRound} · in progress`
+                      : `Round ${liveRound}`
+                  }
+                />
               </View>
               {liveRows.map(x => (
                 <LiveRow
                   key={x.label}
                   live={x}
                   running={isLive(c.status)}
-                  onPress={() => openCompetitor(x.label, x.model, liveRound)}
+                  ownRound={rolling && !isStarting}
+                  onPress={() => openCompetitor(x.label, x.model, rolling && !isStarting ? x.round : liveRound)}
                   onLongPress={() => setRowMenu(x.label)}
                 />
               ))}
@@ -922,16 +939,19 @@ function EventRow({event: e, models}: {event: CompetitionEvent; models: Record<s
 export function LiveRow({
   live: x,
   running,
+  ownRound = false,
   onPress,
   onLongPress,
 }: {
   live: Live;
   running: boolean;
+  /** Rolling rounds: show the competitor's own round beside its state ("round 4 · building"). */
+  ownRound?: boolean;
   onPress: () => void;
   onLongPress?: () => void;
 }) {
   const t = useTheme();
-  const state = stateText(x);
+  const state = ownRound ? `round ${x.round} · ${x.state === 'judging' ? 'judging' : stateText(x)}` : stateText(x);
   const beat = running && (x.state === 'building' || x.state === 'waiting') ? pulse(x.active_at) : null;
   const color =
     x.state === 'harness_failed' || (x.state === 'scored' && x.dq)

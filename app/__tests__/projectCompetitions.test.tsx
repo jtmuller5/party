@@ -192,6 +192,11 @@ test('the status line and the change since last round', () => {
   expect(statusLine({status: 'running', round: 2, max_rounds: 3, winner: null})).toBe('round 2/3 · running');
   expect(statusLine({status: 'setup', round: 0, max_rounds: 3, winner: null})).toBe('setting up · 3 rounds');
   expect(statusLine({status: 'done', round: 3, max_rounds: 3, winner: 'P1'})).toBe('round 3/3 · P1 won');
+  // Rolling: each competitor has its own count of judged entries.
+  expect(statusLine({status: 'running', round: 5, max_rounds: 6, winner: null, rolling: true, judged: {P1: 5, P2: 3, P3: 4}}))
+    .toBe('rolling · 3 to 5 judged so far');
+  expect(statusLine({status: 'done', round: 6, max_rounds: 6, winner: 'P1', rolling: true, judged: {P1: 6, P2: 6}}))
+    .toBe('rolling · 6 judged so far · P1 won');
   expect([fmtDelta(0.7), fmtDelta(-0.3), fmtDelta(0), fmtDelta(null)]).toEqual(['+0.7', '−0.3', '±0', null]);
 });
 
@@ -502,7 +507,7 @@ test('a new competition: the form, its defaults, and what Create sends', async (
   expect(sent?.body).toEqual({
     title: 'Human model', build: 'The body the viewer draws.', judge_by: 'smoothness, accuracy',
     competitors: [{kind: 'claude', model: 'opus'}, {kind: 'gateway', model: 'local:a-local-model-with-a-long-name'}, {kind: 'claude', model: 'haiku'}],
-    judge: 'fable', rounds: 4, target: 9, minutes: 60, best_ball: false, auto_start: true,
+    judge: 'fable', rounds: 4, target: 9, minutes: 60, best_ball: false, rolling: false, auto_start: true,
   });
   await ReactTestRenderer.act(async () => r.unmount());
 });
@@ -754,6 +759,41 @@ test('joining and sitting out read as sentences', () => {
   expect(say('joined', 'gateway:local:qwen joins from round 3')).toBe('P5 (local:qwen) joined the competition, from round 3');
   expect(say('benched', 'sits out from round 3')).toBe('P5 (local:qwen) sits out from round 3');
   expect(say('unbenched', 'is back from round 4')).toBe('P5 (local:qwen) is back from round 4');
+});
+
+const rollingBoard = () => ({
+  ...full, status: 'running', round: 4, rolling: true, judged: {P1: 3, 'P2-with-a-long-label': 1},
+  spec: {judges: [{name: 'Fable', model: 'fable'}], rolling: true},
+  live: [{...live[0], round: 4, state: 'judging'}, {...live[1], round: 2, state: 'building', active_at: now - 5}],
+  judging: {...judgingNow, round: 4, rolling: true, batch: 7, entries: [{label: 'P1', round: 4}]},
+});
+
+test('rolling rounds: each row in its own round, the batch being judged, and the subtitle', async () => {
+  board = rollingBoard();
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  const s = texts(r);
+  expect(s).toContain('rolling · 1 to 3 judged so far');
+  expect(s).toContain('In progress · each at its own pace');
+  expect(s).toContain('round 4 · judging');
+  expect(s).toContain('round 2 · building');
+  expect(s).toContain('Fable is scoring P1 round 4');
+  await press(r, 'Judge Fable, scoring P1 round 4');
+  expect(calls).toContain('/projects/p1/competitions/fig/rounds/4/judge/Fable');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('rolling rounds is a switch on the settings sheet', async () => {
+  board = {...full, spec: {timeout_min: 60}};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r, 'More');
+  await press(r, 'Settings');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
+  const sw = r.root.findAll(n => n.props.accessibilityLabel === 'Rolling rounds: each competitor at its own pace' && typeof n.props.onValueChange === 'function');
+  await ReactTestRenderer.act(async () => sw[sw.length - 1].props.onValueChange(true));
+  await press(r, 'Save');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig', method: 'PATCH', body: {timeout_min: 60, target: 9, max_rounds: 3, best_ball: false, rolling: true}});
+  await ReactTestRenderer.act(async () => r.unmount());
 });
 
 test('competition settings, best ball by hand with undo, and model changes in the history', async () => {
@@ -1271,6 +1311,13 @@ describe('at 340 px with text at 1.3x', () => {
     await check(r, 'models');
     await press(r, 'Opus (latest), beat 94%');
     await check(r, 'a model');
+    await ReactTestRenderer.act(async () => r.unmount());
+  });
+
+  test('a rolling competition fits', async () => {
+    board = {...rollingBoard(), title: LONG};
+    const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
+    await check(r, 'rolling');
     await ReactTestRenderer.act(async () => r.unmount());
   });
 

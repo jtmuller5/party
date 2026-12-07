@@ -1164,6 +1164,11 @@ def test_a_rolling_competition_shows_each_competitors_own_round(client, project,
     j = c["judging"]
     assert j["rolling"] and j["entries"] == [{"label": "P1", "round": 3}]
     assert j["judges"][0]["progress"] == {"seen": 1, "total": 2, "entries": [{"label": "P1", "seen": 1, "total": 2}]}
+    assert j["batch"] == 2
+    page = client.get(f"/projects/{project['id']}/competitions/roll/rounds/3/judge/Fable?batch=2").json()
+    assert page["state"] == "judging" and page["batch"] == [{"label": "P1", "round": 3}] and page["progress"]["seen"] == 1
+    p1 = client.get(f"/projects/{project['id']}/competitions/roll/rounds/3/P1").json()
+    assert p1["current"] and p1["state"] == "judging"
 
 
 def test_rolling_beat_compares_with_the_others_latest_at_the_time(client, project, env):

@@ -1,7 +1,7 @@
 import React from 'react';
 import {Pressable, Text, View} from 'react-native';
 
-import {JudgeNow, Judging, elapsed, progressLine, pulse} from '../api/competitions';
+import {JudgeNow, Judging, batchText, elapsed, progressLine, pulse} from '../api/competitions';
 import {useTheme} from '../theme';
 import {StepRow} from './CompetitorScreen';
 
@@ -15,13 +15,14 @@ export function JudgingPanel({judging, onOpen}: {judging: Judging; onOpen: (j: J
   return (
     <View>
       {judging.judges.map(j => (
-        <JudgeCard key={j.name} judge={j} round={judging.round} onPress={() => onOpen(j)} />
+        <JudgeCard key={j.name} judge={j} what={judging.entries?.length ? batchText(judging.entries) : `round ${judging.round}`} onPress={() => onOpen(j)} />
       ))}
     </View>
   );
 }
 
-function JudgeCard({judge: j, round, onPress}: {judge: JudgeNow; round: number; onPress: () => void}) {
+/** `what`: "round 3", or a rolling batch's entries ("P1 round 4, P3 round 2"). */
+function JudgeCard({judge: j, what, onPress}: {judge: JudgeNow; what: string; onPress: () => void}) {
   const t = useTheme();
   const beat = j.exists ? pulse(j.active_at, j.finished) : null;
   const took = elapsed(j.started_at);
@@ -30,7 +31,7 @@ function JudgeCard({judge: j, round, onPress}: {judge: JudgeNow; round: number; 
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`Judge ${j.name}, scoring round ${round}`}
+      accessibilityLabel={`Judge ${j.name}, scoring ${what}`}
       onPress={onPress}
       style={({pressed}) => ({
         backgroundColor: pressed ? t.surfaceHigh : t.accentSoft,
@@ -41,7 +42,7 @@ function JudgeCard({judge: j, round, onPress}: {judge: JudgeNow; round: number; 
       })}>
       <View style={{flexDirection: 'row', alignItems: 'center'}}>
         <Text numberOfLines={2} style={{flex: 1, color: t.text, fontSize: 15, fontWeight: '700'}}>
-          {j.exists ? `${j.name} is scoring round ${round}` : `${j.name} is about to score round ${round}`}
+          {j.exists ? `${j.name} is scoring ${what}` : `${j.name} is about to score ${what}`}
         </Text>
         {!!beat && (
           <Text numberOfLines={1} style={{flexShrink: 0, marginLeft: 8, color: beat === 'working…' ? t.accent : t.warn, fontSize: 12, fontWeight: '700'}}>

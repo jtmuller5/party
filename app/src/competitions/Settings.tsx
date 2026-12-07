@@ -35,11 +35,12 @@ export function CompetitionSettingsSheet({
   onSaved: (fresh?: Competition) => void;
 }) {
   const t = useTheme();
-  const spec = (c?.spec ?? {}) as {timeout_min?: number; best_ball?: boolean};
+  const spec = (c?.spec ?? {}) as {timeout_min?: number; best_ball?: boolean; rolling?: boolean};
   const [minutes, setMinutes] = useState('60');
   const [target, setTarget] = useState('9.0');
   const [rounds, setRounds] = useState('3');
   const [bestBall, setBestBall] = useState(false);
+  const [rolling, setRolling] = useState(false);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open || !c) return;
@@ -47,6 +48,7 @@ export function CompetitionSettingsSheet({
     setTarget((c.target ?? 9).toFixed(1));
     setRounds(String(c.max_rounds ?? 3));
     setBestBall(!!spec.best_ball);
+    setRolling(!!spec.rolling);
     // Only when it opens: a poll must not overwrite what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -58,6 +60,7 @@ export function CompetitionSettingsSheet({
         target: num(target),
         max_rounds: num(rounds),
         best_ball: bestBall,
+        ...(rolling !== !!spec.rolling ? {rolling} : {}),
       });
       onSaved(got.competition);
       onClose();
@@ -97,6 +100,15 @@ export function CompetitionSettingsSheet({
             </Text>
           </View>
           <Switch accessibilityLabel="Best ball: everyone starts each round from the leader" value={bestBall} onValueChange={setBestBall} />
+        </View>
+        <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 14}}>
+          <View style={{flex: 1}}>
+            <Text style={{color: t.text, fontSize: 15}}>Rolling rounds</Text>
+            <Text style={{color: t.faint, fontSize: 12, marginTop: 2}}>
+              Each competitor builds and is judged at its own pace. Takes effect the next time the competition starts.
+            </Text>
+          </View>
+          <Switch accessibilityLabel="Rolling rounds: each competitor at its own pace" value={rolling} onValueChange={setRolling} />
         </View>
       </View>
     </Sheet>

@@ -66,6 +66,7 @@ export default function CompetitorScreen({
   round: first,
   models = {},
   judge = false,
+  batch,
 }: {
   projectId: string;
   slug: string;
@@ -79,6 +80,8 @@ export default function CompetitorScreen({
   models?: Record<string, string>;
   /** A judge's page: `label` is the judge's name, its feed and its way through the evidence. */
   judge?: boolean;
+  /** Rolling rounds: the judging batch a judge's page is for. */
+  batch?: number;
 }) {
   const t = useTheme();
   const nav = useNav();
@@ -105,7 +108,7 @@ export default function CompetitorScreen({
     let next: number | null = null;
     try {
       const got = judge
-        ? await competitionsApi.judge(projectId, slug, round, label, STEPS_FETCHED)
+        ? await competitionsApi.judge(projectId, slug, round, label, STEPS_FETCHED, batch)
         : await competitionsApi.round(projectId, slug, round, label, STEPS_FETCHED);
       if (got.round !== round) return;
       const sig = signature(got);
@@ -117,7 +120,7 @@ export default function CompetitorScreen({
       // Its agent at work: every 4 s. Its run finished (or a past round): never; pull down, a
       // round chip or coming back to the app loads it again.
       const building = got.current && isLive(got.status) && (got.state === 'building' || got.state === 'waiting') && !got.activity.finished;
-      const scoring = got.current && got.status === 'judging' && got.state !== 'scored' && !(judge && got.activity.finished);
+      const scoring = got.current && (got.status === 'judging' || got.state === 'judging') && got.state !== 'scored' && !(judge && got.activity.finished);
       if (!judge && scoring) {
         try {
           const j = await competitionsApi.judging(projectId, slug, round);
@@ -135,7 +138,7 @@ export default function CompetitorScreen({
       next = 30000;
     }
     if (next) timer.current = setTimeout(load, next);
-  }, [projectId, slug, round, label, boardLoad, judge]);
+  }, [projectId, slug, round, label, boardLoad, judge, batch]);
 
   useEffect(() => {
     setD(null);

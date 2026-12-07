@@ -230,12 +230,22 @@ def archive(c, spec, board, rounds=None):
                           and _int(e.get("round")) == rnd), None)
             done = next((_iso(e.get("ts")) for e in events if e.get("kind") == "submitted" and e.get("who") == label
                          and _int(e.get("round")) == rnd), None)
-            others = [0.0 if o.get("dq") else float(o.get("score") or 0) for o in entries if o is not h]
+            if spec.get("rolling") and h.get("ts"):
+                # rolling: rounds are per competitor, so rank against each other competitor's
+                # latest entry judged by the same moment
+                latest = {}
+                for o in history:
+                    if o.get("label") != label and o.get("ts") and str(o["ts"]) <= str(h["ts"]):
+                        latest[o.get("label")] = o
+                peers = list(latest.values())
+            else:
+                peers = [o for o in entries if o is not h]
+            others = [0.0 if o.get("dq") else float(o.get("score") or 0) for o in peers]
             files = files_by_label.get(label, [])
             rows[(rnd, label)] = {
                 "project": pathlib.Path(c.project).name, "slug": c.slug, "round": rnd, "label": label,
                 "kind": kind, "model": model, "score": score, "dq": bool(h.get("dq")),
-                "rank": 1 + sum(1 for o in others if o > score), "entries": len(entries),
+                "rank": 1 + sum(1 for o in others if o > score), "entries": len(others) + 1,
                 "tokens": _tokens(src / label / "agent.log"),
                 "minutes": round((done - start) / 60, 1) if start and done and done > start else None,
                 "sha": sha, "tag": tag,
