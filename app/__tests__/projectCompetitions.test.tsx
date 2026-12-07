@@ -76,7 +76,11 @@ const boardPosts = [
 ];
 
 const claude = ['opus', 'sonnet', 'fable', 'haiku'].map(m => ({kind: 'claude', model: m, label: `Claude ${m}`}));
-const options = {competitors: [...claude, {kind: 'gateway', model: 'local:a-local-model-with-a-long-name', label: 'A local model with a rather long label', context: 32768}],
+const options = {competitors: [
+    ...claude.map(c => ({...c, group: 'Claude'})),
+    {kind: 'codex', model: 'sol', label: 'GPT Sol · Codex', group: 'Codex'},
+    {kind: 'antigravity', model: 'pro', label: 'Gemini Pro · Antigravity', group: 'Gemini'},
+    {kind: 'gateway', model: 'local:a-local-model-with-a-long-name', label: 'A local model with a rather long label', context: 32768, group: 'Local'}],
   judges: claude.map(c => ({model: c.model, label: c.label})), defaults: {judge: 'fable', rounds: 3, target: 9, minutes: 60}};
 
 const judgingNow = {round: 2, active: true, done: false, judges: [{
@@ -497,7 +501,7 @@ test('a new competition: the form, its defaults, and what Create sends', async (
   expect(sent?.body).toEqual({
     title: 'Human model', build: 'The body the viewer draws.', judge_by: 'smoothness, accuracy',
     competitors: [{kind: 'claude', model: 'opus'}, {kind: 'gateway', model: 'local:a-local-model-with-a-long-name'}, {kind: 'claude', model: 'haiku'}],
-    judge: 'fable', rounds: 4, target: 9, minutes: 60, best_ball: false,
+    judge: 'fable', rounds: 4, target: 9, minutes: 60, best_ball: false, auto_start: true,
   });
   await ReactTestRenderer.act(async () => r.unmount());
 });
@@ -1013,6 +1017,53 @@ test('once the winner is shipping, the outcome moves to the leaderboard heading'
   await ReactTestRenderer.act(async () => r4.unmount());
 });
 
+test('the picker groups models by provider; a Codex or Gemini competitor is sent by its id; up to 8; auto-start can be turned off', async () => {
+  const r = await mount(<NewCompetitionScreen projectId="p1" />);
+  const type = async (label: string, v: string) => {
+    const f = r.root.findAll(n => n.props.accessibilityLabel === label && typeof n.props.onChangeText === 'function');
+    await ReactTestRenderer.act(async () => f[f.length - 1].props.onChangeText(v));
+  };
+  await type('Title', 'Mixed');
+  await type('What to build', 'Something.');
+  await press(r, 'Competitor P1: Claude opus');
+  const s = texts(r);
+  for (const g of ['|Claude|', '|Codex|', '|Gemini|', '|Local|']) expect(s).toContain(g);
+  expect(s).toContain('The Codex CLI, on its own login');
+  await press(r, 'GPT Sol · Codex');
+  for (let i = 0; i < 6; i++) await press(r, 'Add a competitor');
+  expect(r.root.findAll(n => n.props.accessibilityLabel === 'Add a competitor' && typeof n.props.onPress === 'function').length).toBe(0);
+  expect(texts(r)).toContain('2 to 8.');
+  const sw = r.root.findAll(n => n.props.accessibilityLabel === 'Start automatically when setup is done' && typeof n.props.onValueChange === 'function');
+  expect(sw[sw.length - 1].props.value).toBe(true);
+  await ReactTestRenderer.act(async () => sw[sw.length - 1].props.onValueChange(false));
+  await press(r, 'Create');
+  const sent = posts.filter(p => p.path === '/projects/p1/competitions').pop();
+  expect(sent?.body.competitors.length).toBe(8);
+  expect(sent?.body.competitors[0]).toEqual({kind: 'codex', model: 'sol'});
+  expect(sent?.body.auto_start).toBe(false);
+  await ReactTestRenderer.act(async () => r.unmount());
+
+  // Adding one mid-competition sends its id with its provider.
+  const r2 = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r2, 'More');
+  await press(r2, 'Add a competitor');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
+  await press(r2, 'Gemini Pro · Antigravity');
+  await press(r2, 'Add');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/roster', method: 'POST', body: {model: 'gemini:pro'}});
+  await ReactTestRenderer.act(async () => r2.unmount());
+});
+
+test('auto-start and a raw log line read plainly', async () => {
+  expect(eventSentence({kind: 'autostart', who: 'party', text: 'started automatically after setup', round: 0}, {})).toBe('Started automatically after setup');
+  const {StepRow} = require('../src/competitions/CompetitorScreen');
+  const r = await mount(<StepRow step={{n: 1, ts: null, kind: 'raw', text: 'codex: warning: something'}} />);
+  expect(texts(r)).toContain('Output|');
+  expect(texts(r)).toContain('codex: warning: something');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
 describe('at 340 px with text at 1.3x', () => {
   beforeEach(() => {
     jest.spyOn(Dimensions, 'get').mockReturnValue({width: 340, height: 760, scale: 2.625, fontScale: 1.3});
@@ -1049,9 +1100,8 @@ describe('at 340 px with text at 1.3x', () => {
   test('the new competition form fits', async () => {
     const r = await mount(<NewCompetitionScreen projectId="p1" />);
     await check(r, 'new competition');
-    await press(r, 'Add a competitor');
-    await press(r, 'Add a competitor');
-    await check(r, 'new competition, four competitors');
+    for (let i = 0; i < 6; i++) await press(r, 'Add a competitor');
+    await check(r, 'new competition, eight competitors');
     await press(r, 'Competitor P2: A local model with a rather long label');
     await check(r, 'model picker');
     await ReactTestRenderer.act(async () => r.unmount());

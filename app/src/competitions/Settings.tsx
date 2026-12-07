@@ -3,13 +3,13 @@ import {Alert, Pressable, ScrollView, Switch, Text, TextInput, View} from 'react
 import {ChevronDown} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
-import {Competition, CompetitionOptions, ModelChoice, competitionsApi} from '../api/competitions';
-import {Sheet, SheetRow} from '../components/Sheet';
+import {Competition, CompetitionOptions, ModelChoice, choiceId, competitionsApi} from '../api/competitions';
+import {Sheet} from '../components/Sheet';
 import {ErrorNote, Header, HeaderAction, Loading} from '../components/ui';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
-import {leanByDefault} from './Roster';
+import {ModelRows, leanByDefault} from './Roster';
 
 type RosterEntry = {label: string; kind?: string; model?: string; lean?: boolean; context?: number; max_output?: number; benched?: boolean};
 
@@ -152,7 +152,7 @@ export function CompetitorSettingsScreen({projectId, slug, label, onSaved}: {pro
     setBusy(true);
     try {
       await competitionsApi.configure(projectId, slug, label, {
-        model: pick.kind === 'claude' ? `claude:${pick.model}` : pick.model,
+        model: choiceId(pick),
         lean: pick.kind === 'gateway' ? lean : undefined,
         context: pick.kind === 'gateway' ? num(context) : undefined,
         max_output: pick.kind === 'gateway' ? num(maxOut) : undefined,
@@ -230,23 +230,19 @@ export function CompetitorSettingsScreen({projectId, slug, label, onSaved}: {pro
         </ScrollView>
       )}
       <Sheet open={picking} onClose={() => setPicking(false)} title={`${label}'s model`}>
-        {(opts?.competitors ?? []).map(m => (
-          <SheetRow
-            key={`${m.kind}-${m.model}`}
-            label={m.label}
-            detail={m.kind === 'claude' ? 'Claude, through its CLI' : `${m.model}, through the gateway`}
-            selected={pick?.kind === m.kind && pick?.model === m.model}
-            onPress={() => {
-              setPick(m);
-              if (m.kind === 'gateway') {
-                setLean(leanByDefault(m));
-                setContext(m.context ? String(m.context) : '');
-                setMaxOut('');
-              }
-              setPicking(false);
-            }}
-          />
-        ))}
+        <ModelRows
+          options={opts?.competitors ?? []}
+          selected={pick}
+          onPick={m => {
+            setPick(m);
+            if (m.kind === 'gateway') {
+              setLean(leanByDefault(m));
+              setContext(m.context ? String(m.context) : '');
+              setMaxOut('');
+            }
+            setPicking(false);
+          }}
+        />
       </Sheet>
     </View>
   );

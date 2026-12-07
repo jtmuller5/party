@@ -2,10 +2,50 @@ import React, {useEffect, useState} from 'react';
 import {Alert, Switch, Text, View} from 'react-native';
 
 import {errorText} from '../api/client';
-import {Competition, CompetitionOptions, ModelChoice, competitionsApi} from '../api/competitions';
+import {Competition, CompetitionOptions, ModelChoice, choiceDetail, choiceId, competitionsApi} from '../api/competitions';
 import {Sheet, SheetRow} from '../components/Sheet';
 import {HeaderAction} from '../components/ui';
 import {useTheme} from '../theme';
+
+const GROUP_ORDER = ['Claude', 'Codex', 'Gemini', 'Local'];
+
+/** The models to pick from, under their provider's heading, as the gateway groups them. */
+export function ModelRows({
+  options,
+  selected,
+  onPick,
+}: {
+  options: ModelChoice[];
+  selected?: Pick<ModelChoice, 'kind' | 'model'> | null;
+  onPick: (m: ModelChoice) => void;
+}) {
+  const t = useTheme();
+  const groups = [...new Set(options.map(m => m.group ?? 'Other'))].sort(
+    (a, b) => (GROUP_ORDER.indexOf(a) + 1 || 99) - (GROUP_ORDER.indexOf(b) + 1 || 99),
+  );
+  return (
+    <>
+      {groups.map(g => (
+        <View key={g}>
+          <Text style={{color: t.muted, fontSize: 12, fontWeight: '700', letterSpacing: 0.6, textTransform: 'uppercase', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 2}}>
+            {g}
+          </Text>
+          {options
+            .filter(m => (m.group ?? 'Other') === g)
+            .map(m => (
+              <SheetRow
+                key={`${m.kind}-${m.model}`}
+                label={m.label}
+                detail={choiceDetail(m)}
+                selected={selected?.kind === m.kind && selected?.model === m.model}
+                onPress={() => onPick(m)}
+              />
+            ))}
+        </View>
+      ))}
+    </>
+  );
+}
 
 /** A model's context window is small enough that lean mode helps (2026-12-06: 64k or less). */
 export const leanByDefault = (m: ModelChoice | null) => !!m && m.kind === 'gateway' && !!m.context && m.context <= 65536;
@@ -52,8 +92,8 @@ export function AddCompetitorSheet({
     setBusy(true);
     try {
       const got = await competitionsApi.addCompetitor(projectId, slug, {
-        model: pick.model,
-        lean,
+        model: choiceId(pick),
+        lean: pick.kind === 'gateway' ? lean : undefined,
       });
       onAdded(got.label, got.competition);
       onClose();
@@ -73,18 +113,14 @@ export function AddCompetitorSheet({
       <Text style={{color: t.muted, fontSize: 13, paddingHorizontal: 16, paddingBottom: 6}}>
         {`Joins from round ${joinsFrom}, on its own branch, with the brief, the rubric and the board.`}
       </Text>
-      {(opts?.competitors ?? []).map(m => (
-        <SheetRow
-          key={`${m.kind}-${m.model}`}
-          label={m.label}
-          detail={m.kind === 'claude' ? 'Claude, through its CLI' : `${m.model}, through the gateway${m.context ? ` · ${Math.round(m.context / 1024)}k context` : ''}`}
-          selected={pick?.kind === m.kind && pick?.model === m.model}
-          onPress={() => {
-            setPick(m);
-            setLean(leanByDefault(m));
-          }}
-        />
-      ))}
+      <ModelRows
+        options={opts?.competitors ?? []}
+        selected={pick}
+        onPick={m => {
+          setPick(m);
+          setLean(leanByDefault(m));
+        }}
+      />
       <View style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12}}>
         <View style={{flex: 1}}>
           <Text style={{color: t.text, fontSize: 15}}>Lean mode</Text>

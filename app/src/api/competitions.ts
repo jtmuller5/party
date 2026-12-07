@@ -29,7 +29,30 @@ export type CompetitionSummary = {
 
 export type Runner = {alive: boolean; pid: number | null; stopping: boolean};
 
-export type ModelChoice = {kind: 'claude' | 'gateway'; model: string; label: string; context?: number | null};
+export type ModelChoice = {
+  kind: 'claude' | 'codex' | 'antigravity' | 'gateway';
+  model: string;
+  label: string;
+  context?: number | null;
+  /** The provider, as the gateway groups its list: Claude, Codex, Gemini, Local. */
+  group?: string;
+};
+
+/** A picker choice as the id the roster calls take: claude:opus, codex:sol, gemini:pro, or a local id. */
+export function choiceId(m: Pick<ModelChoice, 'kind' | 'model'>): string {
+  if (m.kind === 'claude') return `claude:${m.model}`;
+  if (m.kind === 'codex') return `codex:${m.model}`;
+  if (m.kind === 'antigravity') return `gemini:${m.model}`;
+  return m.model;
+}
+
+/** How a choice runs, in a few words, for a picker row. */
+export function choiceDetail(m: Pick<ModelChoice, 'kind' | 'model' | 'context'>): string {
+  if (m.kind === 'claude') return 'Claude Code, on its own login';
+  if (m.kind === 'codex') return 'The Codex CLI, on its own login';
+  if (m.kind === 'antigravity') return 'The Antigravity CLI, on its own login';
+  return `${m.model}, through the gateway${m.context ? ` · ${Math.round(m.context / 1024)}k context` : ''}`;
+}
 export type CompetitionOptions = {
   competitors: ModelChoice[];
   judges: {model: string; label: string}[];
@@ -45,6 +68,7 @@ export type NewCompetition = {
   target: number;
   minutes: number;
   best_ball?: boolean;
+  auto_start?: boolean;
 };
 
 export type Settings = {timeout_min?: number; target?: number; max_rounds?: number; best_ball?: boolean};
@@ -100,7 +124,7 @@ export type Step = {
   /** Its number in the log, in the order read: a stable key. */
   n: number;
   ts: string | null;
-  kind: 'text' | 'tool' | 'result' | 'final';
+  kind: 'text' | 'tool' | 'result' | 'final' | 'raw';
   tool?: string;
   text: string;
   error?: boolean;
@@ -452,6 +476,8 @@ export function eventSentence(e: CompetitionEvent, models: Record<string, string
       const m = text.match(/after (\d+) min/);
       return `${me} was stopped by you${m ? ` after ${m[1]} min` : ''}; its work so far is handed in`;
     }
+    case 'autostart':
+      return 'Started automatically after setup';
     case 'config':
       return `${me} changes: ${text}`;
     case 'settings':

@@ -437,7 +437,7 @@ export default function CompetitorScreen({
 const renderStep = ({item}: {item: Step}) => <StepRow step={item} />;
 
 /** How many lines a step shows until tapped: its final reply more than the rest. */
-const CLAMP: Record<Step['kind'], number> = {final: 8, text: 3, tool: 3, result: 3};
+const CLAMP: Record<Step['kind'], number> = {final: 8, text: 3, tool: 3, result: 3, raw: 3};
 
 /** One step of the agent's work: what it said, a tool call, a tool's answer, its final reply.
  * Clamped to a few lines; a tap shows all of it. */
@@ -445,7 +445,15 @@ export const StepRow = memo(function StepRow({step: s, compact}: {step: Step; co
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const head =
-    s.kind === 'tool' ? s.tool ?? 'Tool' : s.kind === 'result' ? `${s.tool ? `${s.tool} ` : ''}result` : s.kind === 'final' ? 'Final reply' : 'Said';
+    s.kind === 'tool'
+      ? s.tool ?? 'Tool'
+      : s.kind === 'result'
+      ? `${s.tool ? `${s.tool} ` : ''}result`
+      : s.kind === 'final'
+      ? 'Final reply'
+      : s.kind === 'raw'
+      ? 'Output'
+      : 'Said';
   const color = s.error ? t.error : s.kind === 'tool' ? t.accent : s.kind === 'final' ? t.ok : t.muted;
   return (
     <Pressable
@@ -473,7 +481,7 @@ export const StepRow = memo(function StepRow({step: s, compact}: {step: Step; co
           color: s.kind === 'result' ? t.muted : t.text,
           fontSize: compact ? 12 : s.kind === 'tool' || s.kind === 'result' ? 13 : 14,
           lineHeight: s.kind === 'tool' || s.kind === 'result' ? 18 : 20,
-          fontFamily: s.kind === 'tool' ? MONO : undefined,
+          fontFamily: s.kind === 'tool' || s.kind === 'raw' ? MONO : undefined,
           marginTop: 1,
         }}>
         {s.text}

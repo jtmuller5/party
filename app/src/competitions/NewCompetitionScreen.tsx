@@ -4,12 +4,16 @@ import {ChevronDown, Plus, X} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {CompetitionOptions, ModelChoice, competitionsApi} from '../api/competitions';
+import {ModelRows} from './Roster';
 import {Sheet, SheetRow} from '../components/Sheet';
 import {ErrorNote, Header, HeaderAction, Loading} from '../components/ui';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import CompetitionScreen, {useLast} from './CompetitionScreen';
+
+/** At most this many competitors (the roster's own limit). */
+const MAX = 8;
 
 const FALLBACK: CompetitionOptions = {
   competitors: ['opus', 'sonnet', 'fable', 'haiku'].map(m => ({kind: 'claude', model: m, label: `Claude ${m[0].toUpperCase()}${m.slice(1)}`})),
@@ -40,6 +44,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   const [picking, setPicking] = useState<number | 'judge' | null>(null);
   const [busy, setBusy] = useState(false);
   const [bestBall, setBestBall] = useState(false);
+  const [autoStart, setAutoStart] = useState(true);
   // What the picker shows while it slides away: the one that was open, not the other.
   const shownPick = useLast(picking);
 
@@ -77,6 +82,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
         target: parseFloat(target) || 9,
         minutes: parseInt(minutes, 10) || 60,
         best_ball: bestBall,
+        auto_start: autoStart,
       });
       onCreated?.();
       nav.pop();
@@ -140,7 +146,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
             style={[field, {minHeight: 80, textAlignVertical: 'top'}]}
           />
 
-          {label('Competitors', '2 to 4. Each builds its own entry on its own branch.')}
+          {label('Competitors', `2 to ${MAX}. Each builds its own entry on its own branch.`)}
           {roster.map((c, i) => (
             <View key={i} style={{flexDirection: 'row', alignItems: 'center', marginBottom: 8}}>
               <Text numberOfLines={1} style={{width: 30, color: t.muted, fontWeight: '700'}}>
@@ -155,7 +161,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
                   {c.label}
                 </Text>
                 <Text numberOfLines={1} style={{flexShrink: 0, color: t.faint, fontSize: 12, marginHorizontal: 6}}>
-                  {c.kind === 'claude' ? 'Claude' : 'gateway'}
+                  {c.group ?? (c.kind === 'claude' ? 'Claude' : 'Local')}
                 </Text>
                 <ChevronDown color={t.muted} size={18} />
               </Pressable>
@@ -171,7 +177,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
               )}
             </View>
           ))}
-          {roster.length < 4 && (
+          {roster.length < MAX && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Add a competitor"
@@ -220,6 +226,13 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
             </View>
             <Switch accessibilityLabel="Best ball: everyone starts each round from the leader" value={bestBall} onValueChange={setBestBall} />
           </View>
+          <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 16}}>
+            <View style={{flex: 1}}>
+              <Text style={{color: t.text, fontSize: 14, fontWeight: '700'}}>Start automatically when setup is done</Text>
+              <Text style={{color: t.faint, fontSize: 12, marginTop: 2}}>The first round begins as soon as the setup chat marks it ready.</Text>
+            </View>
+            <Switch accessibilityLabel="Start automatically when setup is done" value={autoStart} onValueChange={setAutoStart} />
+          </View>
           <Text style={{color: t.faint, fontSize: 12, marginTop: 14}}>
             Create starts a chat in this project that writes the full brief, the rubric and a harness. Start the competition once it says ready.
           </Text>
@@ -238,19 +251,17 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
                 }}
               />
             ))
-          : opts?.competitors.map(c => (
-              <SheetRow
-                key={`${c.kind}-${c.model}`}
-                label={c.label}
-                detail={c.kind === 'claude' ? 'Claude, through its CLI' : `${c.model}, through the gateway`}
-                selected={typeof shownPick === 'number' && roster[shownPick]?.model === c.model && roster[shownPick]?.kind === c.kind}
-                onPress={() => {
+          : opts && (
+              <ModelRows
+                options={opts.competitors}
+                selected={typeof shownPick === 'number' ? roster[shownPick] : null}
+                onPick={c => {
                   const i = shownPick as number;
                   setRoster(r => r.map((x, j) => (j === i ? c : x)));
                   setPicking(null);
                 }}
               />
-            ))}
+            )}
       </Sheet>
     </View>
   );
