@@ -95,24 +95,34 @@ test('project page: requests, answered, secrets, sessions; the editor', async ()
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
-test('recent chats, a chat, settings, folders', async () => {
+test('competitions, a chat, settings, folders', async () => {
   const r = await startApp();
-  await press(r, 'Chats');
+  await press(r, 'Competitions');
   await settle();
-  await check(r, 'recent chats');
+  await check(r, 'competitions');
+  await press(r, 'Projects');
+  await press(r, /^Level \d+ Party$/);
+  await settle();
   await press(r, 'Chat Port the units screen');
   await settle();
   await check(r, 'chat');
   await press(r, 'Back');
+  await press(r, 'Back');
+  await press(r, /^Level \d+ Garden Planner$/);
+  await settle();
   await press(r, 'Chat Raised bed layout');
   await settle();
   await check(r, 'chat with a question card');
   await press(r, 'Back');
+  await press(r, 'Back');
+  await press(r, /^Level \d+ Party$/);
+  await settle();
   await press(r, 'Chat Port the units screen');
   await settle();
   await press(r, /^Model:/);
   await check(r, 'chat model picker');
   await press(r, 'Close');
+  await press(r, 'Back');
   await press(r, 'Back');
   await press(r, 'Settings');
   await check(r, 'settings');

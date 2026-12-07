@@ -548,6 +548,11 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
     }
     return {targets: ['all', 'judge', 'P1', 'P2', 'P3'], notes: [...notes].reverse()};
   }
+  // Every project's competitions, for the Competitions tab: the one demo competition.
+  if (path === '/competitions' && method === 'GET') {
+    const {spec: _s, leaderboard: _l, brief: _b, rubric: _r, events: _e, live: _v, rounds: _o, runner: _n, ...summary} = demoCompetition(now);
+    return [{...summary, project_id: 'p_party', project_name: 'Party'}];
+  }
   if (parts[0] === 'projects' && parts[2] === 'competitions' && method === 'GET') {
     const c = demoCompetition(now);
     if (parts[1] !== 'p_party') return parts[3] ? notFound() : [];

@@ -25,8 +25,8 @@ test('first run asks for a server, and Try the demo opens the party', async () =
   expect(s).not.toContain('Lv.31 Ledger'); // not in the name's slot
   expect(s).toContain('Ledger API');
   expect(s).toContain('2 requests for you');
-  // Three tabs in the bottom bar (2026-12-06): Projects, Chats, For you.
-  expect(r.root.findAll(n => n.props.accessibilityRole === 'tab' && typeof n.type === 'string').map(n => n.props.accessibilityLabel)).toEqual(['Projects', 'Chats', 'For you']);
+  // Three tabs in the bottom bar (2026-12-06): Projects, Competitions, For you.
+  expect(r.root.findAll(n => n.props.accessibilityRole === 'tab' && typeof n.type === 'string').map(n => n.props.accessibilityLabel)).toEqual(['Projects', 'Competitions', 'For you']);
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
@@ -124,7 +124,7 @@ test('the filter sheet keeps only projects that need you, and counts on its badg
 
 test('a new chat sends its first message and the demo replies', async () => {
   const r = await startApp();
-  await press(r, 'Chats');
+  await press(r, /^Level \d+ Party$/);
   await settle();
   expect(texts(r)).toContain('Port the units screen');
   await press(r, 'New chat');
@@ -151,5 +151,21 @@ test('New project: a name makes its folder where the others live, and opens it',
   const p = mockDb().projects.find(x => x.name === 'My New App')!;
   expect(p.path).toBe('/home/demo/projects/my-new-app');
   expect(texts(r)).toContain('Sessions');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('the Competitions tab lists every running competition, with its project, and opens one', async () => {
+  const r = await startApp();
+  await press(r, 'Competitions');
+  await settle();
+  const s = texts(r);
+  expect(s).toContain('Competitions');
+  expect(s).toContain('Most accurate stick figure');
+  expect(s).toContain('Party · ');
+  await press(r, /Most accurate stick figure/);
+  await settle();
+  expect(texts(r)).toContain('Most accurate stick figure');
+  await press(r, 'Back');
+  await press(r, 'Projects');
   await ReactTestRenderer.act(async () => r.unmount());
 });

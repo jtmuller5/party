@@ -51,7 +51,7 @@ test('a chat opens in the Claude app, and comes back', async () => {
   const {Linking} = require('react-native');
   const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
   const r = await startApp();
-  await press(r, 'Chats');
+  await press(r, /^Level \d+ Party$/);
   await settle();
   await press(r, 'Chat Port the units screen');
   await settle();
@@ -74,8 +74,7 @@ test('a chat opens in the Claude app, and comes back', async () => {
 
 test('a reply that asks is a card: the answers go as the next message and stay on the card', async () => {
   const r = await startApp();
-  // The last test left the recent chats showing, and the app remembers that.
-  if (r.root.findAll(n => n.props.accessibilityLabel === 'Chats' && n.props.accessibilityRole === 'tab').length) await press(r, 'Chats');
+  await press(r, /^Level \d+ Garden Planner$/);
   await settle();
   await press(r, 'Chat Raised bed layout');
   await settle();

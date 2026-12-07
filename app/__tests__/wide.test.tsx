@@ -12,7 +12,7 @@ const has = (r: ReactTestRenderer.ReactTestRenderer, label: string) => r.root.fi
 
 test("the Fold open: the grid, then a project's sessions beside its newest chat", async () => {
   const r = await startApp();
-  for (const l of ['New chat', 'Projects', 'Chats', 'For you', 'Settings', 'New project']) expect(has(r, l)).toBe(true);
+  for (const l of ['New chat', 'Projects', 'Competitions', 'For you', 'Settings', 'New project']) expect(has(r, l)).toBe(true);
   // The grid the whole width, and no list beside it.
   expect(has(r, 'Level 31 Ledger API')).toBe(true);
   expect(has(r, 'Hide the list')).toBe(false);

@@ -1,7 +1,7 @@
 import React, {useMemo, useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
 import {useSafeAreaInsets} from '../safeArea';
-import {FolderPlus, Inbox, LayoutGrid, LucideIcon, MessagesSquare, Plus, Settings as Gear, SlidersHorizontal} from 'lucide-react-native';
+import {FolderPlus, Inbox, LayoutGrid, LucideIcon, Plus, Settings as Gear, SlidersHorizontal, Trophy} from 'lucide-react-native';
 
 import {api, errorText} from '../api/client';
 import type {Chat, Project} from '../api/types';
@@ -23,11 +23,11 @@ import {PaneContext} from '../wide';
 import LoopScreen from '../loops/LoopScreen';
 import CompetitionScreen from '../competitions/CompetitionScreen';
 import ChatScreen from './ChatScreen';
-import {RecentChats} from './PartyScreen';
+import {ActiveCompetitions, activeLine, useActiveCompetitions} from '../competitions/ActiveCompetitions';
 import ProjectScreen from './ProjectScreen';
 import SettingsScreen from './SettingsScreen';
 
-type Dest = 'projects' | 'chats' | 'foryou' | 'settings';
+type Dest = 'projects' | 'competitions' | 'foryou' | 'settings';
 /** The chat the page pane shows: one that exists, or a new one in a project. */
 type Sel =
   | {kind: 'chat'; id: string; projectId: string; projectName: string; title: string}
@@ -42,14 +42,15 @@ const LIST = 340;
 /**
  * THE WIDE LAYOUT (the Fold open, a tablet). 2026-12-04: a list of projects beside a
  * grid of the same projects said everything twice. So: a rail of destinations on the left
- * (a + for a new chat, Projects, Chats, For you, Settings), and under Projects
+ * (a + for a new chat, Projects, Competitions, For you, Settings), and under Projects
  *
  *   - nothing chosen: the projects as a grid, the whole width;
  *   - a project chosen: its page as the list (what waits on you, its sessions and chats,
  *     a back arrow to the grid), and the chat on the right: the one tapped, else its
  *     newest, else a new one.
  *
- * Chats lists the recent chats of every project instead. The chat's header folds the list
+ * Competitions lists those still going in every project instead (it replaced Chats on
+ * 2026-12-06). The chat's header folds the list
  * away and back. Folded, the phone shows the one-page layout.
  */
 export default function WideShell() {
@@ -57,10 +58,11 @@ export default function WideShell() {
   const d = usePartyData();
   const insets = useSafeAreaInsets();
   const [stored, setDest] = usePref<Dest>('wide.dest', 'projects');
-  // A place since removed (Projects & folders, 2026-12-06) opens the grid.
-  const dest: Dest = (['projects', 'chats', 'foryou', 'settings'] as Dest[]).includes(stored) ? stored : 'projects';
+  // A place since removed (Projects & folders, Chats, 2026-12-06) opens the grid.
+  const dest: Dest = (['projects', 'competitions', 'foryou', 'settings'] as Dest[]).includes(stored) ? stored : 'projects';
   const [listOpen, setListOpen] = usePref<boolean>('wide.listOpen', true);
   const forYou = useForYou();
+  const competitions = useActiveCompetitions();
   const [projectId, setProjectId] = useState<string | null>(null);
   const [sel, setSel] = useState<Sel>(null);
   const [newChat, setNewChat] = useState(false);
@@ -114,14 +116,14 @@ export default function WideShell() {
   const startChat = () => {
     const p = project((dest === 'projects' && projectId) || d.settings.default_project);
     if (p) {
-      if (dest !== 'projects' && dest !== 'chats') setDest('projects');
-      if (dest !== 'chats') setProjectId(p.id);
+      if (dest !== 'projects') setDest('projects');
+      setProjectId(p.id);
       openChat(p);
     } else setNewChat(true);
   };
 
   const grid = dest === 'projects' && !projectId;
-  const list = (dest === 'projects' && !!projectId) || dest === 'chats' || dest === 'foryou';
+  const list = (dest === 'projects' && !!projectId) || dest === 'competitions' || dest === 'foryou';
   const selKey = sel ? `${sel.kind}-${sel.kind === 'new' ? sel.projectId : sel.id}` : `none-${dest}`;
   const page =
     dest === 'settings' ? (
@@ -134,10 +136,10 @@ export default function WideShell() {
       <CompetitionScreen projectId={sel.projectId} slug={sel.id} title={sel.name} />
     ) : sel?.kind === 'new' ? (
       <ChatScreen projectId={sel.projectId} projectName={sel.projectName} />
-    ) : dest === 'chats' || dest === 'foryou' ? (
+    ) : dest === 'competitions' || dest === 'foryou' ? (
       <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24}}>
         <Text style={{color: t.muted, textAlign: 'center'}}>
-          {dest === 'chats' ? 'Pick a chat, or start one with the +.' : 'Pick a notification to open its run.'}
+          {dest === 'competitions' ? 'Pick a competition to see its leaderboard.' : 'Pick a notification to open its run.'}
         </Text>
       </View>
     ) : (
@@ -155,7 +157,7 @@ export default function WideShell() {
           <Plus color={t.text} size={24} strokeWidth={2.25} />
         </Pressable>
         <RailItem icon={LayoutGrid} label="Projects" active={dest === 'projects'} badge={d.projects.filter(needsYou).length} onPress={() => go('projects')} />
-        <RailItem icon={MessagesSquare} label="Chats" active={dest === 'chats'} onPress={() => go('chats')} />
+        <RailItem icon={Trophy} label="Competitions" active={dest === 'competitions'} badge={competitions.list?.length ?? 0} onPress={() => go('competitions')} />
         <RailItem icon={Inbox} label="For you" active={dest === 'foryou'} badge={forYou.count} onPress={() => go('foryou')} />
         <View style={{flex: 1}} />
         <RailItem icon={Gear} label="Settings" active={dest === 'settings'} onPress={() => go('settings')} />
@@ -200,15 +202,11 @@ export default function WideShell() {
                   />
                 </View>
               ) : (
-                // The recent chats keep their button clear of the navigation bar here: in the
-                // one-page layout the screen around them does it.
                 <View style={{flex: 1, paddingBottom: insets.bottom}}>
-                  <Header title="Chats" />
-                  <RecentChats
-                    projects={d.projects}
-                    defaultProject={d.settings.default_project}
-                    onOpen={openChat}
-                    selected={sel?.kind === 'chat' ? sel.id : undefined}
+                  <Header title="Competitions" subtitle={activeLine(competitions.list)} />
+                  <ActiveCompetitions
+                    data={competitions}
+                    onOpen={c => c.project_id && setSel({kind: 'competition', id: c.slug, projectId: c.project_id, name: c.title})}
                   />
                 </View>
               )}

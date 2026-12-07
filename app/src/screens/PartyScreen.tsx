@@ -1,17 +1,14 @@
-import React, {useCallback, useEffect, useMemo, useState} from 'react';
-import {FlatList, Pressable, RefreshControl, Text, View} from 'react-native';
-import {useSafeAreaInsets} from '../safeArea';
-import {FolderPlus, Inbox, LayoutGrid, MessageSquarePlus, MessagesSquare, Settings as Gear, SlidersHorizontal} from 'lucide-react-native';
+import React, {useEffect, useMemo, useState} from 'react';
+import {Pressable, Text, View} from 'react-native';
+import {FolderPlus, Inbox, LayoutGrid, Settings as Gear, SlidersHorizontal, Trophy} from 'lucide-react-native';
 
 import {api, currentConnection, errorText} from '../api/client';
-import type {Chat, Project} from '../api/types';
-import {ChatRow} from '../components/ChatRow';
+import type {Project} from '../api/types';
 import {TabBar} from '../components/TabBar';
 import {ForYou, useForYou, viewActive} from '../foryou/ForYou';
 import {toast} from '../components/Toast';
 import {useDeepLinks} from '../deepLinks';
 import {NewProjectSheet} from '../components/NewProjectSheet';
-import {Sheet, SheetRow} from '../components/Sheet';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {useNav} from '../nav';
 import {usePref} from '../prefs';
@@ -20,19 +17,23 @@ import {partyData, refresh, usePartyData} from '../store';
 import {useTheme} from '../theme';
 import {IconSheet, UnitMenuSheet} from '../units/sheets';
 import {FilterSheet} from '../units/sheets';
-import {ProjectIcon} from '../units/ProjectIcon';
 import {applyFilter, asksOpen, cleanFilter, DEFAULT_FILTER, filterActive, needsYou as isWaiting, requestsOpen, UnitFilter} from '../units/stats';
 import {UnitsGrid} from '../units/UnitsGrid';
 import {openChat} from './ProjectScreen';
 import ProjectScreen from './ProjectScreen';
 import LoopScreen from '../loops/LoopScreen';
+import {ActiveCompetitions, activeLine, useActiveCompetitions} from '../competitions/ActiveCompetitions';
+import CompetitionScreen from '../competitions/CompetitionScreen';
+import type {CompetitionSummary} from '../api/competitions';
 import SettingsScreen from './SettingsScreen';
 
-type HomeTab = 'grid' | 'chats' | 'foryou';
+type HomeTab = 'grid' | 'competitions' | 'foryou';
 
 /**
  * THE PHONE'S HOME, three tabs in a bottom bar (2026-12-06): the projects as a grid,
- * the recent chats across projects, and For you (open todos and what the loops reported).
+ * the competitions still going across projects (it replaced a Chats tab the same day:
+ * chats are reached from their project), and For you (open todos and what the loops
+ * reported).
  * The tab and the grid's filter are remembered on the device.
  */
 export default function PartyScreen() {
@@ -40,7 +41,10 @@ export default function PartyScreen() {
   const nav = useNav();
   const d = usePartyData();
   const seen = useSeen();
-  const [tab, setTab] = usePref<HomeTab>('party.tab', 'grid');
+  const [storedTab, setTab] = usePref<HomeTab>('party.tab', 'grid');
+  // A phone that last showed the old Chats tab opens on the grid.
+  const tab: HomeTab = storedTab === 'competitions' || storedTab === 'foryou' ? storedTab : 'grid';
+  const competitions = useActiveCompetitions();
   const forYou = useForYou();
   const [storedFilter, setFilter] = usePref<UnitFilter>('party.unitFilter', DEFAULT_FILTER);
   const filter = cleanFilter(storedFilter as UnitFilter & Record<string, unknown>);
@@ -51,7 +55,7 @@ export default function PartyScreen() {
 
   const shown = useMemo(() => applyFilter(filter, d.projects), [filter, d.projects]);
   // Which tabs have been shown: each mounts on first sight and then stays.
-  const [shownTabs, setShownTabs] = useState<Record<HomeTab, boolean>>({grid: false, chats: false, foryou: false});
+  const [shownTabs, setShownTabs] = useState<Record<HomeTab, boolean>>({grid: false, competitions: false, foryou: false});
   useEffect(() => {
     setShownTabs(v => (v[tab] ? v : {...v, [tab]: true}));
   }, [tab]);
@@ -64,6 +68,9 @@ export default function PartyScreen() {
   }, [d.loaded, d.projects, seen]);
 
   const openProject = (p: Project) => nav.push(`project-${p.id}`, () => <ProjectScreen projectId={p.id} />);
+  const openCompetition = (c: CompetitionSummary) =>
+    c.project_id &&
+    nav.push(`competition-${c.slug}`, () => <CompetitionScreen projectId={c.project_id!} slug={c.slug} title={c.title} />);
 
   // party://chat/<id> and party://project/<id>: a message in Gus leads back here.
   useDeepLinks(async target => {
@@ -89,8 +96,8 @@ export default function PartyScreen() {
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
-        title={tab === 'chats' ? 'Chats' : tab === 'foryou' ? 'For you' : 'Party'}
-        subtitle={tab === 'foryou' ? forYouLine(forYou) : tab === 'grid' && filterActive(filter) ? `${subtitle} · ${shown.length} shown` : subtitle}
+        title={tab === 'competitions' ? 'Competitions' : tab === 'foryou' ? 'For you' : 'Party'}
+        subtitle={tab === 'foryou' ? forYouLine(forYou) : tab === 'competitions' ? activeLine(competitions.list) : tab === 'grid' && filterActive(filter) ? `${subtitle} · ${shown.length} shown` : subtitle}
         actions={
           <>
             {tab === 'foryou' && (
@@ -151,9 +158,9 @@ export default function PartyScreen() {
                 </Pressable>
             </View>
           )}
-          {(tab === 'chats' || shownTabs.chats) && (
-            <View style={{flex: 1, display: tab === 'chats' ? 'flex' : 'none'}}>
-              <RecentChats projects={d.projects} defaultProject={d.settings.default_project} />
+          {(tab === 'competitions' || shownTabs.competitions) && (
+            <View style={{flex: 1, display: tab === 'competitions' ? 'flex' : 'none'}}>
+              <ActiveCompetitions data={competitions} onOpen={openCompetition} />
             </View>
           )}
           {(tab === 'foryou' || shownTabs.foryou) && (
@@ -179,7 +186,7 @@ export default function PartyScreen() {
         onPick={setTab}
         tabs={[
           {key: 'grid', label: 'Projects', icon: LayoutGrid, badge: needsYou},
-          {key: 'chats', label: 'Chats', icon: MessagesSquare},
+          {key: 'competitions', label: 'Competitions', icon: Trophy, badge: competitions.list?.length ?? 0},
           {key: 'foryou', label: 'For you', icon: Inbox, badge: forYou.count},
         ]}
       />
@@ -202,134 +209,4 @@ function forYouLine(f: ReturnType<typeof useForYou>): string | undefined {
   const n = f.todos.todos?.length ?? 0;
   const parts = [n ? `${n} ${n === 1 ? 'todo' : 'todos'}` : 'No todos', f.notes.unseen ? `${f.notes.unseen} new` : null];
   return parts.filter(Boolean).join(' · ');
-}
-
-/**
- * Recent chats across every project, newest first, with a New chat button. [onOpen]
- * decides where a chat opens (the wide layout's page pane); by default it is pushed.
- */
-export function RecentChats({
-  projects,
-  defaultProject,
-  onOpen,
-  selected,
-}: {
-  projects: Project[];
-  defaultProject: string;
-  onOpen?: (p: Project, chat?: Chat) => void;
-  /** The chat the page pane shows, marked in the list. */
-  selected?: string;
-}) {
-  const t = useTheme();
-  const nav = useNav();
-  const open = onOpen ?? ((p: Project, chat?: Chat) => openChat(nav, p, chat));
-  const insets = useSafeAreaInsets();
-  const [chats, setChats] = useState<Chat[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-  const [picking, setPicking] = useState(false);
-  const byId = useMemo(() => new Map(projects.map(p => [p.id, p])), [projects]);
-
-  const load = useCallback(async () => {
-    try {
-      setChats(await api.chats());
-      setError(null);
-    } catch (e) {
-      setError(errorText(e));
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-    const timer = setInterval(load, 8000);
-    return () => clearInterval(timer);
-  }, [load]);
-
-  const newChat = () => {
-    const p = byId.get(defaultProject);
-    if (p) open(p);
-    else setPicking(true);
-  };
-
-  return (
-    <View style={{flex: 1}}>
-      {chats === null ? (
-        error ? <ErrorNote text={error} onRetry={load} /> : <Loading />
-      ) : (
-        <FlatList
-          data={chats}
-          keyExtractor={c => c.id}
-          contentContainerStyle={{paddingTop: 4, paddingBottom: 96 + insets.bottom}}
-          refreshControl={
-            <RefreshControl
-              refreshing={refreshing}
-              onRefresh={async () => {
-                setRefreshing(true);
-                await load();
-                setRefreshing(false);
-              }}
-            />
-          }
-          ListEmptyComponent={<Text style={{color: t.muted, textAlign: 'center', padding: 24}}>No chats yet</Text>}
-          renderItem={({item}) => {
-            const p = byId.get(item.project_id);
-            return (
-              <ChatRow
-                chat={item}
-                project={p}
-                showProject
-                selected={item.id === selected}
-                onPress={() => p && open(p, item)}
-                onChanged={load}
-              />
-            );
-          }}
-        />
-      )}
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="New chat"
-        onPress={newChat}
-        style={{
-          position: 'absolute',
-          right: 16,
-          bottom: 16,
-          flexDirection: 'row',
-          alignItems: 'center',
-          backgroundColor: t.accent,
-          borderRadius: 16,
-          paddingHorizontal: 18,
-          paddingVertical: 14,
-          elevation: 4,
-        }}>
-        <MessageSquarePlus color={t.onAccent} size={20} />
-        <Text numberOfLines={1} style={{color: t.onAccent, fontWeight: '700', marginLeft: 8, fontSize: 15}}>New chat</Text>
-      </Pressable>
-      <Sheet open={picking} onClose={() => setPicking(false)} title="New chat in…">
-        {projects.map(p => (
-          <Pressable
-            key={p.id}
-            accessibilityRole="button"
-            accessibilityLabel={p.name}
-            onPress={() => {
-              setPicking(false);
-              open(p);
-            }}
-            style={({pressed}) => ({
-              flexDirection: 'row',
-              alignItems: 'center',
-              paddingHorizontal: 16,
-              paddingVertical: 8,
-              backgroundColor: pressed ? t.surfaceHigh : 'transparent',
-            })}>
-            <ProjectIcon project={p} size={36} />
-            <Text numberOfLines={1} style={{flex: 1, marginLeft: 12, color: t.text, fontSize: 16}}>
-              {p.name}
-            </Text>
-          </Pressable>
-        ))}
-        {projects.length === 0 && <SheetRow label="No projects yet" onPress={() => setPicking(false)} disabled />}
-      </Sheet>
-    </View>
-  );
 }

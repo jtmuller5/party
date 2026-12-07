@@ -321,6 +321,33 @@ def list_competitions(project_id: str, app: Party = Depends(party)):
     return sorted(out, key=newest, reverse=True)
 
 
+# Still going: being set up, ready to start, running or being judged.
+ACTIVE = ("setup", "ready", "running", "judging")
+
+
+@router.get("/competitions")
+def all_competitions(active: int = 0, app: Party = Depends(party)):
+    """Every project's competitions, with their project, most recently changed first
+    (the app's Competitions tab). `active=1` keeps the ones still going."""
+    from .projects import all_projects
+    with app.conn() as conn:
+        projects = all_projects(conn, archived=False)
+    out = []
+    for p in projects:
+        try:
+            rows = list_competitions(p["id"], app)
+        except HTTPException:
+            continue
+        for c in rows:
+            if not active or c["status"] in ACTIVE:
+                out.append({**c, "project_id": p["id"], "project_name": p["name"]})
+
+    def newest(c: dict) -> float:
+        u = c["updated"]
+        return float(u) if isinstance(u, (int, float)) else (0.0 if not u else _iso_seconds(str(u)))
+    return sorted(out, key=newest, reverse=True)
+
+
 def _iso_seconds(s: str) -> float:
     from datetime import datetime
     try:

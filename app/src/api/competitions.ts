@@ -22,6 +22,9 @@ export type CompetitionSummary = {
   updated: string | number | null;
   /** The chat finishing its setup, while it is being set up. */
   setup_chat?: string | null;
+  /** Set on the list across projects (GET /competitions). */
+  project_id?: string;
+  project_name?: string;
 };
 
 export type Runner = {alive: boolean; pid: number | null; stopping: boolean};
@@ -255,6 +258,8 @@ const enc = encodeURIComponent;
 
 export const competitionsApi = {
   list: (projectId: string) => call<CompetitionSummary[]>('GET', `/projects/${enc(projectId)}/competitions`),
+  /** Every project's; `active` keeps those still going (set up, ready, running, judging). */
+  all: (active = true) => call<CompetitionSummary[]>('GET', `/competitions${active ? '?active=1' : ''}`),
   get: (projectId: string, slug: string) => call<Competition>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}`),
   feedback: (projectId: string, slug: string) =>
     call<{targets: string[]; notes: Note[]}>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/feedback`),

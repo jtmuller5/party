@@ -50,7 +50,7 @@ test('add a model, make it the default, remove it', async () => {
 
 test('a chat picks its own model, and a new chat starts on the one picked', async () => {
   const r = await startApp();
-  await press(r, 'Chats');
+  await press(r, /^Level \d+ Party$/);
   await settle();
   await press(r, 'Chat Port the units screen');
   await settle();
@@ -94,7 +94,7 @@ test('with a gateway, the picker is its list: Claude, Codex and Gemini on the pl
   mockDb().gateway = 'http://gw.test';
   const r = await startApp();
   mockDb().gateway = 'http://gw.test';
-  await press(r, 'Chats');
+  await press(r, /^Level \d+ Party$/);
   await settle();
   await press(r, 'Chat Port the units screen');
   await settle();

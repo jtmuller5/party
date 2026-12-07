@@ -853,3 +853,14 @@ def test_bail_stops_the_build_and_never_the_runner(client, project, env, monkeyp
         except OSError:
             pass
         runner.wait()
+
+
+def test_every_projects_competitions_and_only_the_active_ones(client, project, env):
+    _with_sample(env)                                   # running
+    done = _with_sample(env, "finished")
+    spec = done / "competition.yaml"
+    spec.write_text(spec.read_text().replace("status: running", "status: done"))
+    got = client.get("/competitions").json()
+    assert {c["slug"] for c in got} == {"sample", "finished"}
+    assert all(c["project_id"] == project["id"] and c["project_name"] == project["name"] for c in got)
+    assert [c["slug"] for c in client.get("/competitions?active=1").json()] == ["sample"]

@@ -118,7 +118,16 @@ export function CompetitionsSection({
   );
 }
 
-export function CompetitionRow({competition: c, onPress}: {competition: CompetitionSummary; onPress: () => void}) {
+export function CompetitionRow({
+  competition: c,
+  onPress,
+  avatar,
+}: {
+  competition: CompetitionSummary;
+  onPress: () => void;
+  /** Its project's icon in place of the trophy, with the project named (the tab across projects). */
+  avatar?: React.ReactNode;
+}) {
   const t = useTheme();
   const status = statusLine(c);
   return (
@@ -134,6 +143,7 @@ export function CompetitionRow({competition: c, onPress}: {competition: Competit
         borderRadius: 10,
         backgroundColor: pressed ? t.surfaceHigh : 'transparent',
       })}>
+      {avatar ?? (
       <View
         style={{
           width: 34,
@@ -145,6 +155,7 @@ export function CompetitionRow({competition: c, onPress}: {competition: Competit
         }}>
         <Trophy color={statusColor(t, c.status) === t.faint ? t.muted : statusColor(t, c.status)} size={18} strokeWidth={2.25} />
       </View>
+      )}
       <View style={{flex: 1, marginLeft: 10}}>
         <View style={{flexDirection: 'row', alignItems: 'center'}}>
           <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 15, fontWeight: '500'}}>
@@ -155,7 +166,7 @@ export function CompetitionRow({competition: c, onPress}: {competition: Competit
           </Text>
         </View>
         <Text numberOfLines={1} style={{color: t.muted, fontSize: 13, marginTop: 2}}>
-          {leaderLine(c)}
+          {avatar && c.project_name ? `${c.project_name} · ${leaderLine(c)}` : leaderLine(c)}
         </Text>
       </View>
     </Pressable>
