@@ -921,6 +921,61 @@ test('the Competitions tab says plainly when the server is older than the app, w
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
+test('the Competitions tab: finished ones in a collapsed section that remembers, with how each came out', async () => {
+  const {ActiveCompetitions, useActiveCompetitions, activeLine, finishedResult} = require('../src/competitions/ActiveCompetitions');
+  const now = new Date().toISOString();
+  const won = {...summary, slug: 'won', title: 'Won one', status: 'done', winner: 'P2', target: 9, top: {label: 'P2', model: 'sonnet', score: 9.1, dq: false}, project_id: 'p1', updated: now};
+  const short = {...summary, slug: 'short', title: 'Short one', status: 'done', winner: 'P1', target: 9, top: {label: 'P1', model: 'opus', score: 7.9, dq: false}, project_id: 'p1', updated: now};
+  const going = {...summary, project_id: 'p1'};
+  let all: any[] = [going, won, short];
+  (globalThis as any).fetch = ((real: any) => async (url: string, init: any) => {
+    if (url.replace('http://srv:8140', '').split('?')[0] === '/competitions') {
+      return {ok: true, status: 200, text: async () => JSON.stringify(all)};
+    }
+    return real(url, init);
+  })((globalThis as any).fetch);
+  expect(finishedResult(won)).toBe('Winner: P2 · sonnet · 9.1');
+  expect(finishedResult(short)).toBe('Best P1 7.9 · target not reached');
+  let line: string | undefined;
+  function Tab() {
+    const data = useActiveCompetitions();
+    line = activeLine(data.list);
+    return <ActiveCompetitions data={data} onOpen={() => {}} />;
+  }
+  let r = await mount(<Tab />);
+  let s = texts(r);
+  expect(line).toBe('1 running');
+  expect(s).toContain('Finished · 2');
+  expect(s).not.toContain('Won one');                                    // collapsed
+  await press(r, 'Show finished competitions');
+  s = texts(r);
+  expect(s).toContain('Won one');
+  expect(s).toContain('Winner: P2 · sonnet · 9.1');
+  expect(s).toContain('Best P1 7.9 · target not reached');
+  expect(s).toContain('today');
+  await ReactTestRenderer.act(async () => r.unmount());
+  // Remembered.
+  r = await mount(<Tab />);
+  expect(texts(r)).toContain('Won one');
+  await press(r, 'Hide finished competitions');
+  await ReactTestRenderer.act(async () => r.unmount());
+  // Nothing running: it says so, and the finished ones show.
+  all = [won, short];
+  r = await mount(<Tab />);
+  s = texts(r);
+  expect(s).toContain('Nothing is running. 2 finished competitions are below');
+  expect(s).toContain('Won one');
+  expect(line).toBe('None running');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('a running competition does not show an old winner under its goal', async () => {
+  board = {...full, status: 'running', winner: 'P2'};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  expect(texts(r)).not.toContain('winner P2');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
 describe('at 340 px with text at 1.3x', () => {
   beforeEach(() => {
     jest.spyOn(Dimensions, 'get').mockReturnValue({width: 340, height: 760, scale: 2.625, fontScale: 1.3});
@@ -999,6 +1054,22 @@ describe('at 340 px with text at 1.3x', () => {
     await check(r2, 'competitor settings, a gateway model');
     expect(texts(r2)).toContain('Context window');
     await ReactTestRenderer.act(async () => r2.unmount());
+  });
+
+  test('the finished competitions fit', async () => {
+    const {ActiveCompetitions, useActiveCompetitions} = require('../src/competitions/ActiveCompetitions');
+    const long = {...summary, title: LONG, status: 'done', winner: 'P2-with-a-long-label', project_id: 'p1', project_name: 'A project with a long name',
+      top: {label: 'P2-with-a-long-label', model: LONG_MODEL, score: 9.4, dq: false}, updated: '2026-12-01T10:00:00Z'};
+    (globalThis as any).fetch = ((real: any) => async (url: string, init: any) =>
+      url.replace('http://srv:8140', '').split('?')[0] === '/competitions'
+        ? {ok: true, status: 200, text: async () => JSON.stringify([long])}
+        : real(url, init))((globalThis as any).fetch);
+    function Tab() {
+      return <ActiveCompetitions data={useActiveCompetitions()} onOpen={() => {}} />;
+    }
+    const r = await mount(<Tab />);
+    await check(r, 'finished competitions');
+    await ReactTestRenderer.act(async () => r.unmount());
   });
 
   test('the judging panel fits', async () => {

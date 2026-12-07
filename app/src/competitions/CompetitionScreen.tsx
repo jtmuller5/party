@@ -373,7 +373,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             <Text style={{color: t.muted, fontSize: 14, lineHeight: 20, paddingHorizontal: 4, paddingBottom: 6}}>{c.goal}</Text>
           )}
           <Text numberOfLines={1} style={{color: t.faint, fontSize: 12, paddingHorizontal: 4, paddingBottom: 8}}>
-            {[c.target ? `target ${fmtScore(c.target)}` : null, `${c.entries} ${c.entries === 1 ? 'entry' : 'entries'}`, c.winner ? `winner ${c.winner}` : null]
+            {[c.target ? `target ${fmtScore(c.target)}` : null, `${c.entries} ${c.entries === 1 ? 'entry' : 'entries'}`, c.status === 'done' && c.winner ? `winner ${c.winner}` : null]
               .filter(Boolean)
               .join(' · ')}
           </Text>
