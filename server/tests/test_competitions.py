@@ -331,3 +331,62 @@ def test_a_note_can_be_taken_back(client, project, env):
     assert client.delete(f"{url}/0", params={"ts": a["ts"]}).json()["deleted"]["text"] == "one"
     assert [json.loads(l)["text"] for l in (d / "feedback.jsonl").read_text().splitlines()] == ["two"]
     assert not [p for p in d.iterdir() if p.name.startswith(".feedback.") and p.name.endswith(".tmp")]
+
+
+# --- The findings board: posts, uses, likes ---------------------------------------------
+
+def _board_client(env):
+    return env.client(owner_name="Owner")
+
+
+def _board_project(c, env):
+    return c.post("/projects", json={"name": "Proj", "path": str(env.project_dir), "kind": "app"}).json()
+
+
+def test_the_board_lists_posts_with_their_tallies_and_moderation(env):
+    c = _board_client(env)
+    p = _board_project(c, env)
+    _with_sample(env)
+    b = c.get(f"/projects/{p['id']}/competitions/sample/board").json()
+    assert b["owner"] == "Owner"
+    assert [x["id"] for x in b["posts"]] == ["e5e5e5", "d4d4d4", "c3c3c3", "b2b2b2", "a1a1a1"]
+    by = {x["id"]: x for x in b["posts"]}
+    a = by["a1a1a1"]
+    assert (a["author"], a["author_model"], a["kind"], a["status"]) == ("P1", "opus", "finding", "visible")
+    assert (a["likes"], a["liked"], a["used"], a["confirmed"]) == (1, True, 2, 2)   # P2 and P1 confirmed, P3 claimed
+    uses = {u["by"]: u for u in a["uses"]}
+    assert uses["P2"]["claimed"] and uses["P2"]["confirmed"] and uses["P2"]["how"] == "Dropped the z flip."
+    assert uses["P3"]["claimed"] and not uses["P3"]["confirmed"]
+    assert by["b2b2b2"]["status"] == "rewritten" and by["b2b2b2"]["original"].startswith("My moving average")
+    assert (by["b2b2b2"]["likes"], by["b2b2b2"]["liked"]) == (0, False)   # liked, then unliked
+    assert by["c3c3c3"]["status"] == "removed" and by["c3c3c3"]["note"].startswith("About another entry")
+    assert by["d4d4d4"]["judge"] and by["d4d4d4"]["kind"] == "open_problem" and (by["d4d4d4"]["likes"], by["d4d4d4"]["liked"]) == (1, False)
+    assert by["e5e5e5"]["status"] == "pending"
+    # Confirmed uses by others, each (post, user) once; P1 confirming its own post does not count.
+    assert b["contribution"] == {"P1": 1, "P2": 1, "P3": 0}
+
+
+def test_a_board_that_is_not_there_is_empty(client, project, env):
+    d = _comps(env) / "bare"
+    d.mkdir()
+    (d / "competition.yaml").write_text("title: Bare\nroster:\n  - {label: P1, model: opus}\n")
+    assert client.get(f"/projects/{project['id']}/competitions/bare/board").json() == {
+        "posts": [], "contribution": {"P1": 0}, "owner": "you"}
+
+
+def test_likes_are_appended_and_folded(env):
+    c = _board_client(env)
+    p = _board_project(c, env)
+    d = _with_sample(env)
+    url = f"/projects/{p['id']}/competitions/sample/board"
+    before = (d / "credits.jsonl").read_text()
+    assert c.post(f"{url}/d4d4d4/like").json() == {"id": "d4d4d4", "liked": True, "likes": 2}
+    assert c.post(f"{url}/d4d4d4/like").json()["likes"] == 2          # already liked: nothing added
+    assert c.delete(f"{url}/d4d4d4/like").json() == {"id": "d4d4d4", "liked": False, "likes": 1}
+    assert c.delete(f"{url}/d4d4d4/like").json()["likes"] == 1
+    after = (d / "credits.jsonl").read_text()
+    assert after.startswith(before) and after.endswith("\n")           # only appended
+    added = [json.loads(l) for l in after[len(before):].splitlines()]
+    assert [(x["post"], x["by"], x["kind"]) for x in added] == [("d4d4d4", "Owner", "like"), ("d4d4d4", "Owner", "unlike")]
+    assert set(added[0]) == {"ts", "round", "post", "by", "kind", "how"}
+    assert c.post(f"{url}/nope/like").status_code == 404

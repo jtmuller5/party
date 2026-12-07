@@ -20,6 +20,7 @@
 | todos               | PARTY_TODOS               | none: retired with the move of todos into Party (loops/todos.py); ignored |
 | loops               | PARTY_LOOPS               | false: run the loops' clocks here (the scheduler, mail, check scripts). One server only, or every loop runs twice |
 | trust_local         | PARTY_TRUST_LOCAL         | false: requests from this machine need no token (a loop's run calls the API with plain curl) |
+| owner_name          | PARTY_OWNER_NAME          | "you": the name your likes on a competition's findings board are written under (`by` in credits.jsonl) |
 | owner_email         | PARTY_OWNER_EMAIL         | none: your address; loops mail you here, and only your replies count as answers |
 | [[mailbox]]         | (file only)               | none: mailboxes a project's inbox reads: id, name, address, policy (open/filtered), cred_key (a variable in mail.env) |
 
@@ -63,6 +64,7 @@ class Config:
     loops: bool = False
     trust_local: bool = False
     owner_email: str = ""
+    owner_name: str = "you"
     mailboxes: list = field(default_factory=list)
     config_path: str = ""
     token_path: str = ""
@@ -143,6 +145,7 @@ def load(generate_token: bool = True, announce=_stderr) -> Config:
         loops=pick("loops", _bool, False),
         trust_local=pick("trust_local", _bool, False),
         owner_email=(pick("owner_email", str, "") or "").strip(),
+        owner_name=(pick("owner_name", str, "you") or "").strip() or "you",
         mailboxes=[m for m in data.get("mailbox", []) if isinstance(m, dict) and m.get("id")],
         config_path=str(path),
         token_path=str(path.parent / "token"),
