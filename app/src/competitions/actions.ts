@@ -1,6 +1,6 @@
-import {Alert} from 'react-native';
+import {Alert, Linking} from 'react-native';
 
-import {errorText} from '../api/client';
+import {currentConnection, errorText} from '../api/client';
 import {Competition, competitionsApi} from '../api/competitions';
 import {toast} from '../components/Toast';
 
@@ -54,6 +54,19 @@ export async function setBenched(projectId: string, slug: string, label: string,
     const got = await competitionsApi.configure(projectId, slug, label, {benched});
     toast(benched ? `${label} sits out from round ${got.from}` : `${label} is back from round ${got.from}`);
     done?.(got.competition);
+  } catch (e) {
+    Alert.alert('Party', errorText(e));
+  }
+}
+
+/** Zip a competition's archived traces (or a round's, or one competitor's) and open the
+ * link in the browser, which downloads it. The link needs no token and lives 30 minutes. */
+export async function downloadTraces(projectId: string, slug: string, round?: number, label?: string) {
+  try {
+    const got = await competitionsApi.traces(projectId, slug, round, label);
+    const conn = currentConnection();
+    toast(`${got.name}: ${(got.size / 1048576).toFixed(1)} MB`);
+    if (conn && !conn.demo) await Linking.openURL(`${conn.url}${got.url}`);
   } catch (e) {
     Alert.alert('Party', errorText(e));
   }

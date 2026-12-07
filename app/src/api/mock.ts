@@ -549,6 +549,9 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
     return {targets: ['all', 'judge', 'P1', 'P2', 'P3'], notes: [...notes].reverse()};
   }
   // Every project's competitions, for the Competitions tab: the one demo competition.
+  if (parts[0] === 'projects' && parts[2] === 'competitions' && parts[4] === 'traces') {
+    return {url: '/downloads/demo.zip', name: 'demo-traces.zip', size: 3 * 1048576, expires_in: 1800};
+  }
   // How the demo's models do across competitions.
   if (path === '/competitions/models/head-to-head') {
     return {a: q.get('a'), b: q.get('b'), meetings: 2, a_wins: 2, b_wins: 0, ties: 0, a_share: 1, rounds: [

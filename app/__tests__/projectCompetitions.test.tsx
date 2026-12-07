@@ -136,6 +136,7 @@ beforeEach(async () => {
       : path === '/projects/p1/competitions/fig/rounds/2/judging' ? judgingNow
       : path === '/projects/p1/competitions/fig/rounds/2/judge/Fable' ? {...competitor(2, false), label: 'Fable', model: 'fable', kind: 'judge', state: 'judging', status: 'judging',
           progress: judgingNow.judges[0].progress}
+      : path.endsWith('/traces') ? {url: '/downloads/' + 'k'.repeat(32) + '.zip', name: 'proj-fig.zip', size: 2 * 1048576, expires_in: 1800}
       : path.endsWith('/bail') ? {bailing: path.split('/')[7], round: Number(path.split('/')[6]), builds: [123]}
       : path === '/projects/p1/competitions/fig/roster' ? {label: 'P5', joins: 3}
       : path.startsWith('/projects/p1/competitions/fig/roster/') ? {label: path.split('/')[6], benched: JSON.parse(init.body).benched, from: 3}
@@ -1129,6 +1130,28 @@ test('models: ranked by beat %, filtered and sorted in one sheet, and a model\'s
   await press(r, 'A local model with a rather long label indeed');
   await flush();
   expect(texts(r)).toContain('Opus (latest) beat A local model with a rather long label indeed in 5 of 6 rounds');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('download traces: the menu zips them and opens the link', async () => {
+  const {Linking} = require('react-native');
+  const open = jest.spyOn(Linking, 'openURL').mockImplementation(async () => true);
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r, 'More');
+  await press(r, 'Download traces');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/traces', method: 'POST', body: {round: null, label: null}});
+  expect(open).toHaveBeenCalledWith('http://srv:8140/downloads/' + 'k'.repeat(32) + '.zip');
+  // One competitor's round, from its row.
+  const row = r.root.findAll(n => n.props.accessibilityLabel === 'Rank 1, P1, 8.6 out of 10' && typeof n.props.onLongPress === 'function');
+  await ReactTestRenderer.act(async () => row[row.length - 1].props.onLongPress());
+  await flush();
+  await press(r, 'Download its traces (round 2)');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/traces', method: 'POST', body: {round: 2, label: 'P1'}});
+  open.mockRestore();
   await ReactTestRenderer.act(async () => r.unmount());
 });
 

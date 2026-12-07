@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, AppState, Pressable, RefreshControl, ScrollView, Text, TextInput, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {toast} from '../components/Toast';
-import {CirclePlus, EllipsisVertical, Hand, Play, Rocket, MessageSquare, Settings as SettingsIcon, UserMinus, UserPlus, Users, FileText, ListChecks, MessageSquarePlus, OctagonPause} from 'lucide-react-native';
+import {CirclePlus, Download, EllipsisVertical, Hand, Play, Rocket, MessageSquare, Settings as SettingsIcon, UserMinus, UserPlus, Users, FileText, ListChecks, MessageSquarePlus, OctagonPause} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {
@@ -35,7 +35,7 @@ import {PostList, Sort, sortPosts, useBoard} from './Board';
 import {JudgingPanel} from './Judging';
 import {AddCompetitorSheet} from './Roster';
 import {CompetitionSettingsSheet, CompetitorSettingsScreen} from './Settings';
-import {confirmBail, confirmStartFrom, setBenched} from './actions';
+import {confirmBail, confirmStartFrom, downloadTraces, setBenched} from './actions';
 import {Bar, Section} from './parts';
 
 const EVENTS_SHOWN = 8;
@@ -624,6 +624,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                 onPress={() => afterMenu(() => setAdding(true))}
               />
             )}
+            {(c?.round ?? 0) > 0 && (
+              <SheetRow
+                icon={Download}
+                label="Download traces"
+                detail="Every round's logs, prompts and evidence, zipped"
+                onPress={() => afterMenu(() => downloadTraces(projectId, slug))}
+              />
+            )}
             <SheetRow icon={FileText} label="Brief" detail="The problem the entries solve" onPress={() => openDoc('brief')} />
             <SheetRow icon={ListChecks} label="Rubric" detail="What disqualifies an entry, and how it is scored" onPress={() => openDoc('rubric')} />
       </Sheet>
@@ -680,6 +688,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                   label={`Everyone starts next round from ${label}`}
                   detail="Others' own work is kept as a tag"
                   onPress={() => closeThen(() => confirmStartFrom(projectId, slug, label, apply))}
+                />
+              )}
+              {boardRound > 0 && (
+                <SheetRow
+                  icon={Download}
+                  label={`Download its traces (round ${boardRound})`}
+                  detail="Its log, prompt, run, diff and evidence"
+                  onPress={() => closeThen(() => downloadTraces(projectId, slug, boardRound, label))}
                 />
               )}
               <SheetRow

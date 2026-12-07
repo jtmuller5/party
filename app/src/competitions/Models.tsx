@@ -53,12 +53,12 @@ export function sortModels(models: ModelStats[], sort: Sort): ModelStats[] {
 const activeCount = (v: ModelView) => [v.period !== 'all', !!v.project, !!v.slug, v.sort !== 'beat'].filter(Boolean).length;
 
 export function useModels(view: ModelView) {
-  const [data, setData] = useState<{models: ModelStats[]; competitions: number; rounds: number} | null>(null);
+  const [data, setData] = useState<{models: ModelStats[]; competitions: number; rounds: number; traces?: string} | null>(null);
   const [error, setError] = useState('');
   const load = useCallback(async () => {
     try {
       const got = await competitionsApi.models(filtersOf(view));
-      setData({models: Array.isArray(got?.models) ? got.models : [], competitions: got?.competitions ?? 0, rounds: got?.rounds ?? 0});
+      setData({models: Array.isArray(got?.models) ? got.models : [], competitions: got?.competitions ?? 0, rounds: got?.rounds ?? 0, traces: got?.traces});
       setError('');
     } catch (e) {
       setError(`Could not load the models: ${errorText(e)}`);
@@ -109,6 +109,11 @@ export function ModelsView({competitions, onOpen}: {competitions: CompetitionSum
         <Text style={{color: t.muted, padding: 24, textAlign: 'center'}}>No judged rounds here yet.</Text>
       ) : (
         models.map((m, i) => <ModelRow key={m.key} model={m} rank={i + 1} onPress={() => onOpen(m, models, view)} />)
+      )}
+      {!!data?.traces && (
+        <Text style={{color: t.faint, fontSize: 12, paddingHorizontal: 4, paddingTop: 12}}>
+          {`Every round's traces (logs, prompts, diffs, evidence, a manifest per competition) are kept on the server in ${data.traces}. Download a competition's from its ⋮ menu.`}
+        </Text>
       )}
       <Sheet
         open={sheet}

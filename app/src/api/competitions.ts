@@ -391,9 +391,15 @@ export const competitionsApi = {
   addRound: (projectId: string, slug: string) =>
     call<{max_rounds: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/add-round`),
   models: (f: ModelFilters = {}) =>
-    call<{models: ModelStats[]; competitions: number; rounds: number; note: string}>('GET', `/competitions/models${query(f)}`),
+    call<{models: ModelStats[]; competitions: number; rounds: number; note: string; traces?: string}>('GET', `/competitions/models${query(f)}`),
   headToHead: (a: string, b: string, f: ModelFilters = {}) =>
     call<HeadToHead>('GET', `/competitions/models/head-to-head${query({...f, a, b} as ModelFilters)}`),
+  traces: (projectId: string, slug: string, round?: number, label?: string) =>
+    call<{url: string; name: string; size: number; expires_in: number}>(
+      'POST',
+      `/projects/${enc(projectId)}/competitions/${enc(slug)}/traces`,
+      {round: round ?? null, label: label ?? null},
+    ),
   board: (projectId: string, slug: string) => call<Board>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/board`),
   like: (projectId: string, slug: string, postId: string, on: boolean) =>
     call<{id: string; liked: boolean; likes: number}>(
