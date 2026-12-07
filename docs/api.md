@@ -242,6 +242,23 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   (`partial: true`, and the counts cover what was read). A missing log is `exists: false`.
   404 for a label that is neither on the roster nor a folder in that round.
 
+- `GET /projects/{id}/competitions/{slug}/feedback` → `{"targets": ["all", "judge", "P1", ...],
+  "notes": [{"index": 0, "ts": "...Z", "to": "all|judge|<label>", "text": "...",
+  "applies": {"builds": 3 | null, "judging": 2 | null, "seen": false}}]}`, newest first. Your
+  notes to the competitors and judges, from `feedback.jsonl` in the competition's folder
+  (append-only, one `{"ts", "to", "text"}` per line). The runner puts a note to `all` or to a
+  label into that competitor's prompt when its next build starts or resumes, and a note to
+  `judge` or `all` into the judges' prompt: so a note never reaches a build already running.
+  `applies` says which round's builds and which round's judging first see it: from the
+  events when that has happened (`seen: true`), else predicted (the next round to start;
+  the current round's judging if it has not begun). `null` when none will (past the last
+  round, or the competition has ended).
+- `POST /projects/{id}/competitions/{slug}/feedback` `{"to", "text"}` → the note, appended.
+  `to` must be one of `targets`; the text is trimmed and cut at 4000 characters. 400 for
+  anything else.
+- `DELETE /projects/{id}/competitions/{slug}/feedback/{index}[?ts=<its ts>]` → `{"deleted":
+  note}`. The file is rewritten whole, atomically. With `ts`, 409 if the note at `index` is
+  no longer that one.
 - `GET /projects/{id}/competitions/{slug}/evidence?path=<path>` → one image (PNG, JPEG,
   WebP, GIF), by its path relative to the competition's folder, as an entry's `evidence`
   lists it, or a `selfcheck/` image. The resolved path (symlinks followed) must stay inside the folder; anything

@@ -253,3 +253,81 @@ def test_a_competitor_without_a_log_and_past_rounds(client, project, env):
     assert client.get(f"/projects/{pid}/competitions/sample/rounds/2/P9").status_code == 404
     assert client.get(f"/projects/{pid}/competitions/sample/rounds/2/%2E%2E").status_code == 404
     assert client.get(f"/projects/{pid}/competitions/sample/rounds/x/P1").status_code == 422
+
+
+# --- Feedback: your notes to the competitors and the judges ----------------------------
+
+def _feedback_comp(env, status="running", rnd=1, events=()):
+    d = _comps(env) / "fb"
+    d.mkdir(exist_ok=True)
+    (d / "competition.yaml").write_text(
+        f"title: FB\nstatus: {status}\nround: {rnd}\nmax_rounds: 3\n"
+        "roster:\n  - {label: P1, kind: claude, model: opus}\n  - {label: P2, kind: gateway, model: local}\n")
+    (d / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    return d
+
+
+def test_feedback_is_appended_as_the_runner_reads_it(client, project, env):
+    d = _feedback_comp(env)
+    url = f"/projects/{project['id']}/competitions/fb/feedback"
+    assert client.get(url).json() == {"targets": ["all", "judge", "P1", "P2"], "notes": []}
+    r = client.post(url, json={"to": "P1", "text": "  Loosen the shoulders.  "})
+    assert r.status_code == 200 and r.json()["text"] == "Loosen the shoulders." and r.json()["index"] == 0
+    client.post(url, json={"to": "judge", "text": "Weigh smoothness more."})
+    client.post(url, json={"to": "all", "text": "x" * 5000})
+    lines = (d / "feedback.jsonl").read_text().split("\n")
+    assert lines[-1] == "" and len(lines) == 4
+    first = json.loads(lines[0])
+    assert set(first) == {"ts", "to", "text"} and first["to"] == "P1" and first["ts"].endswith("Z")
+    assert len(json.loads(lines[2])["text"]) == 4000
+    notes = client.get(url).json()["notes"]
+    assert [n["to"] for n in notes] == ["all", "judge", "P1"] and [n["index"] for n in notes] == [2, 1, 0]
+
+
+def test_feedback_is_refused_to_strangers_and_empty(client, project, env):
+    _feedback_comp(env)
+    url = f"/projects/{project['id']}/competitions/fb/feedback"
+    assert client.post(url, json={"to": "P9", "text": "hi"}).status_code == 400
+    assert client.post(url, json={"to": "P1", "text": "   "}).status_code == 400
+    assert client.post(url, json={"to": "P1"}).status_code == 422
+    assert client.post(f"/projects/{project['id']}/competitions/nope/feedback", json={"to": "all", "text": "hi"}).status_code == 404
+
+
+def test_a_hand_edited_file_without_its_last_newline_still_gets_one_line_a_note(client, project, env):
+    d = _feedback_comp(env)
+    (d / "feedback.jsonl").write_text('{"ts": "2026-12-06T10:00:00Z", "to": "all", "text": "by hand"}\nnot json\n{"ts": "2026-12-06T10:01:00Z", "to": "P2", "text": "no newline"}')
+    client.post(f"/projects/{project['id']}/competitions/fb/feedback", json={"to": "P1", "text": "mine"})
+    notes = client.get(f"/projects/{project['id']}/competitions/fb/feedback").json()["notes"]
+    assert [n["text"] for n in notes] == ["mine", "no newline", "by hand"]
+
+
+def test_where_a_note_applies(client, project, env):
+    from party_server.competition_feedback import applies
+    spec = {"status": "running", "round": 2, "max_rounds": 3}
+    ev = [{"round": 1, "kind": "start", "ts": "2026-12-06T10:00:00Z"},
+          {"round": 1, "kind": "judging", "ts": "2026-12-06T11:00:00Z"},
+          {"round": 2, "kind": "start", "ts": "2026-12-06T12:00:00Z"}]
+    # Sent during round 1's build: round 2's builds and round 1's judging saw it.
+    assert applies({"ts": "2026-12-06T10:30:00Z", "to": "all"}, spec, ev) == {"builds": 2, "judging": 1, "seen": True}
+    # Sent while round 2 builds: round 3's builds, round 2's judging (not started yet).
+    assert applies({"ts": "2026-12-06T12:30:00Z", "to": "P1"}, spec, ev) == {"builds": 3, "judging": None, "seen": False}
+    assert applies({"ts": "2026-12-06T12:30:00Z", "to": "judge"}, spec, ev) == {"builds": None, "judging": 2, "seen": False}
+    # In the last round's build: no builds left.
+    last = {**spec, "round": 3}
+    ev3 = ev + [{"round": 3, "kind": "start", "ts": "2026-12-06T13:00:00Z"}]
+    assert applies({"ts": "2026-12-06T13:30:00Z", "to": "all"}, last, ev3) == {"builds": None, "judging": 3, "seen": False}
+    # Before the first round, and after the end.
+    assert applies({"ts": "2026-12-06T09:00:00Z", "to": "all"}, {"status": "setup", "round": 0}, []) == {"builds": 1, "judging": 1, "seen": False}
+    assert applies({"ts": "2026-12-06T14:00:00Z", "to": "all"}, {**last, "status": "done"}, ev3) == {"builds": None, "judging": None, "seen": False}
+
+
+def test_a_note_can_be_taken_back(client, project, env):
+    d = _feedback_comp(env)
+    url = f"/projects/{project['id']}/competitions/fb/feedback"
+    a = client.post(url, json={"to": "P1", "text": "one"}).json()
+    client.post(url, json={"to": "P2", "text": "two"})
+    assert client.delete(f"{url}/0", params={"ts": "1999-01-01T00:00:00Z"}).status_code == 409
+    assert client.delete(f"{url}/5").status_code == 404
+    assert client.delete(f"{url}/0", params={"ts": a["ts"]}).json()["deleted"]["text"] == "one"
+    assert [json.loads(l)["text"] for l in (d / "feedback.jsonl").read_text().splitlines()] == ["two"]
+    assert not [p for p in d.iterdir() if p.name.startswith(".feedback.") and p.name.endswith(".tmp")]
