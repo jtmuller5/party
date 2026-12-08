@@ -254,6 +254,13 @@ def test_a_competitor_without_a_log_and_past_rounds(client, project, env):
     assert past["current"] is False and past["verdict"]["score"] == 7.9
     assert past["evidence"] == ["rounds/1/P1/evidence/front.png"]
     assert client.get(f"/projects/{pid}/competitions/sample").json()["rounds"] == [1, 2]
+    # The lab notebook: the round's own copy once built, the live file while it builds.
+    assert past["notes"] == "" and r["notes"] == ""
+    (d / "notes").mkdir()
+    (d / "notes" / "P3.md").write_text("# P3's lab notebook\nlive\n")
+    (_round(d, 1, "P1") / "notes.md").write_text("# P1's lab notebook\nafter round 1\n")
+    assert "live" in client.get(f"/projects/{pid}/competitions/sample/rounds/2/P3").json()["notes"]
+    assert "after round 1" in client.get(f"/projects/{pid}/competitions/sample/rounds/1/P1").json()["notes"]
     assert client.get(f"/projects/{pid}/competitions/sample/rounds/2/P9").status_code == 404
     assert client.get(f"/projects/{pid}/competitions/sample/rounds/2/%2E%2E").status_code == 404
     assert client.get(f"/projects/{pid}/competitions/sample/rounds/x/P1").status_code == 422

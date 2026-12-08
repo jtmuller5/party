@@ -1391,3 +1391,20 @@ test('agent messages: clipped steps drop Markdown markers, opened ones render it
     'P2 — round 1\n\nApproach. Cut churn in World.cs.\nResults\n• faster\n• steadier',
   );
 });
+
+test('the lab notebook is one tile, closed until tapped, that never overflows', async () => {
+  const {Notebook} = require('../src/competitions/CompetitorScreen');
+  let r: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(async () => {
+    r = ReactTestRenderer.create(<Notebook text={'# P1\'s lab notebook\n\n- Tried a smaller grid: 212 ms\n- Next: cache the layout'} />);
+  });
+  const texts = () => r!.root.findAll(x => (x.type as unknown) === 'Text').map(x => [].concat(x.props.children).join(''));
+  expect(texts()).toContain('Lab notebook · 4 lines');
+  expect(texts().some(x => x.includes('smaller grid'))).toBe(false);
+  expect(unboundedRowTexts(r! as any)).toEqual([]);
+  await ReactTestRenderer.act(async () => {
+    r!.root.findByProps({accessibilityLabel: 'Show the lab notebook'}).props.onPress();
+  });
+  expect(r!.root.findByProps({accessibilityLabel: 'Hide the lab notebook'})).toBeTruthy();
+  expect(texts().some(x => x.includes('smaller grid'))).toBe(true);
+});

@@ -55,7 +55,43 @@ if the project uses them, and follow the project's shipping rules (a person appr
       evidence/          what the harness produced (PNGs, metrics.json, logs)
       diff.patch         the branch's diff against the base
       judge.json         the judges' verdict for this entry
+      notes.md           the competitor's notebook as this build left it (archived with the round)
+      peeks.json         tool calls that named a rival's or a private file, if any (event `peeked`)
+  notes/<label>.md     the competitor's lab notebook (gitignored, private, kept across rounds)
+  shared/              read-only copy of brief, rubric and reference files, restaged every build
+                       (gitignored); the only part of this folder a competitor is pointed at
 ```
+
+## What a competitor sees
+
+A competitor reads the brief, rubric and reference files from `shared/`, works in its own
+worktree and `rounds/<n>/<label>/`, and keeps its own notebook. Everything else reaches it
+only through its prompt: its last verdict and nudges, the leaderboard's summaries, the
+moderated board (and `board.py`), feedback addressed to it. The judges keep full access to
+every entry's folder, blind as before.
+
+- **Claude Code competitors** (`claude`, `gateway`) run with deny rules
+  (`--disallowedTools "Read(//…)" "Edit(//…)"`; `//` is an absolute path, and deny rules
+  hold even in bypassPermissions) on the rivals' `rounds/*/<label>/`, `notes/<label>.md` and
+  worktrees, the judges' folders, and `board.jsonl`, `credits.jsonl`, `events.jsonl`,
+  `leaderboard.json`, `feedback.jsonl`, `competition.yaml`. A test runs the real CLI
+  (`COMPETE_LIVE_CLI=1`): a rival's diff is refused, its own and the brief are read.
+- **Bash is not fenced**: Claude Code's sandbox would do it, but it needs `socat` (and
+  bubblewrap) on the machine, and rival branches share the repo's object store
+  (`git show compete/<slug>/p2:…`). **Codex and Antigravity** run with their own sandboxes
+  off and have no deny rules at all. For all of them the runner audits every tool call in
+  `agent.log` for rivals' paths, branches and the private files, writes `peeks.json` and logs
+  a `peeked` event; the prompt says calls are checked.
+
+## The lab notebook
+
+Each competitor keeps `notes/<label>.md`: private, outside its branch, so it survives best
+ball's `reset --hard`, never lands in the winner's PR, and no rival sees it. The prompt says
+to read it first and to append before finishing (what it tried, the measured numbers, what
+failed and why, what to try next), under about 300 lines with older entries summarised. The
+prompt also carries the competitor's own previous `submission.md`. A change of model keeps
+the label, so the new model inherits the notebook. Party shows it on the competitor page as
+a tile, closed until tapped.
 
 `competition.yaml`:
 

@@ -133,7 +133,7 @@ AGENT_KINDS = ("codex", "antigravity")
 
 
 def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_output=None, resume=None,
-               lean=False, context=None, raw_log=None):
+               lean=False, context=None, raw_log=None, deny=()):
     """argv + env for one headless Claude Code run.
 
     `lean` is for models with a small context window: Claude Code's own system prompt,
@@ -161,6 +161,8 @@ def claude_cmd(prompt, model, kind, app, cwd, add_dirs=(), tools=None, max_outpu
         argv += ["--permission-mode", "bypassPermissions"]
     else:
         argv += ["--allowedTools", *tools]
+    if deny:   # deny rules hold even with bypassPermissions (Codex and Antigravity have none)
+        argv += ["--disallowedTools", *deny]
     if resume:
         argv += ["--resume", resume]
     for d in add_dirs:
@@ -342,6 +344,117 @@ def feedback(c, to):
     return "\n".join(lines)
 
 
+# -- what a competitor may see ---------------------------------------------------------------------
+#
+# A competitor gets the brief, rubric and reference files as a read-only copy (shared/), its own
+# round folders and its own notebook. Everything else in the competition folder (rivals' rounds,
+# the judges' batches, board.jsonl, credits.jsonl, events, the leaderboard, other notebooks) and
+# the rivals' worktrees are denied to Claude Code's file tools. Bash cannot be fenced without
+# Claude Code's sandbox, so the runner also audits every tool call for those paths (`peeked`).
+
+PRIVATE = {"rounds", "notes", "shared", "board.jsonl", "credits.jsonl", "events.jsonl", "leaderboard.json",
+           "feedback.jsonl", "competition.yaml", "runner.pid", "STOP", "research_assignments.json"}
+NOTES_MAX_LINES = 300
+
+
+def stage_shared(c):
+    """Copy the brief, rubric and reference files to shared/, read-only. Returns the folder."""
+    import shutil
+    dst = c.dir / "shared"
+    tmp = c.dir / f".shared.{os.getpid()}.{threading.get_ident()}.tmp"
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    tmp.mkdir(parents=True)
+    for src in sorted(c.dir.iterdir()):
+        if src.name in PRIVATE or src.name.startswith(".") or src.suffix in (".tmp", ".lock", ".pid"):
+            continue
+        if src.is_dir():
+            shutil.copytree(src, tmp / src.name, symlinks=True)
+        elif src.is_file():
+            shutil.copy2(src, tmp / src.name)
+    for f in [tmp, *tmp.rglob("*")]:
+        if not f.is_symlink():
+            f.chmod(0o555 if f.is_dir() else 0o444)
+    with LOCK:   # builds stage at the same moment in rolling mode
+        old = c.dir / f".shared.old.{os.getpid()}.{threading.get_ident()}"
+        if dst.exists():
+            for f in [dst, *dst.rglob("*")]:
+                if f.is_dir() and not f.is_symlink():
+                    f.chmod(0o755)
+            dst.rename(old)
+        tmp.rename(dst)
+    if old.exists():
+        shutil.rmtree(old, ignore_errors=True)
+    return dst
+
+
+def notes_path(c, label):
+    return c.dir / "notes" / f"{label}.md"
+
+
+def ensure_private(c):
+    """notes/ and shared/ stay out of git, like rounds/ (competitions made before they existed)."""
+    gi = c.dir / ".gitignore"
+    have = gi.read_text().splitlines() if gi.exists() else []
+    add = [x for x in ("notes/", "shared/", ".shared*") if x not in have]
+    if add:
+        gi.write_text("\n".join(have + add) + "\n")
+
+
+def rival_denies(c, s, label):
+    """Claude Code deny rules (absolute paths start with //) for everything a competitor must not
+    read or change: the rivals' round folders, notebooks and worktrees, the judges' batches, and
+    the board and score files it gets only through its prompt and board.py."""
+    d = f"/{c.dir}"
+    paths = [f"{d}/rounds/batches/**", f"{d}/rounds/*/judge-*/**"]
+    paths += [f"{d}/{n}" for n in ("board.jsonl", "credits.jsonl", "events.jsonl", "leaderboard.json",
+                                   "feedback.jsonl", "competition.yaml", "research_assignments.json")]
+    for w in s.get("roster", []):
+        other = w["label"]
+        if other == label:
+            continue
+        paths += [f"{d}/rounds/*/{other}/**", f"{d}/notes/{other}.md", f"/{c.worktree(other)}/**"]
+    return [f"{tool}({x})" for x in paths for tool in ("Read", "Edit")]
+
+
+def peeks(c, s, label, log):
+    """Tool calls in a competitor's log that name a path it must not read (Bash cannot be denied)."""
+    import re as _re
+    rivals = [w["label"] for w in s.get("roster", []) if w["label"] != label]
+    if not rivals or not log.exists():
+        return []
+    base = _re.escape(f"competitions/{c.slug}/")
+    alts = "|".join(_re.escape(x) for x in rivals)
+    pat = _re.compile(base + rf"(?:rounds/(?:\d+|batches)/(?:{alts})\b|rounds/batches/|notes/(?:{alts})\.md|"
+                      rf"(?:board|credits|events|feedback)\.jsonl|leaderboard\.json)"
+                      + "|" + "|".join(_re.escape(str(c.worktree(x))) + r"\b" for x in rivals)
+                      + "|" + "|".join(_re.escape(c.branch(x)) + r"\b" for x in rivals))
+    hits = []
+    for line in log.read_text(errors="replace").splitlines():
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        if j.get("type") != "assistant":
+            continue
+        for part in (j.get("message") or {}).get("content") or []:
+            if isinstance(part, dict) and part.get("type") == "tool_use":
+                text = json.dumps(part.get("input"))
+                m = pat.search(text)
+                if m:
+                    hits.append(f"{part.get('name')}: {m.group(0)}")
+    return hits
+
+
+def last_submission(c, label, rnd):
+    """The competitor's own most recent submission.md before round `rnd`, as (round, text)."""
+    for r in range(rnd - 1, 0, -1):
+        f = c.dir / "rounds" / str(r) / label / "submission.md"
+        if f.exists():
+            return r, f.read_text()
+    return None, ""
+
+
 def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
     who = who or {}
     b = c.board()
@@ -352,7 +465,10 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
     parts = [
         f"You are competitor {label} in a judged competition, round {rnd} of up to {s['max_rounds']}.",
         f"Your git worktree is {wt} (branch {c.branch(label)}); work only there.",
-        f"The competition folder (brief, rubric, reference files) is {c.dir}; read it, never edit it.",
+        f"The brief, rubric and reference files are in {c.dir / 'shared'} (a read-only copy). Your own "
+        f"round folder is {out}. Nothing else in {c.dir} is yours to read: not the other competitors' "
+        "folders, notebooks or worktrees, nor the board's files (use the board commands below). "
+        "Every tool call is logged and checked.",
         "Other competitors are building the same thing in parallel. Blind judges score every "
         "entry from the harness output, your diff and your summary. Target: "
         f"{s['target']}/10 with no disqualification.",
@@ -362,6 +478,16 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
         f"every output (open the images), and fix what you see:\n\n    {harness}\n\n"
         "Do not edit the harness or anything the brief says is fixed.",
     ]
+    notes = notes_path(c, label)
+    parts.append(
+        f"\n## Your lab notebook\n{notes} is yours alone: private, kept across rounds (best ball and a "
+        "change of model keep it), never on your branch. READ IT FIRST. Before you finish, append "
+        "this build's entry: what you tried, the measured numbers, what failed and why, and what to "
+        f"try next. Keep it under about {NOTES_MAX_LINES} lines: summarise older entries rather than "
+        "letting it grow.")
+    prev_round, prev = last_submission(c, label, rnd)
+    if prev.strip():
+        parts.append(f"\n## Your round {prev_round} submission\n" + (prev if len(prev) <= 6000 else prev[:6000] + "\n…"))
     if mine:
         parts.append(f"\n## Your last verdict: {mine['score']:.1f}/10"
                      + (f" — DISQUALIFIED: {'; '.join(mine['dq_reasons'])}" if mine["dq"] else ""))
@@ -409,8 +535,8 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
         parts.append("\nYour replies are capped in length: change files with small Edit calls, "
                      "never by writing or rewriting a whole large file in one reply.")
     parts.append(
-        "\n## Finish\nCommit all your work on your branch (git add -A && git commit) before you "
-        "stop. Then reply with a short submission: approach, what changed this round, "
+        "\n## Finish\nAppend this build's entry to your notebook. Commit all your work on your "
+        "branch (git add -A && git commit) before you stop. Then reply with a short submission: approach, what changed this round, "
         "trade-offs, and the harness result. No stubs or TODOs.")
     return "\n".join(parts)
 
@@ -602,12 +728,18 @@ def build_entry(c, s, rnd, i, who, bb, timeout):
     wait_for_memory(c, rnd, label, "building", s.get("min_free_gb"))
     c.event(rnd, "start", label, f"{who['kind']}:{who['model']} building")
     app = f"compete-{c.slug}-{label.lower()}"
+    ensure_private(c)
+    shared = stage_shared(c)
+    notes = notes_path(c, label)
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    if not notes.exists():
+        notes.write_text(f"# {label}'s lab notebook\n\nPrivate to {label}, kept across rounds. Newest entry last.\n")
     prompt = competitor_prompt(c, s, label, rnd, wt, out, who, bb)
     (out / "prompt.md").write_text(prompt)
     raw = out / "agent.raw.log" if who["kind"] in AGENT_KINDS else None
     argv, env = claude_cmd(prompt, who["model"], who["kind"],
-                           app, wt, add_dirs=[out, c.dir], max_output=who.get("max_output"), lean=bool(who.get("lean")), context=who.get("context"),
-                           raw_log=raw)
+                           app, wt, add_dirs=[out, shared, notes.parent], max_output=who.get("max_output"), lean=bool(who.get("lean")), context=who.get("context"),
+                           raw_log=raw, deny=rival_denies(c, s, label))
     rec = traces.run_record(who["kind"], who["model"], argv, env, prompt, timeout, who)
     resumes = 0
     deadline = time.time() + timeout
@@ -637,10 +769,16 @@ def build_entry(c, s, rnd, i, who, bb, timeout):
         resumes += 1
         argv, env = claude_cmd(
             prompt,
-            who["model"], who["kind"], app, wt, add_dirs=[out, c.dir],
+            who["model"], who["kind"], app, wt, add_dirs=[out, shared, notes.parent],
             max_output=who.get("max_output"), resume=session, lean=bool(who.get("lean")), context=who.get("context"),
-            raw_log=raw)
+            raw_log=raw, deny=rival_denies(c, s, label))
         res, session, error, timed_out, bailed = run_agent(argv, env, wt, out / "agent.log", left, append=True, bail=bail)
+    if notes.exists():   # the notebook as this build left it, archived with the round
+        (out / "notes.md").write_text(notes.read_text())
+    seen = peeks(c, s, label, out / "agent.log")
+    if seen:
+        (out / "peeks.json").write_text(json.dumps(seen, indent=1))
+        c.event(rnd, "peeked", label, f"{len(seen)} tool calls named rivals' or private files: " + "; ".join(seen[:3]))
     traces.finish_record(rec, out, out / "agent.log",
                          "bailed" if bailed else "timed_out" if timed_out else "error" if error else "finished",
                          resumes, session)
@@ -858,7 +996,7 @@ def main():
             (c.dir / "competition.yaml").write_text(yaml.safe_dump(dict(TEMPLATE, base=base), sort_keys=False))
         for f in ("brief.md", "rubric.md"):
             (c.dir / f).touch()
-        (c.dir / ".gitignore").write_text("rounds/\nSTOP\n*.tmp\nrunner.pid\n.board.lock\n.feedback.lock\n")
+        (c.dir / ".gitignore").write_text("rounds/\nnotes/\nshared/\n.shared*\nSTOP\n*.tmp\nrunner.pid\n.board.lock\n.feedback.lock\n")
         print(c.dir)
     elif op == "run":
         cmd_run(c)

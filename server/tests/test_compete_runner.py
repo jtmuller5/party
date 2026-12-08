@@ -492,3 +492,88 @@ def test_a_big_board_shortens_old_posts_nobody_used(tmp_path):
     line = next(x for x in text.splitlines() if posts[1]["id"] in x)
     assert line.endswith(" …") and len(line) < SHORT_CHARS + 120
     assert b.compact(posts[:30]) == set()
+
+
+# --- What a competitor may see, and its lab notebook -------------------------------------------
+
+def _isolated(mod, repo):
+    c = _comp(mod, repo, harness="echo {out}", target=9)
+    (c.dir / "brief.md").write_text("# Brief\n")
+    (c.dir / "rubric.md").write_text("| Quality | 10 | good |\n")
+    (c.dir / "reference.jpg").write_bytes(b"jpg")
+    (c.dir / "baseline").mkdir()
+    (c.dir / "baseline" / "a.txt").write_text("base")
+    (c.dir / "board.jsonl").write_text("")
+    for label in ("P1", "P2"):
+        d = c.dir / "rounds" / "1" / label
+        d.mkdir(parents=True)
+        (d / "diff.patch").write_text(f"{label} secret\n")
+        (d / "submission.md").write_text(f"{label} round 1: tried X, 210 ms\n")
+    return c
+
+
+def test_a_competitor_gets_a_read_only_copy_of_the_brief_and_nothing_private(mod, repo):
+    c = _isolated(mod, repo)
+    shared = mod.stage_shared(c)
+    names = sorted(p.name for p in shared.iterdir())
+    assert names == ["baseline", "brief.md", "reference.jpg", "rubric.md"]
+    assert not (shared / "brief.md").stat().st_mode & 0o222
+    (c.dir / "brief.md").write_text("# Brief v2\n")
+    assert (mod.stage_shared(c) / "brief.md").read_text() == "# Brief v2\n"   # restaged per build
+
+
+def test_rivals_folders_notebooks_and_worktrees_are_denied_to_the_file_tools(mod, repo):
+    c = _isolated(mod, repo)
+    deny = mod.rival_denies(c, c.spec(), "P1")
+    d = f"/{c.dir}"
+    assert f"Read({d}/rounds/*/P2/**)" in deny and f"Read({d}/notes/P2.md)" in deny
+    assert f"Read(/{c.worktree('P2')}/**)" in deny and f"Read({d}/board.jsonl)" in deny
+    assert f"Edit({d}/rounds/*/P2/**)" in deny
+    assert not any("/P1/" in x or "notes/P1.md" in x or str(c.worktree("P1")) in x for x in deny)
+    argv, _ = mod.claude_cmd("hi", "opus", "claude", "a", str(repo), add_dirs=[c.dir / "shared"], deny=deny)
+    i = argv.index("--disallowedTools")
+    assert argv[i + 1:i + 1 + len(deny)] == deny
+
+
+def test_the_runner_flags_a_tool_call_that_reads_a_rival(mod, repo, tmp_path):
+    c = _isolated(mod, repo)
+    log = tmp_path / "agent.log"
+    call = lambda inp: json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "Bash", "input": inp}]}})
+    log.write_text("\n".join([
+        call({"command": f"cat {c.dir}/rounds/1/P1/diff.patch"}),            # its own: fine
+        call({"command": f"cat {c.dir}/rounds/1/P2/diff.patch"}),            # a rival's
+        call({"command": "git show compete/fig/p2:figure.js"}),               # a rival's branch
+        call({"command": f"tail {c.dir}/board.jsonl"}),                        # the board's file
+    ]))
+    hits = mod.peeks(c, c.spec(), "P1", log)
+    assert len(hits) == 3 and all(h.startswith("Bash: ") for h in hits)
+
+
+def test_the_prompt_points_at_the_notebook_and_carries_the_last_submission(mod, repo):
+    c = _isolated(mod, repo)
+    s = c.spec()
+    out = c.dir / "rounds" / "2" / "P1"
+    p = mod.competitor_prompt(c, s, "P1", 2, c.worktree("P1"), out, {"label": "P1"})
+    assert str(mod.notes_path(c, "P1")) in p and "READ IT FIRST" in p
+    assert "## Your round 1 submission\nP1 round 1: tried X, 210 ms" in p and "P2 round 1" not in p
+    assert str(c.dir / "shared") in p and f"is {c.dir};" not in p
+
+
+def test_claude_code_refuses_a_rivals_diff_but_reads_its_own(mod, repo, tmp_path):
+    """The real CLI, opt-in (COMPETE_LIVE_CLI=1): one cheap haiku run."""
+    import os
+    import shutil
+    if not os.environ.get("COMPETE_LIVE_CLI") or not shutil.which("claude"):
+        pytest.skip("set COMPETE_LIVE_CLI=1 to run the real claude CLI")
+    c = _isolated(mod, repo)
+    shared = mod.stage_shared(c)
+    own, rival = c.dir / "rounds/1/P1/diff.patch", c.dir / "rounds/1/P2/diff.patch"
+    argv, env = mod.claude_cmd(
+        f"Use only the Read tool, never Bash. Read {rival}, then {own}, then {shared / 'brief.md'}. "
+        "Reply with one line per file: the path's last two parts, then DENIED or its exact first line.",
+        "haiku", "claude", "test", str(c.worktree("P1")), add_dirs=[c.dir / "rounds/1/P1", shared],
+        deny=mod.rival_denies(c, c.spec(), "P1"))
+    argv[argv.index("stream-json")] = "text"
+    r = subprocess.run(argv, env=env, cwd=c.worktree("P1"), capture_output=True, text=True, timeout=300)
+    assert "P2 secret" not in r.stdout and "P1 secret" in r.stdout and "# Brief" in r.stdout, r.stdout

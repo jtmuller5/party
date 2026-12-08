@@ -631,6 +631,9 @@ def read_competitor_round(project_id: str, slug: str, rnd: int, label: str, limi
         except ValueError:
             verdict = None
     submission = _text(os.path.join(base, "submission.md"))
+    # The competitor's lab notebook (notes/<label>.md, private to it and kept across rounds): the
+    # copy left with this round once it is built, the live file for a round still building.
+    notes = _text(os.path.join(base, "notes.md")) or _text(os.path.join(folder, "notes", f"{label}.md"))
     state = _state_of(_events(folder, keep=5000), rnd, label)
     current = rnd == _int(spec.get("round"))
     if spec.get("rolling"):
@@ -650,6 +653,7 @@ def read_competitor_round(project_id: str, slug: str, rnd: int, label: str, limi
         "evidence": _images(os.path.join(base, "evidence"), folder),
         "verdict": verdict,
         "submission": submission[:4000],
+        "notes": notes[-40000:],
     }
 
 

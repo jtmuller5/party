@@ -1025,6 +1025,7 @@ function demoCompetitor(c: ReturnType<typeof demoCompetition>, round: number, la
     evidence: current ? [] : entry.evidence,
     verdict: current ? null : verdict,
     submission: '',
+    notes: `# ${label}'s lab notebook\n\n## Round 2\n- Tried a smaller grid: 212 ms, no better.\n- Next: cache the layout pass.\n`,
   };
 }
 

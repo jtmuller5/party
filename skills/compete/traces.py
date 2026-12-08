@@ -36,7 +36,7 @@ import shutil
 import subprocess
 import time
 
-COMPRESS = ("agent.log", "agent.raw.log", "prompt.md", "run.json", "submission.md", "diff.patch", "harness.log",
+COMPRESS = ("agent.log", "agent.raw.log", "prompt.md", "run.json", "submission.md", "notes.md", "peeks.json", "diff.patch", "harness.log",
             "judge.json", "judge.log")
 SNAPSHOT = ("competition.yaml", "brief.md", "rubric.md", "events.jsonl", "board.jsonl", "credits.jsonl",
             "leaderboard.json", "feedback.jsonl")

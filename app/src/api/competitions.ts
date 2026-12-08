@@ -175,6 +175,8 @@ export type CompetitorRound = {
   evidence: string[];
   verdict: Omit<Entry, 'rank' | 'delta'> | null;
   submission: string;
+  /** The competitor's private lab notebook (its round's copy, or the live file while it builds). */
+  notes?: string;
   /** A judge's page only: how far it is through the evidence. */
   progress?: JudgeProgress | null;
 };

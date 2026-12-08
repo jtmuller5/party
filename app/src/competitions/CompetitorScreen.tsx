@@ -336,6 +336,8 @@ export default function CompetitorScreen({
           <ImageGrid projectId={projectId} slug={slug} paths={evidence} title={`${label} · ${title}`} />
         </>
       )}
+      {/* Its private lab notebook (kept across rounds), closed by default. */}
+      {!judge && !!shown.notes?.trim() && <Notebook text={shown.notes} />}
       {/* Its posts on the findings board, every round, and what they earned it. */}
       {!!board.board && (mine.length > 0 || contribution > 0) && (
         <>
@@ -529,6 +531,46 @@ function FinalReply({text}: {text: string}) {
         </Text>
       )}
     </Pressable>
+  );
+}
+
+/** A competitor's lab notebook (notes/<label>.md: what it tried, its numbers, what failed and
+ * what is next, private to it and kept across rounds), as one tile closed by default. */
+export function Notebook({text}: {text: string}) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  const lines = text.trim().split('\n').length;
+  return (
+    <View
+      style={{
+        backgroundColor: t.surface,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: t.line,
+        padding: 12,
+        marginTop: 12,
+        marginBottom: 8,
+      }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{expanded: open}}
+        accessibilityLabel={open ? 'Hide the lab notebook' : 'Show the lab notebook'}
+        onPress={() => setOpen(o => !o)}>
+        <View style={{flexDirection: 'row', alignItems: 'center'}}>
+          <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 14, fontWeight: '700'}}>
+            {`Lab notebook · ${lines} ${lines === 1 ? 'line' : 'lines'}`}
+          </Text>
+          <Text numberOfLines={1} style={{flexShrink: 0, marginLeft: 8, color: t.accent, fontSize: 13, fontWeight: '600'}}>
+            {open ? 'Hide' : 'Show'}
+          </Text>
+        </View>
+      </Pressable>
+      {open && (
+        <View style={{marginTop: 6}}>
+          <Md text={text} />
+        </View>
+      )}
+    </View>
   );
 }
 
