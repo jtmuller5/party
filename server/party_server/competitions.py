@@ -405,7 +405,32 @@ def read_competition(project_id: str, slug: str, app: Party = Depends(party)):
                     else _judging(folder, spec, _int(spec.get("round")), events)
                     if str(spec.get("status") or "") == "judging" else None),
         "live": _live(folder, spec, events),
+        "research": _research(folder),
     }
+
+
+def _research(folder: str) -> dict | None:
+    """The research map (the compete skill's research.py), once written: the markdown and which
+    approach each competitor started from. None without one."""
+    text = _text(os.path.join(folder, "research.md"))
+    if not text:
+        return None
+    names: dict = {}
+    try:
+        with open(os.path.join(folder, "research.json")) as f:
+            for a in json.load(f).get("approaches") or []:
+                if isinstance(a, dict) and a.get("id"):
+                    names[str(a["id"])] = str(a.get("name") or a["id"])
+    except (OSError, ValueError, AttributeError):
+        pass
+    given: dict = {}
+    try:
+        with open(os.path.join(folder, "research_assignments.json")) as f:
+            given = {str(k): str(v) for k, v in (json.load(f) or {}).items()}
+    except (OSError, ValueError, AttributeError):
+        pass
+    return {"map": text, "approaches": len(names),
+            "assignments": {label: {"id": aid, "name": names.get(aid, aid)} for label, aid in given.items()}}
 
 
 # --- Judging -------------------------------------------------------------------------------

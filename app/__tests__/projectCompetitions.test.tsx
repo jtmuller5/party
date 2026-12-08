@@ -295,6 +295,23 @@ test('state words and the working or idle pulse', () => {
   expect(pulse(null)).toBeNull();
 });
 
+test('the research map is behind the app bar action too, with who started where', async () => {
+  board = {...full, research: {map: '# The idea space\n\nApproach **A1**: cache the pose.', approaches: 2,
+    assignments: {P1: {id: 'A1', name: 'Cache the pose'}, 'P2-with-a-long-label': {id: 'A2', name: 'Fit a skeleton'}}}};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r, 'More');
+  expect(texts(r)).toContain('2 approaches, one starting point each');
+  await press(r, 'Research map');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
+  const s = texts(r);
+  expect(s).toContain('STARTING POINTS');
+  expect(s).toContain('A1 · Cache the pose');
+  expect(s).toContain('The idea space');
+  board = full;
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
 test('brief and rubric are behind the app bar action', async () => {
   const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
   await press(r, 'More');
@@ -502,12 +519,14 @@ test('a new competition: the form, its defaults, and what Create sends', async (
   await press(r, 'Competitor P3: Claude sonnet');
   await press(r, 'Claude haiku');
   await type('Rounds', '4');
+  const sw = r.root.findAll(n => n.props.accessibilityLabel === 'Research first: map the approaches, one starting point each' && typeof n.props.onValueChange === 'function');
+  await ReactTestRenderer.act(async () => sw[sw.length - 1].props.onValueChange(true));
   await press(r, 'Create');
   const sent = posts.find(p => p.path === '/projects/p1/competitions');
   expect(sent?.body).toEqual({
     title: 'Human model', build: 'The body the viewer draws.', judge_by: 'smoothness, accuracy',
     competitors: [{kind: 'claude', model: 'opus'}, {kind: 'gateway', model: 'local:a-local-model-with-a-long-name'}, {kind: 'claude', model: 'haiku'}],
-    judge: 'fable', rounds: 4, target: 9, minutes: 60, best_ball: false, rolling: false, auto_start: true,
+    judge: 'fable', rounds: 4, target: 9, minutes: 60, best_ball: false, rolling: false, research: true, auto_start: true,
   });
   await ReactTestRenderer.act(async () => r.unmount());
 });

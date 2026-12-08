@@ -799,6 +799,21 @@ def test_a_new_competition_can_play_best_ball(client, project, env):
     assert _yaml.safe_load((_comps(env) / slug / "competition.yaml").read_text())["best_ball"] is True
 
 
+def test_a_new_competition_can_start_with_research_and_shows_the_map(client, project, env):
+    import json as _json
+    slug = _create(client, project, research=True).json()["slug"]
+    d = _comps(env) / slug
+    assert _yaml.safe_load((d / "competition.yaml").read_text())["research"] is True
+    url = f"/projects/{project['id']}/competitions/{slug}"
+    assert client.get(url).json()["research"] is None          # no map until the researcher writes it
+    (d / "research.md").write_text("# The idea space\n\n## A1 Cache it\n")
+    (d / "research.json").write_text(_json.dumps({"approaches": [{"id": "A1", "name": "Cache it"}, {"id": "A2", "name": "Batch it"}]}))
+    (d / "research_assignments.json").write_text(_json.dumps({"P1": "A1", "P2": "A2"}))
+    got = client.get(url).json()["research"]
+    assert got["map"].startswith("# The idea space") and got["approaches"] == 2
+    assert got["assignments"] == {"P1": {"id": "A1", "name": "Cache it"}, "P2": {"id": "A2", "name": "Batch it"}}
+
+
 # --- Bail, from the server: works on a runner that never looks for BAIL ----------------------
 
 OLD_RUNNER = r'''

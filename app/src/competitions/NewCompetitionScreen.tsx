@@ -45,6 +45,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   const [busy, setBusy] = useState(false);
   const [bestBall, setBestBall] = useState(false);
   const [rolling, setRolling] = useState(false);
+  const [research, setResearch] = useState(false);
   const [autoStart, setAutoStart] = useState(true);
   // What the picker shows while it slides away: the one that was open, not the other.
   const shownPick = useLast(picking);
@@ -84,6 +85,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
         minutes: parseInt(minutes, 10) || 60,
         best_ball: bestBall,
         rolling,
+        research,
         auto_start: autoStart,
       });
       onCreated?.();
@@ -227,6 +229,15 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
               </Text>
             </View>
             <Switch accessibilityLabel="Best ball: everyone starts each round from the leader" value={bestBall} onValueChange={setBestBall} />
+          </View>
+          <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 16}}>
+            <View style={{flex: 1}}>
+              <Text style={{color: t.text, fontSize: 14, fontWeight: '700'}}>Research first</Text>
+              <Text style={{color: t.faint, fontSize: 12, marginTop: 2}}>
+                A researcher searches the web, doubts everything and maps the possible approaches. Each competitor starts round 1 from a different one.
+              </Text>
+            </View>
+            <Switch accessibilityLabel="Research first: map the approaches, one starting point each" value={research} onValueChange={setResearch} />
           </View>
           <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 16}}>
             <View style={{flex: 1}}>

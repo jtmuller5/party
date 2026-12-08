@@ -74,6 +74,7 @@ export type NewCompetition = {
   best_ball?: boolean;
   rolling?: boolean;
   auto_start?: boolean;
+  research?: boolean;
 };
 
 export type Settings = {timeout_min?: number; target?: number; max_rounds?: number; best_ball?: boolean; rolling?: boolean};
@@ -358,7 +359,12 @@ export type Competition = CompetitionSummary & {
   brief: string;
   rubric: string;
   events: CompetitionEvent[];
+  /** The researcher's map of the idea space (`research: true`), once written, and the approach
+   * each competitor started from. */
+  research?: Research | null;
 };
+
+export type Research = {map: string; approaches: number; assignments: Record<string, {id: string; name: string}>};
 
 const enc = encodeURIComponent;
 

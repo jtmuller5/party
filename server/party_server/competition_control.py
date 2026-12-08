@@ -130,6 +130,9 @@ class CompetitionIn(BaseModel):
     best_ball: bool = False
     auto_start: bool = True
     rolling: bool = False
+    # A researcher maps the idea space before round 1 and each competitor starts from a
+    # different approach on the map (the compete skill's research.py).
+    research: bool = False
 
 
 def slugify(title: str) -> str:
@@ -222,6 +225,8 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
         spec["auto_start"] = True
     if body.rolling:
         spec["rolling"] = True
+    if body.research:
+        spec["research"] = True
     _write_yaml(folder, spec)
     with open(os.path.join(folder, "brief.md"), "w", encoding="utf-8") as f:
         f.write(f"# {title}\n\n## What to build (draft, to be finished during setup)\n\n{build or '(not given)'}\n")

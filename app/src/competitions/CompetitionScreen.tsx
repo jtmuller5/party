@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, AppState, Pressable, RefreshControl, ScrollView, Text, TextInput, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {toast} from '../components/Toast';
-import {CirclePlus, Download, EllipsisVertical, Hand, Play, Rocket, MessageSquare, Settings as SettingsIcon, UserMinus, UserPlus, Users, FileText, ListChecks, MessageSquarePlus, OctagonPause} from 'lucide-react-native';
+import {CirclePlus, Download, EllipsisVertical, Hand, Play, Rocket, MessageSquare, Settings as SettingsIcon, UserMinus, UserPlus, Users, FileText, ListChecks, MessageSquarePlus, OctagonPause, Compass} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {
@@ -22,6 +22,7 @@ import {
   seconds,
   stateText,
   statusLine,
+  Research,
 } from '../api/competitions';
 import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
 import {Sheet, SheetRow} from '../components/Sheet';
@@ -68,7 +69,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   // The ⋮ menu and the brief/rubric sheet are two sheets with their own state: sharing one
   // drew the rubric for a frame while a dismissed menu slid away (2026-12-06).
   const [menu, setMenu] = useState(false);
-  const [doc, setDoc] = useState<null | 'brief' | 'rubric'>(null);
+  const [doc, setDoc] = useState<null | 'brief' | 'rubric' | 'research'>(null);
   const [adding, setAdding] = useState(false);
   const [setting, setSetting] = useState(false);
   // A board row's long-press menu: everything one can do to that competitor (2026-12-06).
@@ -81,7 +82,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
     if (menuTimer.current) clearTimeout(menuTimer.current);
   }, []);
   /** Close the menu, then open the brief or rubric once it is gone. */
-  const openDoc = (d: 'brief' | 'rubric') => afterMenu(() => setDoc(d));
+  const openDoc = (d: 'brief' | 'rubric' | 'research') => afterMenu(() => setDoc(d));
   const afterMenu = (f: () => void) => {
     setMenu(false);
     if (menuTimer.current) clearTimeout(menuTimer.current);
@@ -651,6 +652,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             )}
             <SheetRow icon={FileText} label="Brief" detail="The problem the entries solve" onPress={() => openDoc('brief')} />
             <SheetRow icon={ListChecks} label="Rubric" detail="What disqualifies an entry, and how it is scored" onPress={() => openDoc('rubric')} />
+            {!!c?.research && (
+              <SheetRow
+                icon={Compass}
+                label="Research map"
+                detail={`${c.research.approaches} approaches, one starting point each`}
+                onPress={() => openDoc('research')}
+              />
+            )}
       </Sheet>
       <Sheet
         open={rowMenu !== null}
@@ -739,9 +748,11 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
           apply(competition);
         }}
       />
-      <Sheet open={doc !== null} onClose={() => setDoc(null)} title={shownDoc === 'brief' ? 'Brief' : 'Rubric'}>
+      <Sheet open={doc !== null} onClose={() => setDoc(null)} title={shownDoc === 'brief' ? 'Brief' : shownDoc === 'research' ? 'Research map' : 'Rubric'}>
         <View style={{paddingHorizontal: 16, paddingBottom: 12}}>
-          {(shownDoc === 'brief' ? c?.brief : c?.rubric)?.trim() ? (
+          {shownDoc === 'research' ? (
+            <ResearchMap research={c?.research ?? null} models={models} />
+          ) : (shownDoc === 'brief' ? c?.brief : c?.rubric)?.trim() ? (
             <Md text={(shownDoc === 'brief' ? c!.brief : c!.rubric) ?? ''} />
           ) : (
             <Text style={{color: t.faint}}>{shownDoc === 'brief' ? 'No brief yet.' : 'No rubric yet.'}</Text>
@@ -749,6 +760,29 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
         </View>
       </Sheet>
     </View>
+  );
+}
+
+/** The researcher's map (2026-12-07, Joe: "map of the idea space ... the different approaches being
+ * assigned as starting points to the agents in round 1"): who started where, then the map itself. */
+function ResearchMap({research, models}: {research: Research | null; models: Record<string, string>}) {
+  const t = useTheme();
+  if (!research) return <Text style={{color: t.faint}}>No research map yet.</Text>;
+  const starts = Object.entries(research.assignments).sort(([a], [b]) => a.localeCompare(b, undefined, {numeric: true}));
+  return (
+    <>
+      {starts.length > 0 && (
+        <View style={{marginBottom: 12}}>
+          <Text style={{color: t.muted, fontSize: 12, fontWeight: '700', marginBottom: 4}}>STARTING POINTS</Text>
+          {starts.map(([label, a]) => (
+            <Text key={label} numberOfLines={2} style={{color: t.text, fontSize: 14, lineHeight: 20}}>
+              {`${label}${models[label] ? ` (${models[label]})` : ''}: ${a.id} · ${a.name}`}
+            </Text>
+          ))}
+        </View>
+      )}
+      <Md text={research.map} />
+    </>
   );
 }
 
