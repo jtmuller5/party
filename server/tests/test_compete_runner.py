@@ -446,3 +446,49 @@ def test_rolling_restarts_where_each_competitor_was(mod, repo, tmp_path, monkeyp
     assert (r2 / "agent.log").read_text() == "built before the restart\n"   # reused, not rebuilt
     order = sorted((h["label"], h["round"]) for h in _hist(c))
     assert order == [("P1", 1), ("P1", 2), ("P2", 1), ("P2", 2)]
+
+
+# --- Priority on a scarce device, and the prompt's board ----------------------------------------
+
+def test_a_judged_run_marks_itself_waiting_and_tells_the_harness_it_is_judged(mod, tmp_path, monkeypatch):
+    """While a judged run waits for the machine-wide harness lock it leaves a judged-waiting
+    marker (harnesses let it go before their self-checks), and the harness sees COMPETE_RUN."""
+    import fcntl
+    import threading
+    import time
+    monkeypatch.setattr(mod, "HARNESS_LOCK", tmp_path / "harness.lock")
+    out = tmp_path / "env.txt"
+    holder = open(tmp_path / "harness.lock", "a")
+    fcntl.flock(holder, fcntl.LOCK_EX)   # a self-check holds the lock
+    t = threading.Thread(target=mod.run_harness, args=(f"echo $COMPETE_RUN > {out}", str(tmp_path)), kwargs={"label": "P2"})
+    t.start()
+    d = tmp_path / "judged-waiting"
+    for _ in range(50):
+        if d.exists() and list(d.glob("*.json")):
+            break
+        time.sleep(0.05)
+    marks = [json.loads(f.read_text()) for f in d.glob("*.json")]
+    assert len(marks) == 1 and marks[0]["label"] == "P2" and marks[0]["project"] == str(tmp_path)
+    assert not out.exists()
+    fcntl.flock(holder, fcntl.LOCK_UN)
+    t.join(10)
+    assert out.read_text().strip() == "judged"
+    assert not list(d.glob("*.json"))   # gone once it has the lock
+
+
+def test_a_big_board_shortens_old_posts_nobody_used(tmp_path):
+    import sys
+    sys.path.insert(0, str(SRC.parent))
+    from board import Board, SHORT_CHARS
+    b = Board(tmp_path)
+    (tmp_path / "board.jsonl").write_text("".join(json.dumps(
+        {"id": f"p{i:03d}", "ts": "", "round": 1 + i // 5, "author": f"P{i % 3 + 1}", "kind": "finding",
+         "text": f"post {i} " + "x" * 400, "status": "visible"}) + "\n" for i in range(40)))
+    posts = b.posts()
+    b.credit(posts[0]["id"], "P2", "confirmed")
+    short = b.compact(posts)
+    assert len(short) == 9 and posts[0]["id"] not in short and posts[-1]["id"] not in short
+    text = b.render(posts, short=short)
+    line = next(x for x in text.splitlines() if posts[1]["id"] in x)
+    assert line.endswith(" …") and len(line) < SHORT_CHARS + 120
+    assert b.compact(posts[:30]) == set()

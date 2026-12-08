@@ -10,6 +10,7 @@
 The folder format is the contract Party reads; it is described in SKILL.md.
 """
 import concurrent.futures as cf
+import contextlib
 import datetime as dt
 import json
 import os
@@ -276,20 +277,46 @@ HARNESS_LOCK = pathlib.Path(os.environ.get("COMPETE_HARNESS_LOCK", "~/.cache/com
 CRASH_SIGNS = ("Target crashed", "Page crashed", "Browser closed", "out of memory", "Killed", "INFRASTRUCTURE")
 
 
-def run_harness(cmd, cwd, lock=True):
+def judged_waiting_dir():
+    """Where judged runs waiting for the harness lock leave a marker (beside the lock)."""
+    return HARNESS_LOCK.parent / "judged-waiting"
+
+
+@contextlib.contextmanager
+def judged_waiting(project, label):
+    """A marker for a judged run that waits for the harness lock: {pid, project, label, since}.
+    Harnesses that take the lock for their own self-checks, or that share a scarce device with
+    other jobs, see it (any live file in judged-waiting/) and let the judged run go first: a
+    judged run gates the competitor's next build, a self-check only informs the current one."""
+    d = judged_waiting_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    f = d / f"{os.getpid()}-{threading.get_ident()}.json"
+    f.write_text(json.dumps({"pid": os.getpid(), "project": str(project), "label": label, "since": time.time()}))
+    try:
+        yield
+    finally:
+        f.unlink(missing_ok=True)
+
+
+def run_harness(cmd, cwd, lock=True, label=""):
     """Run the harness one at a time across every competition on this machine (a browser per
     entry at once ran the machine out of memory), and once more if it crashed rather than failed.
 
+    While it waits for the lock it leaves a judged-waiting marker (see `judged_waiting`), and the
+    harness runs with COMPETE_RUN=judged in its environment, so a harness can tell a judged run
+    from a competitor's self-check without guessing from the output folder.
+
     `lock=False` (yaml `harness_lock: false`) skips the machine-wide lock, for a harness that is
     light on this machine and serialises its own scarce resource (a console, a device)."""
-    import contextlib
     import fcntl
     HARNESS_LOCK.parent.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, COMPETE_RUN="judged")
     with (open(HARNESS_LOCK, "a") if lock else contextlib.nullcontext()) as fh:
         if fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+            with judged_waiting(cwd, label):
+                fcntl.flock(fh, fcntl.LOCK_EX)
         for attempt in range(2):
-            h = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=1800)
+            h = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=1800, env=env)
             if h.returncode == 0 or not any(x in h.stdout + h.stderr for x in CRASH_SIGNS):
                 return h
             time.sleep(20)
@@ -348,8 +375,14 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
     bd = Board(c.dir)
     cli = f"python3 {pathlib.Path(__file__).resolve().parent / 'board.py'} {c.dir}"
     # Rolling, rounds are per competitor: a build sees every post moderated before it starts.
-    seen = bd.render([p for p in bd.posts() if p["status"] in ("visible", "rewritten")] if s.get("rolling")
-                     else bd.visible_before(rnd))
+    readable = ([p for p in bd.posts() if p["status"] in ("visible", "rewritten")] if s.get("rolling")
+                else bd.visible_before(rnd))
+    credits = bd.credits()
+    short = bd.compact(readable, credits)
+    seen = bd.render(readable, credits, short=short)
+    if short:
+        seen += (f"\n\n{len(short)} older posts (not used or liked) are shortened to their first 160 characters; "
+                 f"`{cli} show <post id>` prints one in full.")
     parts.append(
         "\n## Findings board\nEvery competitor and the judge share this board. Post what you LEARN "
         "about the problem, never your solution: facts about the data, the harness or the "
@@ -626,7 +659,7 @@ def build_entry(c, s, rnd, i, who, bb, timeout):
     cmd = s["harness"].format(worktree=wt, out=out / "evidence", port=port)
     wait_for_memory(c, rnd, label, "its harness",
                     s.get("min_free_gb"))
-    h = run_harness(cmd, c.project, lock=s.get("harness_lock", True))
+    h = run_harness(cmd, c.project, lock=s.get("harness_lock", True), label=label)
     (out / "harness.log").write_text(f"$ {cmd}\nexit {h.returncode}\n{h.stdout}\n{h.stderr}")
     c.event(rnd, "harness", label, f"exit {h.returncode}")
     return {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
