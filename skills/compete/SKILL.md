@@ -339,7 +339,9 @@ Measured on a GPU benchmark competition's round 6: judged runs waited up to 65 m
 the measurement box behind self-checks and 10-minute build-copy slices, and the round's last
 judging came 80 minutes after the last submission. The runner gives a harness two things to put judged runs first:
 
-- `COMPETE_RUN=judged` in the judged harness's environment (a self-check has none).
+- `COMPETE_RUN=judged` in the judged harness's environment (a self-check has none). A harness
+  that starts the entry on this machine must strip it from the entry's environment, or an
+  entry could tell a judged run from a self-check.
 - While a judged run waits for the machine-wide harness lock it leaves
   `judged-waiting/<pid>-<thread>.json` beside the lock (`{pid, project, label, since}`; gone
   once it has the lock). A harness that takes the lock itself for self-checks must not take
