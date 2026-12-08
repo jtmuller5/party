@@ -801,12 +801,11 @@ def test_a_new_competition_can_play_best_ball(client, project, env):
 
 def test_a_new_competition_can_start_with_research_and_shows_the_map(client, project, env):
     import json as _json
-    slug = _create(client, project, research=True, research_model="sonnet").json()["slug"]
+    slug = _create(client, project, research=True, research_model="local:qwen", research_kind="gateway").json()["slug"]
     d = _comps(env) / slug
     spec = _yaml.safe_load((d / "competition.yaml").read_text())
-    assert spec["research"] is True and spec["research_model"] == "sonnet"
-    # Only a Claude model searches the web here.
-    assert _create(client, project, research=True, research_model="local").status_code == 400
+    assert (spec["research"], spec["research_model"], spec["research_kind"]) == (True, "local:qwen", "gateway")
+    assert _create(client, project, research=True, research_model="x", research_kind="nope").status_code == 400
     url = f"/projects/{project['id']}/competitions/{slug}"
     assert client.get(url).json()["research"] is None          # no map until the researcher writes it
     (d / "research.md").write_text("# The idea space\n\n## A1 Cache it\n")

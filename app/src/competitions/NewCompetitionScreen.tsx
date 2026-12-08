@@ -46,8 +46,8 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   const [bestBall, setBestBall] = useState(false);
   const [rolling, setRolling] = useState(false);
   const [research, setResearch] = useState(false);
-  // The researcher's model: a Claude model, since only those search the web here.
-  const [researchModel, setResearchModel] = useState('opus');
+  // The researcher: any model on the gateway's list, as for a competitor (Claude Opus until picked).
+  const [researcher, setResearcher] = useState<ModelChoice | null>(null);
   const [autoStart, setAutoStart] = useState(true);
   // What the picker shows while it slides away: the one that was open, not the other.
   const shownPick = useLast(picking);
@@ -88,7 +88,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
         best_ball: bestBall,
         rolling,
         research,
-        ...(research ? {research_model: researchModel} : {}),
+        ...(research && shownResearcher ? {research_model: shownResearcher.model, research_kind: shownResearcher.kind} : {}),
         auto_start: autoStart,
       });
       onCreated?.();
@@ -117,7 +117,8 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   );
   const ready = !!title.trim() && !!build.trim() && roster.length >= 2;
   const judgeName = opts?.judges.find(j => j.model === judge)?.label ?? judge;
-  const researcherName = opts?.judges.find(j => j.model === researchModel)?.label ?? researchModel;
+  const shownResearcher = researcher ?? opts?.competitors.find(c => c.kind === 'claude' && c.model === 'opus') ?? opts?.competitors[0] ?? null;
+  const researcherName = shownResearcher?.label ?? 'Claude Opus';
 
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
@@ -245,7 +246,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
           </View>
           {research && (
             <>
-              {label('Researcher', 'A Claude model: it searches the web.')}
+              {label('Researcher', 'Any model on your list. A Claude model searches the web best.')}
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`Researcher: ${researcherName}`}
@@ -284,17 +285,16 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
         onClose={() => setPicking(null)}
         title={shownPick === 'judge' ? 'Judge' : shownPick === 'research' ? 'Researcher' : shownPick !== null ? `Competitor P${shownPick + 1}` : ''}>
         {shownPick === 'research'
-          ? opts?.judges.map(j => (
-              <SheetRow
-                key={j.model}
-                label={j.label}
-                selected={j.model === researchModel}
-                onPress={() => {
-                  setResearchModel(j.model);
+          ? opts && (
+              <ModelRows
+                options={opts.competitors}
+                selected={shownResearcher}
+                onPick={c => {
+                  setResearcher(c);
                   setPicking(null);
                 }}
               />
-            ))
+            )
           : shownPick === 'judge'
           ? opts?.judges.map(j => (
               <SheetRow

@@ -75,8 +75,9 @@ export type NewCompetition = {
   rolling?: boolean;
   auto_start?: boolean;
   research?: boolean;
-  /** The researcher's Claude model (default opus). */
+  /** The researcher, picked from the gateway's list like a competitor (default Claude Opus). */
   research_model?: string;
+  research_kind?: ModelChoice['kind'];
 };
 
 export type Settings = {timeout_min?: number; target?: number; max_rounds?: number; best_ball?: boolean; rolling?: boolean};

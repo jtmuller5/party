@@ -522,13 +522,13 @@ test('a new competition: the form, its defaults, and what Create sends', async (
   const sw = r.root.findAll(n => n.props.accessibilityLabel === 'Research first: map the approaches, one starting point each' && typeof n.props.onValueChange === 'function');
   await ReactTestRenderer.act(async () => sw[sw.length - 1].props.onValueChange(true));
   await press(r, 'Researcher: Claude opus');
-  await press(r, 'Claude sonnet');
+  await press(r, 'A local model with a rather long label');
   await press(r, 'Create');
   const sent = posts.find(p => p.path === '/projects/p1/competitions');
   expect(sent?.body).toEqual({
     title: 'Human model', build: 'The body the viewer draws.', judge_by: 'smoothness, accuracy',
     competitors: [{kind: 'claude', model: 'opus'}, {kind: 'gateway', model: 'local:a-local-model-with-a-long-name'}, {kind: 'claude', model: 'haiku'}],
-    judge: 'fable', rounds: 4, target: 9, minutes: 60, best_ball: false, rolling: false, research: true, research_model: 'sonnet', auto_start: true,
+    judge: 'fable', rounds: 4, target: 9, minutes: 60, best_ball: false, rolling: false, research: true, research_model: 'local:a-local-model-with-a-long-name', research_kind: 'gateway', auto_start: true,
   });
   await ReactTestRenderer.act(async () => r.unmount());
 });
