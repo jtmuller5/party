@@ -75,6 +75,8 @@ export type NewCompetition = {
   rolling?: boolean;
   auto_start?: boolean;
   research?: boolean;
+  /** The researcher's Claude model (default opus). */
+  research_model?: string;
 };
 
 export type Settings = {timeout_min?: number; target?: number; max_rounds?: number; best_ball?: boolean; rolling?: boolean};

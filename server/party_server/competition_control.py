@@ -133,6 +133,7 @@ class CompetitionIn(BaseModel):
     # A researcher maps the idea space before round 1 and each competitor starts from a
     # different approach on the map (the compete skill's research.py).
     research: bool = False
+    research_model: str = "opus"   # a Claude model: only those search the web here
 
 
 def slugify(title: str) -> str:
@@ -197,6 +198,8 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
         roster.append({"label": label, "kind": c.kind, "model": c.model})
     if body.judge not in CLAUDE_ALIASES:
         raise HTTPException(400, "the judge must be a Claude model")
+    if body.research and body.research_model not in CLAUDE_ALIASES:
+        raise HTTPException(400, "the researcher must be a Claude model: only those search the web here")
     rounds = max(1, min(20, int(body.rounds)))
     target = max(1.0, min(10.0, float(body.target)))
     minutes = max(5, min(600, int(body.minutes)))
@@ -227,6 +230,7 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
         spec["rolling"] = True
     if body.research:
         spec["research"] = True
+        spec["research_model"] = body.research_model
     _write_yaml(folder, spec)
     with open(os.path.join(folder, "brief.md"), "w", encoding="utf-8") as f:
         f.write(f"# {title}\n\n## What to build (draft, to be finished during setup)\n\n{build or '(not given)'}\n")

@@ -41,11 +41,13 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   const [rounds, setRounds] = useState('3');
   const [target, setTarget] = useState('9.0');
   const [minutes, setMinutes] = useState('60');
-  const [picking, setPicking] = useState<number | 'judge' | null>(null);
+  const [picking, setPicking] = useState<number | 'judge' | 'research' | null>(null);
   const [busy, setBusy] = useState(false);
   const [bestBall, setBestBall] = useState(false);
   const [rolling, setRolling] = useState(false);
   const [research, setResearch] = useState(false);
+  // The researcher's model: a Claude model, since only those search the web here.
+  const [researchModel, setResearchModel] = useState('opus');
   const [autoStart, setAutoStart] = useState(true);
   // What the picker shows while it slides away: the one that was open, not the other.
   const shownPick = useLast(picking);
@@ -86,6 +88,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
         best_ball: bestBall,
         rolling,
         research,
+        ...(research ? {research_model: researchModel} : {}),
         auto_start: autoStart,
       });
       onCreated?.();
@@ -114,6 +117,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   );
   const ready = !!title.trim() && !!build.trim() && roster.length >= 2;
   const judgeName = opts?.judges.find(j => j.model === judge)?.label ?? judge;
+  const researcherName = opts?.judges.find(j => j.model === researchModel)?.label ?? researchModel;
 
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
@@ -239,6 +243,21 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
             </View>
             <Switch accessibilityLabel="Research first: map the approaches, one starting point each" value={research} onValueChange={setResearch} />
           </View>
+          {research && (
+            <>
+              {label('Researcher', 'A Claude model: it searches the web.')}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Researcher: ${researcherName}`}
+                onPress={() => setPicking('research')}
+                style={[field, {flexDirection: 'row', alignItems: 'center'}]}>
+                <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 15}}>
+                  {researcherName}
+                </Text>
+                <ChevronDown color={t.muted} size={18} />
+              </Pressable>
+            </>
+          )}
           <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 16}}>
             <View style={{flex: 1}}>
               <Text style={{color: t.text, fontSize: 14, fontWeight: '700'}}>Rolling rounds</Text>
@@ -260,8 +279,23 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
           </Text>
         </ScrollView>
       )}
-      <Sheet open={picking !== null} onClose={() => setPicking(null)} title={shownPick === 'judge' ? 'Judge' : shownPick !== null ? `Competitor P${shownPick + 1}` : ''}>
-        {shownPick === 'judge'
+      <Sheet
+        open={picking !== null}
+        onClose={() => setPicking(null)}
+        title={shownPick === 'judge' ? 'Judge' : shownPick === 'research' ? 'Researcher' : shownPick !== null ? `Competitor P${shownPick + 1}` : ''}>
+        {shownPick === 'research'
+          ? opts?.judges.map(j => (
+              <SheetRow
+                key={j.model}
+                label={j.label}
+                selected={j.model === researchModel}
+                onPress={() => {
+                  setResearchModel(j.model);
+                  setPicking(null);
+                }}
+              />
+            ))
+          : shownPick === 'judge'
           ? opts?.judges.map(j => (
               <SheetRow
                 key={j.model}
