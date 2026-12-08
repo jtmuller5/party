@@ -376,6 +376,8 @@ export const pct = (x: number | null | undefined) => (x == null ? '–' : `${Mat
 
 export type Competition = CompetitionSummary & {
   shipping?: Shipping | null;
+  /** Axes a judge scored with no weight (their names match no rubric axis): they count for nothing. */
+  unweighted_axes?: string[];
   /** While its status is judging: each judge at work. */
   judging?: Judging | null;
   rounds?: number[];

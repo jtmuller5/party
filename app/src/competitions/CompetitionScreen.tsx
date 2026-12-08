@@ -282,6 +282,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             />
           }>
           {!!error && <Text style={{color: t.error, paddingHorizontal: 4, paddingBottom: 8}}>{error}</Text>}
+          {!!c.unweighted_axes?.length && (
+            <Banner
+              tone="warn"
+              text={`The judges scored ${c.unweighted_axes.join(', ')} with no weight: ${
+                c.unweighted_axes.length === 1 ? 'that axis counts' : 'those axes count'
+              } for nothing. Name the rubric's axes in competition.yaml (axes: {name: weight}).`}
+            />
+          )}
           {c.status === 'setup' && (
             <Banner
               tone="info"

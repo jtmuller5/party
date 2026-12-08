@@ -406,7 +406,23 @@ def read_competition(project_id: str, slug: str, app: Party = Depends(party)):
                     if str(spec.get("status") or "") == "judging" else None),
         "live": _live(folder, spec, events),
         "research": _research(folder),
+        "unweighted_axes": _unweighted(board),
     }
+
+
+def _unweighted(board: Optional[dict]) -> list[str]:
+    """Axes a judge scored that carry no weight on the board's entries: their names do not match
+    the rubric's (or competition.yaml's `axes`), so they count for nothing."""
+    out: list[str] = []
+    for e in (board or {}).get("entries") or []:
+        for name, a in (e.get("axes") or {}).items():
+            try:
+                w = float((a or {}).get("weight") or 0)
+            except (TypeError, ValueError, AttributeError):
+                w = 0
+            if w <= 0 and name not in out:
+                out.append(str(name))
+    return out
 
 
 def _research(folder: str) -> dict | None:

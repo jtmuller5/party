@@ -659,3 +659,54 @@ def test_the_prompt_lists_universal_posts_and_asks_for_a_choice_first(mod, repo)
     assert "UNIVERSAL FACT" in p and "VLLM FACT" not in p
     assert p.index("FIRST, before anything else") < p.index("## Brief")
     assert "- vllm: (no description yet) (1 posts, used 0 times)" in p and "choose --as P1 <category>" in p
+
+
+# --- Weights: competition.yaml `axes`, else every rubric form; never a metric table -----------------
+
+RUBRIC_FORMS = {
+    "table": ("## Weighted axes\n\n| Axis | Weight | What a 10 looks like |\n|---|---|---|\n| Smoothness | 3.0 | no pops |\n"
+              "| Contribution | 0.5 | counted |\n", {"Smoothness": 3.0, "Contribution": 0.5}),
+    "dash headings": ("# Rubric\n\n## Baseline\n\n| metric | value |\n|---|---|\n| `net_per_100_typos` | 61.4 |\n| 2 | 4 |\n\n"
+                      "## Axes (weights sum to 10)\n\n### Net usefulness — 3\n\n| ≤ 55 | 61 | 66 |\n|---|---|---|\n| 2 | 4 | 5 |\n\n"
+                      "### Harm: correct words left alone — 2\n### Contribution — 0.5\n",
+                      {"Net usefulness": 3.0, "Harm: correct words left alone": 2.0, "Contribution": 0.5}),
+    "bracket headings": ("| late frames | 28 | 100 |\n\n## Axes (weights sum to 10)\n\n### Frame pacing (3.0)\n### Code quality (1.0)\n",
+                         {"Frame pacing": 3.0, "Code quality": 1.0}),
+    "bullets": ("## Axes\n- **Proportions** (2.5): limbs\n- Pose (7.5): angles\n", {"Proportions": 2.5, "Pose": 7.5}),
+}
+
+
+@pytest.mark.parametrize("form", sorted(RUBRIC_FORMS))
+def test_every_rubric_form_gives_its_weights_and_metric_tables_give_none(mod, form):
+    text, want = RUBRIC_FORMS[form]
+    assert mod.parse_rubric_weights(text) == want
+
+
+def test_yaml_axes_win_and_axis_names_match_loosely(mod, repo):
+    c = _comp(mod, repo, axes={"Speed": 3.5, "Contribution": 0.5})
+    (c.dir / "rubric.md").write_text("## Axes\n### Speed — 1\n")
+    w = mod.rubric_weights(c)
+    assert w == {"Speed": 3.5, "Contribution": 0.5}
+    assert mod.weight_for("speed", w) == 3.5 and mod.weight_for("Speed!", w) == 3.5 and mod.weight_for("Taste", w) == 0
+    score, err = mod.weighted_score({"Speed": {"score": 8, "weight": 3.5}, "Contribution": {"score": 0, "weight": 0.5}})
+    assert round(score, 2) == 7.0 and err is None
+    score, err = mod.weighted_score({"Taste": {"score": 8, "weight": 0}})
+    assert score == 8 and "sum to 0" in err
+
+
+def test_rescore_reweighs_saved_verdicts_and_keeps_a_backup(mod, repo, monkeypatch, tmp_path):
+    monkeypatch.setenv("PARTY_DATA", str(tmp_path / "data"))
+    c = _comp(mod, repo, axes={"Speed": 3.0, "Accuracy": 1.0})
+    d = c.dir / "rounds" / "1" / "P1"
+    d.mkdir(parents=True)
+    old = {"label": "P1", "score": 6.0, "raw_score": 6.0, "dq": False, "sha": "abc", "model": "opus", "kind": "claude",
+           "axes": {"Speed": {"score": 8, "weight": 0}, "Accuracy": {"score": 4, "weight": 0}}}
+    (d / "judge.json").write_text(json.dumps(old))
+    c.write_board({"round": 1, "entries": [dict(old)], "history": [{"round": 1, "label": "P1", "score": 6.0, "dq": False}]})
+    assert mod.rescore(c) == [(1, "P1", 6.0, 7.0)]
+    b = c.board()
+    assert b["entries"][0]["score"] == 7.0 and b["history"][0]["score"] == 7.0
+    assert json.loads((d / "judge.json").read_text())["axes"]["Speed"]["weight"] == 3.0
+    backup = next((c.dir / "rounds").glob(".rescore-*"))
+    assert json.loads((backup / "1" / "P1" / "judge.json").read_text())["score"] == 6.0
+    assert json.loads((c.dir / "events.jsonl").read_text().splitlines()[-1])["kind"] == "rescored"

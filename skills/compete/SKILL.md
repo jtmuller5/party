@@ -13,6 +13,7 @@ python3 ~/.claude/skills/compete/compete.py init <project> <slug>     # scaffold
 python3 ~/.claude/skills/compete/compete.py run  <project> <slug>     # run rounds until done
 python3 ~/.claude/skills/compete/compete.py status <project> <slug>   # leaderboard in the terminal
 python3 ~/.claude/skills/compete/compete.py stop <project> <slug>     # stop after the current step
+python3 ~/.claude/skills/compete/compete.py rescore <project> <slug>  # re-score history with the current weights
 ```
 
 Run `run` in the background (`nohup … &` or a background Bash call): a round takes
@@ -112,6 +113,9 @@ roster:
   # context: optional, overrides the gateway's listed window. lean: true leaves out Claude Code's own system prompt, skills and MCP, for small-context models
 judges:
   - {name: Fable, model: fable, focus: "everything"}
+axes:                    # the rubric's axes and weights, by the exact names judges score under
+  Proportions: 3.0       # (the source of truth; without it the runner parses rubric.md)
+  Contribution: 0.5
 best_ball: false         # true: everyone starts each round from the leader's code (below)
 auto_start: true         # Party starts the runner itself once status goes from setup to ready
 start_from: null         # a label: everyone starts the NEXT round from its code, once (then removed)
@@ -132,6 +136,17 @@ winner: null             # label, once done
               "evidence": ["rounds/2/P1/evidence/squat_front.png"]}],
  "history": [{"round": 1, "label": "P1", "score": 7.9, "dq": false}]}
 ```
+
+An entry's score is the weighted mean of its axes, weights from `axes` in competition.yaml or,
+without it, the rubric's axes section (a `| Axis | Weight |` table, `### Name — 3` or
+`### Name (3.0)` headings, or `- Name (3)` bullets; tables without a Weight column, such as
+metric tables, are not weights). The judge prompt names the exact axes to score. An axis a
+judge names that has no weight counts for nothing, logs an error event and shows a warning in
+Party; weights that sum to 0 log an error and fall back to the plain mean. (Until 2026-12-08
+only tables and bullets were read: three competitions had their weights taken from metric
+tables or not at all and were re-scored from their judge.json with
+`compete.py rescore <project> <slug>`, which keeps the old files in `rounds/.rescore-<time>/`;
+`rescore-dry` prints the changes without writing.)
 
 Entries are sorted best first; a DQ scores 0. Paths in `evidence` are relative to the
 competition folder. Labels are what judges see; the model names are shown on the board,
@@ -165,7 +180,7 @@ about the PROBLEM:
   `open_problem`s, and confirms each claimed use against the claimant's diff.
 - A competitor sees only moderated posts from EARLIER rounds, so nobody chases a rival's
   half-made idea mid-round.
-- Incentive: the `Contribution` axis (put it in rubric.md, about 1 of 10) is counted by
+- Incentive: the `Contribution` axis (put it in rubric.md and `axes`, 0.5 of 10 by default) is counted by
   the runner, not judged: 3 points per confirmed use of your posts by another competitor.
   It only counts once the board has posts.
 - The person running the competition likes posts from Party (`credits.jsonl`, kind `like`,

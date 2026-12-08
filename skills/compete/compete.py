@@ -622,6 +622,9 @@ def judge_prompt(c, s, judge, rnd, entries, reference=None):
                  "entries, with the scores they got, so your scale stays the same across time:\n"
                  + "\n".join(f"- {r['label']}: folder {r['dir']}, scored {r['score']:.1f}{' (DQ)' if r.get('dq') else ''}"
                              for r in reference))
+    names = [n for n in rubric_weights(c, s) if n != CONTRIBUTION]
+    axis_list = ("Score exactly these axes, under exactly these names (the runner weighs them by name; "
+                 "any other name counts for nothing): " + ", ".join(f'"{n}"' for n in names) + ".") if names else ""
     return f"""You are {judge['name']}, a blind judge in round {rnd} of a competition. Focus: {judge.get('focus', 'everything')}.
 
 ## Brief
@@ -639,6 +642,7 @@ empty evidence folder means the harness failed, which is a DQ).
 {("## Feedback from the person running this competition" + chr(10) + feedback(c, ("judge", "all")) + chr(10) + "Weigh it in your scoring." + chr(10)) if feedback(c, ("judge", "all")) else ""}
 {judge_board(c, rnd, bool(s.get('rolling')), entries)}
 
+{axis_list}
 Check every DQ gate first. Open and look at EVERY image in every evidence folder before
 scoring (use the Read tool on each PNG). Score each rubric axis 0-10 with concrete
 evidence (file and image names, what you saw). Be ruthless: no grade inflation, nothing
@@ -662,18 +666,80 @@ def parse_json(text):
     return json.loads(m.group(0))
 
 
-def rubric_weights(c):
-    """Axis name -> weight, from rubric.md lines like '| Proportions | 2.5 | ... |' or '- Proportions (2.5): ...'."""
-    w = {}
-    for line in (c.dir / "rubric.md").read_text().splitlines():
-        m = re.match(r"\s*\|\s*([^|]+?)\s*\|\s*([0-9.]+)\s*\|", line) or \
-            re.match(r"\s*[-*]\s*\**([^(*]+?)\**\s*\(([0-9.]+)\)", line)
+def parse_rubric_weights(text):
+    """Axis name -> weight from a rubric's axes, in any of the forms rubrics use:
+
+        | Axis | Weight | ... |        a table whose header has a Weight column
+        | Smoothness | 3.0 | ... |
+        ### Net usefulness — 3        a heading with the weight after a dash
+        ### Frame pacing (3.0)        a heading with the weight in brackets
+        - Proportions (2.5): ...      a bullet with the weight in brackets
+
+    Tables without a Weight column (metric tables, score scales) are never read as weights,
+    and nothing before an axes heading counts when the rubric has one."""
+    lines = text.splitlines()
+    axes_at = next((i for i, ln in enumerate(lines) if re.match(r"\s*#+\s.*\b(axes|weights?)\b", ln, re.I)), None)
+    if axes_at is not None:
+        lines = lines[axes_at:]
+    clean = lambda s: re.sub(r"[`*_]+", "", s).strip()
+    w, wcol = {}, None
+    for ln in lines:
+        cells = [x.strip() for x in ln.strip().strip("|").split("|")] if ln.strip().startswith("|") else None
+        if cells is not None:
+            low = [clean(x).lower() for x in cells]
+            if "weight" in low:
+                wcol = low.index("weight")
+                continue
+            if wcol is not None and len(cells) > wcol and not set(cells[0]) <= set("-: "):
+                m = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?)", clean(cells[wcol]))
+                if m:
+                    w[clean(cells[0])] = float(m.group(1))
+            continue
+        wcol = None   # a table ends at the first line that is not one
+        m = (re.match(r"\s*#{2,6}\s+(.+?)\s+[—–-]\s*([0-9]+(?:\.[0-9]+)?)\s*$", ln)
+             or re.match(r"\s*#{2,6}\s+(.+?)\s*\(\s*([0-9]+(?:\.[0-9]+)?)\s*\)\s*$", ln)
+             or re.match(r"\s*[-*]\s*\**([^(*]+?)\**\s*\(([0-9]+(?:\.[0-9]+)?)\)", ln))
         if m:
-            try:
-                w[m.group(1).strip()] = float(m.group(2))
-            except ValueError:
-                pass
+            w[clean(m.group(1))] = float(m.group(2))
     return w
+
+
+def rubric_weights(c, s=None):
+    """Axis name -> weight: competition.yaml `axes` ({name: weight}) when it has them, the source
+    of truth; otherwise parsed from rubric.md (parse_rubric_weights)."""
+    s = c.spec() if s is None else s
+    ax = s.get("axes")
+    if isinstance(ax, dict) and ax:
+        out = {}
+        for k, v in ax.items():
+            try:
+                out[str(k)] = float(v)
+            except (TypeError, ValueError):
+                pass
+        return out
+    return parse_rubric_weights((c.dir / "rubric.md").read_text())
+
+
+def axis_key(name):
+    return re.sub(r"[^a-z0-9]+", "", str(name).lower())
+
+
+def weight_for(name, weights):
+    """The weight of a judge's axis: by its exact name, or ignoring case and punctuation."""
+    if name in weights:
+        return weights[name]
+    k = axis_key(name)
+    return next((v for n, v in weights.items() if axis_key(n) == k), 0)
+
+
+def weighted_score(axes):
+    """(score, error): the weighted mean of {name: {score, weight}}; error when the weights sum to
+    0 or below (then the plain mean, which the caller reports, never silently)."""
+    total_w = sum(a["weight"] for a in axes.values())
+    if total_w > 0:
+        return sum(a["score"] * a["weight"] for a in axes.values()) / total_w, None
+    return (sum(a["score"] for a in axes.values()) / max(len(axes), 1),
+            "the judged axes' weights sum to 0: scored as their plain mean; set `axes` in competition.yaml")
 
 
 # -- a round -------------------------------------------------------------------
@@ -905,7 +971,7 @@ def score_entries(c, s, entries, verdicts, rnd, board):
             bd.post(f"judge {v.get('_judge', '')}".strip(), "open_problem", t, rnd, status="visible")
     with_board = bool(bd.posts())
     contrib = bd.contribution([e["label"] for e in entries])
-    weights = rubric_weights(c)
+    weights = rubric_weights(c, s)
     prev = {e["label"]: e["score"] for e in board.get("entries", [])}
     rows = []
     for e in entries:
@@ -927,13 +993,16 @@ def score_entries(c, s, entries, verdicts, rnd, board):
                                     "why": f"{n} confirmed use(s) of its board posts by other competitors"}
         for name, lst in axes.items():
             sc = sum(float(a.get("score", 0)) for a in lst) / len(lst)
-            merged[name] = {"score": round(sc, 2), "weight": weights.get(name, 0),
+            merged[name] = {"score": round(sc, 2), "weight": weight_for(name, weights),
                             "why": " / ".join(a.get("why", "") for a in lst)}
-        total_w = sum(a["weight"] for a in merged.values()) or 0
-        if total_w:
-            score = sum(a["score"] * a["weight"] for a in merged.values()) / total_w
-        else:
-            score = sum(a["score"] for a in merged.values()) / max(len(merged), 1)
+        unweighted = [n for n, a in merged.items() if not a["weight"]]
+        if unweighted:
+            c.event(e.get("round") or rnd, "error", "compete",
+                    f"{e['label']}: the judge scored {', '.join(unweighted)} with no weight in the rubric "
+                    f"({', '.join(weights) or 'no weights found'}): those axes do not count")
+        score, werr = weighted_score(merged)
+        if werr:
+            c.event(e.get("round") or rnd, "error", "compete", f"{e['label']}: {werr}")
         dq = bool(dq_reasons)
         ev = sorted(str(p.relative_to(c.dir)) for p in (pathlib.Path(e["dir"]) / "evidence").rglob("*.png"))
         rows.append({"label": e["label"], "model": e["model"], "kind": e["kind"],
@@ -1038,8 +1107,80 @@ TEMPLATE = {
 }
 
 
+def rescore(c, write=True):
+    """Re-score every judged entry from its saved judge.json with the weights rubric_weights gives
+    now (competition.yaml `axes`, else the rubric), Contribution included where the rubric has
+    it: each judge.json, the leaderboard's entries and history, and the traces manifest. The old
+    files go to rounds/.rescore-<time>/ first. Returns [(round, label, old, new)]."""
+    import shutil
+    s, board = c.spec(), c.board()
+    weights = rubric_weights(c, s)
+    if sum(weights.values()) <= 0:
+        raise SystemExit(f"no weights for {c.slug}: set `axes` in competition.yaml")
+    bd = Board(c.dir)
+    posts = {p["id"]: p for p in bd.posts()}
+    changes, files = [], {}
+    for f in sorted((c.dir / "rounds").glob("*/*/judge.json")):
+        if not f.parent.parent.name.isdigit() or f.parent.name.startswith("judge-"):
+            continue
+        rnd, label = int(f.parent.parent.name), f.parent.name
+        j = json.loads(f.read_text())
+        axes = {k: dict(v) for k, v in (j.get("axes") or {}).items() if isinstance(v, dict)}
+        if CONTRIBUTION in weights and CONTRIBUTION not in axes and any(int(x["round"]) <= rnd for x in posts.values()):
+            pairs = {(x["post"], x["by"]) for x in bd.credits()
+                     if x["kind"] == "confirmed" and x["post"] in posts and int(x.get("round", 0)) <= rnd
+                     and x["by"] != posts[x["post"]]["author"] and posts[x["post"]]["author"] == label
+                     and int(x.get("round", 0)) > int(posts[x["post"]]["round"])}
+            axes[CONTRIBUTION] = {"score": min(10.0, 3.0 * len(pairs)), "weight": 0,
+                                  "why": f"{len(pairs)} confirmed use(s) of its board posts by other competitors"}
+        for name, a in axes.items():
+            a["weight"] = weight_for(name, weights)
+        raw, _ = weighted_score(axes)
+        new = dict(j, axes=axes, raw_score=round(raw, 2), score=0.0 if j.get("dq") else round(raw, 2))
+        changes.append((rnd, label, j.get("score"), new["score"]))
+        files[f] = (j, new)
+    if not write:
+        return changes
+    backup = c.dir / "rounds" / f".rescore-{time.strftime('%Y%m%dT%H%M%S')}"
+    backup.mkdir(parents=True)
+    for name in ("leaderboard.json", "competition.yaml"):
+        if (c.dir / name).exists():
+            shutil.copy2(c.dir / name, backup / name)
+    for f, (old, new) in files.items():
+        dst = backup / f.relative_to(c.dir / "rounds")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(f, dst)
+        f.write_text(json.dumps(new, indent=1))
+    by_round = {(int(f.parent.parent.name), f.parent.name): (old, new) for f, (old, new) in files.items()}
+    for h in board.get("history", []):
+        got = by_round.get((int(h.get("round") or 0), h.get("label")))
+        if got:
+            h["score"] = got[1]["score"]
+    entries = []
+    for e in board.get("entries", []):
+        # the judged entry it shows: same label and commit (and round, rolling), the closest old score
+        cands = [(abs(float(o.get("score") or 0) - float(e.get("score") or 0)), -r, n)
+                 for (r, lab), (o, n) in by_round.items()
+                 if lab == e["label"] and o.get("sha") == e.get("sha") and e.get("round") in (None, r)]
+        if cands:
+            n = min(cands, key=lambda x: (x[0], x[1]))[2]
+            e = dict(e, score=n["score"], raw_score=n["raw_score"], axes=n["axes"])
+        entries.append(e)
+    board["entries"] = sorted(entries, key=lambda r: -r.get("score", 0))
+    c.write_board(board)
+    moved = [x for x in changes if x[2] != x[3]]
+    c.event(int(board.get("round") or s.get("round") or 0), "rescored", "compete",
+            f"re-scored with the rubric's weights ({', '.join(f'{k} {v:g}' for k, v in weights.items())}): "
+            f"{len(moved)} of {len(changes)} entries changed; old files in {backup.relative_to(c.dir)}")
+    try:
+        traces.archive(c, c.spec(), c.board())
+    except Exception as ex:  # noqa: BLE001
+        c.event(int(board.get("round") or 0), "error", "compete", f"archiving after the re-score failed: {ex!r}")
+    return changes
+
+
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] not in ("init", "run", "status", "stop", "archive"):
+    if len(sys.argv) != 4 or sys.argv[1] not in ("init", "run", "status", "stop", "archive", "rescore", "rescore-dry"):
         sys.exit(__doc__)
     c = Comp(sys.argv[2], sys.argv[3])
     op = sys.argv[1]
@@ -1058,6 +1199,9 @@ def main():
         root = traces.archive(c, c.spec(), c.board())
         size = sum(f.stat().st_size for f in root.rglob("*") if f.is_file())
         print(f"{root} ({size / 1048576:.1f} MB)")
+    elif op in ("rescore", "rescore-dry"):
+        for rnd, label, old, new in rescore(c, write=op == "rescore"):
+            print(f"round {rnd} {label}: {old} -> {new}")
     elif op == "stop":
         (c.dir / "STOP").touch()
         print("will stop after the current step")

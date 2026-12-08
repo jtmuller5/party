@@ -1236,3 +1236,13 @@ def test_rolling_is_a_setting(client, project, env):
     assert got["rolling"] is False and "rolling rounds off" in got["changes"]
     _rolling_fixture(env)   # running
     assert client.patch(f"/projects/{project['id']}/competitions/roll", json={"rolling": False}).status_code == 409
+
+
+def test_an_axis_scored_with_no_weight_is_flagged(client, project, env):
+    d = _with_sample(env)
+    pid = project["id"]
+    assert client.get(f"/projects/{pid}/competitions/sample").json()["unweighted_axes"] == []
+    b = json.loads((d / "leaderboard.json").read_text())
+    b["entries"][0]["axes"]["Taste"] = {"score": 9, "weight": 0, "why": "a name the rubric does not have"}
+    (d / "leaderboard.json").write_text(json.dumps(b))
+    assert client.get(f"/projects/{pid}/competitions/sample").json()["unweighted_axes"] == ["Taste"]

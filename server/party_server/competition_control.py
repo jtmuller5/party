@@ -166,7 +166,9 @@ def setup_prompt(slug: str, skill: str) -> str:
         "1. Turn the draft in brief.md into a full brief: goal, scope (which files), what done looks like,"
         " and what must not change.",
         "2. Turn the draft criteria in rubric.md into a weighted rubric: hard DQ gates, and axes whose"
-        " weights sum to 10 (keep about 1 of 10 for Contribution, which the runner counts).",
+        " weights sum to 10 (keep 0.5 of 10 for Contribution, which the runner counts). Then write the same"
+        " axes into competition.yaml as `axes: {<axis name>: <weight>}` (Contribution included), the exact"
+        " names the judges will score under: the runner weighs by these names.",
         "3. Build, test and commit a harness that turns one worktree into the evidence the judges need for"
         " this task (screenshots, metrics, test output) in an output folder. Run it once on the current code.",
         "4. Set `harness:` (with {worktree}, {out} and {port} as needed) and `status: ready` in"

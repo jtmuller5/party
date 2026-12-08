@@ -1442,3 +1442,10 @@ test('the board: category chips, one sheet for sort and category, and each compe
   });
   expect(picked).toEqual(['vllm']);
 });
+
+test('an axis the judges scored with no weight is a warning on the competition', async () => {
+  board = {...full, unweighted_axes: ['Taste']};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  expect(texts(r)).toContain('The judges scored Taste with no weight: that axis counts for nothing.');
+  board = full;
+});
