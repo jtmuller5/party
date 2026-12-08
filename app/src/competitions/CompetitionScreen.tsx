@@ -16,6 +16,7 @@ import {
   eventSentence,
   eventsByRound,
   isLive,
+  pickText,
   pulse,
   resultLine,
   shortResult,
@@ -32,7 +33,7 @@ import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import CompetitorScreen from './CompetitorScreen';
 import {FeedbackSheet, NotesList, useFeedback} from './Feedback';
-import {PostList, Sort, sortPosts, useBoard} from './Board';
+import {BoardViewSheet, PostList, Sort, filterPosts, sortPosts, useBoard} from './Board';
 import {JudgingPanel} from './Judging';
 import {AddCompetitorSheet} from './Roster';
 import {CompetitionSettingsSheet, CompetitorSettingsScreen} from './Settings';
@@ -96,6 +97,8 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const boardLoad = board.load;
   const [tab, setTab] = useState<'board' | 'events' | null>(null);
   const [sort, setSort] = useState<Sort>('used');
+  const [category, setCategory] = useState<string | null>(null);
+  const [viewing, setViewing] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
@@ -139,6 +142,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   for (const x of c?.live ?? []) if (x.model) models[x.label] = x.model;
   for (const e of c?.leaderboard?.entries ?? []) if (e.model && !models[e.label]) models[e.label] = e.model;
   const posts = board.board?.posts ?? [];
+  const categories = board.board?.categories ?? [];
   const shownTab = tab ?? (posts.length ? 'board' : 'events');
   // Newest round first; until Show all, only the first EVENTS_SHOWN events.
   let budget = allEvents ? Infinity : EVENTS_SHOWN;
@@ -441,6 +445,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                   live={x}
                   running={isLive(c.status)}
                   ownRound={rolling && !isStarting}
+                  pick={pickText(board.board?.picks?.[x.label])}
                   onPress={() => openCompetitor(x.label, x.model, rolling && !isStarting ? x.round : liveRound)}
                   onLongPress={() => setRowMenu(x.label)}
                 />
@@ -536,20 +541,38 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
             <View style={{flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: 4, paddingTop: 8}}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={sort === 'used' ? 'Sort by newest' : 'Sort by most used'}
-                onPress={() => setSort(x => (x === 'used' ? 'newest' : 'used'))}
-                hitSlop={8}>
+                accessibilityLabel="Sort and category"
+                onPress={() => setViewing(true)}
+                hitSlop={8}
+                style={{flexShrink: 1}}>
                 <Text numberOfLines={1} style={{color: t.accent, fontWeight: '600', fontSize: 13}}>
-                  {sort === 'used' ? 'Most used first' : 'Newest first'}
+                  {[sort === 'used' ? 'Most used first' : 'Newest first', category ?? (categories.length > 1 ? 'all categories' : null)]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </Text>
               </Pressable>
             </View>
           ) : (
             <View style={{height: 8}} />
           )}
+          <BoardViewSheet
+            open={viewing}
+            onClose={() => setViewing(false)}
+            sort={sort}
+            onSort={s => {
+              setSort(s);
+              setViewing(false);
+            }}
+            category={category}
+            onCategory={x => {
+              setCategory(x);
+              setViewing(false);
+            }}
+            categories={categories}
+          />
           {shownTab === 'board' ? (
             <PostList
-              posts={sortPosts(posts, sort)}
+              posts={sortPosts(filterPosts(posts, category), sort)}
               models={models}
               onLike={board.toggle}
               empty={boardEmpty(c)}
@@ -977,11 +1000,14 @@ export function LiveRow({
   live: x,
   running,
   ownRound = false,
+  pick,
   onPress,
   onLongPress,
 }: {
   live: Live;
   running: boolean;
+  /** Its board category this build: "reads universal + vllm". */
+  pick?: string | null;
   /** Rolling rounds: show the competitor's own round beside its state ("round 4 · building"). */
   ownRound?: boolean;
   onPress: () => void;
@@ -1031,7 +1057,7 @@ export function LiveRow({
         </View>
         <RosterChips benched={x.benched} joined={x.joined} />
         <Text numberOfLines={1} style={{color: t.faint, fontSize: 12, marginTop: 2}}>
-          {[beat, x.selfchecks ? `${x.selfchecks} self-check ${x.selfchecks === 1 ? 'image' : 'images'}` : null].filter(Boolean).join(' · ') ||
+          {[beat, x.selfchecks ? `${x.selfchecks} self-check ${x.selfchecks === 1 ? 'image' : 'images'}` : null, pick].filter(Boolean).join(' · ') ||
             (x.state === 'waiting' ? 'not started' : 'tap for its activity')}
         </Text>
       </View>

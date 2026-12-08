@@ -28,6 +28,7 @@ import urllib.request
 import yaml
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import board as board_mod  # noqa: E402
 from board import Board  # noqa: E402
 import traces  # noqa: E402
 
@@ -464,6 +465,7 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
     harness = f"cd {c.project} && " + s["harness"].format(worktree=wt, out=out / "selfcheck", port=0)
     parts = [
         f"You are competitor {label} in a judged competition, round {rnd} of up to {s['max_rounds']}.",
+        "{CHOOSE}",
         f"Your git worktree is {wt} (branch {c.branch(label)}); work only there.",
         f"The brief, rubric and reference files are in {c.dir / 'shared'} (a read-only copy). Your own "
         f"round folder is {out}. Nothing else in {c.dir} is yours to read: not the other competitors' "
@@ -503,12 +505,14 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
     # Rolling, rounds are per competitor: a build sees every post moderated before it starts.
     readable = ([p for p in bd.posts() if p["status"] in ("visible", "rewritten")] if s.get("rolling")
                 else bd.visible_before(rnd))
+    readable = [p for p in readable if board_mod.category_of(p) == board_mod.UNIVERSAL]   # the rest: by choice
     credits = bd.credits()
     short = bd.compact(readable, credits)
     seen = bd.render(readable, credits, short=short)
     if short:
         seen += (f"\n\n{len(short)} older posts (not used or liked) are shortened to their first 160 characters; "
                  f"`{cli} show <post id>` prints one in full.")
+    cats = [r for r in bd.summary(credits) if r["name"] != board_mod.UNIVERSAL]
     parts.append(
         "\n## Findings board\nEvery competitor and the judge share this board. Post what you LEARN "
         "about the problem, never your solution: facts about the data, the harness or the "
@@ -519,10 +523,25 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
         f"and confirmed uses of a competitor's posts by others score its {CONTRIBUTION} axis. "
         "Read the board only through the list below or the `list` command: reading board.jsonl "
         "directly for posts not yet shared is against the rules. Up to 5 posts a round.\n\n"
-        f"    {cli} post --as {label} --kind finding \"...\"\n"
-        f"    {cli} post --as {label} --kind dead_end \"...\"\n"
+        "Give every post a category: `universal` for a fact about the task itself, the measurement, "
+        "the harness, the rubric or the environment (useful to any approach); otherwise a short label "
+        "for the approach it concerns, an existing one if it fits (the judge confirms or corrects it).\n\n"
+        f"    {cli} post --as {label} --kind finding --category universal \"...\"\n"
+        f"    {cli} post --as {label} --kind dead_end --category <approach> \"...\"\n"
         f"    {cli} used --as {label} <post id> \"how it helped\"\n\n"
-        + (f"Posts so far:\n{seen}" if seen else "No posts yet."))
+        + (f"Universal posts so far:\n{seen}" if seen else "No universal posts yet."))
+    table = "\n".join(f"- {r['name']}: {r['description'] or '(no description yet)'} "
+                      f"({r['posts']} posts, used {r['uses']} times)" for r in cats)
+    choose = ("\nFIRST, before anything else: read your lab notebook (below), your last submission and "
+              "verdict, then choose ONE approach category of the findings board to read this build, or "
+              "none. Universal posts are always yours (they are in this prompt); the posts of the category "
+              "you choose are not, and the others stay closed to you this build. You can pick another next "
+              "build.\n\n" + table + "\n\n"
+              f"    {cli} choose --as {label} <category>     (or: choose --as {label} none)\n"
+              f"    {cli} list --as {label}                  (universal + your category)\n") if cats else \
+             ("\nFIRST, before anything else: read your lab notebook (below). The findings board has no "
+              "approach categories yet, only universal posts, which are in this prompt.")
+    parts[1] = choose
     notes = feedback(c, ("all", label))
     if notes:
         parts.append("\n## Feedback from the person running this competition (it outranks the "
@@ -541,7 +560,7 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
     return "\n".join(parts)
 
 
-def judge_board(c, rnd, rolling=False):
+def judge_board(c, rnd, rolling=False, entries=()):
     bd = Board(c.dir)
     pending = [p for p in bd.posts() if p["status"] == "pending"]
     ids = {p["id"]: p for p in bd.posts()}
@@ -566,6 +585,29 @@ def judge_board(c, rnd, rolling=False):
         out.append("Competitors also say they used these posts. Confirm a claim only if the "
                    "entry's diff really shows it:\n" + "\n".join(
                        f"- {x['by']} used [{x['post']}] ({ids[x['post']]['text'][:200]}): {x['how']}" for x in claims))
+    cats = bd.summary()
+    out.append("Categories: every post has one. `universal` is for facts about the task itself, the "
+               "measurement, the harness, the rubric or the environment, useful to any approach; every "
+               "other category is a short approach label (lowercase, dashes) that came from the work. "
+               "Current categories:\n" + "\n".join(
+                   f"- {r['name']}: {r['description'] or '(no description yet)'} ({r['posts']} posts)" for r in cats)
+               + "\nFor every post you moderate, set `category` (keep the author's proposal if it fits, "
+               "correct it if not). Name every category in `categories` with a one-line description, and "
+               "merge near-duplicate labels with `merge`.")
+    unfiled = [p for p in bd.posts() if p["status"] in ("visible", "rewritten") and not p.get("category")
+               and not p["author"].startswith("judge")]
+    if unfiled:
+        out.append("These posts have no category yet (they count as universal until filed). Add a "
+                   "moderation item {\"id\", \"action\": \"keep\", \"category\"} for each:\n"
+                   + "\n".join(f"- [{p['id']}] {p['kind']} by {p['author']}: {p['text'][:300]}" for p in unfiled[:60]))
+    picks = []
+    for e in entries:
+        made, cat = bd.choice(e["label"], e.get("round") or rnd)
+        if made:
+            picks.append(f"- {e['label']}: universal + {cat}" if cat else f"- {e['label']}: universal only")
+    if picks:
+        out.append("Each competitor could read only universal posts plus the one category it chose for "
+                   "its build; confirm a use only of a post it could read:\n" + "\n".join(picks))
     out.append("Also post up to 3 open problems: what no entry gets right yet, stated as the "
                "problem, not the fix.")
     out.append(f"Do not score the {CONTRIBUTION} axis: it is counted from confirmed uses.")
@@ -595,7 +637,7 @@ empty evidence folder means the harness failed, which is a DQ).
 {axes}
 
 {("## Feedback from the person running this competition" + chr(10) + feedback(c, ("judge", "all")) + chr(10) + "Weigh it in your scoring." + chr(10)) if feedback(c, ("judge", "all")) else ""}
-{judge_board(c, rnd, bool(s.get('rolling')))}
+{judge_board(c, rnd, bool(s.get('rolling')), entries)}
 
 Check every DQ gate first. Open and look at EVERY image in every evidence folder before
 scoring (use the Read tool on each PNG). Score each rubric axis 0-10 with concrete
@@ -606,7 +648,9 @@ Reply with ONLY a JSON object, no prose around it:
 {{"entries": [{{"label": "P1", "dq": false, "dq_reasons": [],
   "axes": {{"<axis name exactly as in the rubric>": {{"score": 7, "why": "..."}}}},
   "summary": "one line", "nudges": ["concrete fix", "idea worth taking from another entry"]}}],
- "moderation": [{{"id": "a1b2c3", "action": "keep|rewrite|remove", "text": "rewritten text if rewrite", "note": "why"}}],
+ "moderation": [{{"id": "a1b2c3", "action": "keep|rewrite|remove", "text": "rewritten text if rewrite", "note": "why", "category": "universal"}}],
+ "categories": [{{"name": "an-approach", "description": "one line"}}],
+ "merge": [{{"from": "near-duplicate-label", "to": "an-approach"}}],
  "confirmed_uses": [{{"post": "a1b2c3", "by": "P2"}}],
  "open_problems": ["..."]}}"""
 
@@ -740,6 +784,7 @@ def build_entry(c, s, rnd, i, who, bb, timeout):
     argv, env = claude_cmd(prompt, who["model"], who["kind"],
                            app, wt, add_dirs=[out, shared, notes.parent], max_output=who.get("max_output"), lean=bool(who.get("lean")), context=who.get("context"),
                            raw_log=raw, deny=rival_denies(c, s, label))
+    env.update(COMPETE_LABEL=label, COMPETE_ROUND=str(rnd))   # board.py reads as this competitor, this build
     rec = traces.run_record(who["kind"], who["model"], argv, env, prompt, timeout, who)
     resumes = 0
     deadline = time.time() + timeout
@@ -772,6 +817,7 @@ def build_entry(c, s, rnd, i, who, bb, timeout):
             who["model"], who["kind"], app, wt, add_dirs=[out, shared, notes.parent],
             max_output=who.get("max_output"), resume=session, lean=bool(who.get("lean")), context=who.get("context"),
             raw_log=raw, deny=rival_denies(c, s, label))
+        env.update(COMPETE_LABEL=label, COMPETE_ROUND=str(rnd))
         res, session, error, timed_out, bailed = run_agent(argv, env, wt, out / "agent.log", left, append=True, bail=bail)
     if notes.exists():   # the notebook as this build left it, archived with the round
         (out / "notes.md").write_text(notes.read_text())
@@ -801,7 +847,7 @@ def build_entry(c, s, rnd, i, who, bb, timeout):
     (out / "harness.log").write_text(f"$ {cmd}\nexit {h.returncode}\n{h.stdout}\n{h.stderr}")
     c.event(rnd, "harness", label, f"exit {h.returncode}")
     return {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
-            "branch": c.branch(label), "sha": sha, "harness_ok": h.returncode == 0}
+            "branch": c.branch(label), "sha": sha, "harness_ok": h.returncode == 0, "category_rule": True}
 
 
 def run_judges(c, s, rnd, entries, jroot, reference=None, what=None):
@@ -837,10 +883,18 @@ def score_entries(c, s, entries, verdicts, rnd, board):
     moderation, confirmed uses and open problems. `board` is the leaderboard before."""
     bd = Board(c.dir)
     bd.moderate([d for v in verdicts for d in (v.get("moderation") or [])])
+    bd.update_categories([x for v in verdicts for x in (v.get("categories") or []) if isinstance(x, dict)],
+                         [x for v in verdicts for x in (v.get("merge") or []) if isinstance(x, dict)])
     done = {(x["post"], x["by"]) for x in bd.credits() if x["kind"] == "confirmed"}
+    rounds_of = {e["label"]: e.get("round") or rnd for e in entries}
+    ruled = {e["label"] for e in entries if e.get("category_rule")}   # built under the category rule
+    cat_of = {p["id"]: board_mod.category_of(p) for p in bd.posts()}
     for v in verdicts:
         for u in v.get("confirmed_uses") or []:
             key = (u.get("post"), u.get("by"))
+            made, chose = bd.choice(key[1], rounds_of.get(key[1], rnd))
+            if (made or key[1] in ruled) and cat_of.get(key[0], board_mod.UNIVERSAL) not in (board_mod.UNIVERSAL, chose):
+                continue   # a post it could not read this build: not a use
             if key not in done:
                 try:
                     bd.credit(key[0], key[1], "confirmed", f"confirmed by {v.get('_judge', 'the judge')}", rnd)

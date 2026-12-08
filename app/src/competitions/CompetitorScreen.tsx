@@ -3,7 +3,7 @@ import {AppState, FlatList, Platform, Pressable, RefreshControl, ScrollView, Tex
 import {MessageSquarePlus, Settings as SettingsIcon} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
-import {CompetitorRound, JudgeProgress, Step, competitionsApi, fmtScore, isLive, pulse, seconds, stateText} from '../api/competitions';
+import {CompetitorRound, JudgeProgress, Step, competitionsApi, fmtScore, isLive, pickText, pulse, seconds, stateText} from '../api/competitions';
 import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
@@ -335,6 +335,12 @@ export default function CompetitorScreen({
           <Section text={`Evidence · ${evidence.length}`} />
           <ImageGrid projectId={projectId} slug={slug} paths={evidence} title={`${label} · ${title}`} />
         </>
+      )}
+      {/* The board category it reads this build besides universal. */}
+      {!judge && !!pickText(board.board?.picks?.[label]) && (
+        <Text numberOfLines={2} style={{color: t.muted, fontSize: 13, marginTop: 12}}>
+          {`Findings board: ${pickText(board.board?.picks?.[label])} (round ${board.board!.picks![label].round})`}
+        </Text>
       )}
       {/* Its private lab notebook (kept across rounds), closed by default. */}
       {!judge && !!shown.notes?.trim() && <Notebook text={shown.notes} />}

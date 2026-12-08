@@ -13,26 +13,57 @@ questions; the judge posts open problems and moderates. Files in the competition
                  competition, from Party) | confirmed (the judge
                  verified the use in the entry's diff)
 
+  board_categories.json  {"<name>": "<one-line description>"}: the board's categories, kept by
+                 the judge. `universal` is always one: facts about the task itself, the
+                 measurement, the harness, the rubric or the environment, useful to any
+                 approach. Every other category is a short approach label that emerged from
+                 the work (`vllm`, `skia`, `edit-distance`), never fixed in advance.
+  board_choices.jsonl    append-only: {"ts","round","label","category"}: the one category a
+                 competitor reads this build besides universal (category null: none).
+
+A post carries `category`: proposed by its author (`post --category`), confirmed or
+corrected by the judge at moderation (which may merge near-duplicate labels). A post with
+no category yet counts as universal until the judge files it. A competitor run by the
+runner (COMPETE_LABEL and COMPETE_ROUND in its environment) reads universal posts plus the
+category it chose for that build; `list`, `show` and `used` refuse the rest.
+
 CLI, for competitors (their prompt gives them the exact commands):
 
   board.py <competition dir> post --as P1 --kind finding "text"
   board.py <competition dir> used --as P1 <post id> "how you used it"
-  board.py <competition dir> list [--round N]
-  board.py <competition dir> show <post id> [...]   # a post the prompt shortened, in full
+  board.py <competition dir> post --as P1 --kind finding --category universal "text"
+  board.py <competition dir> categories                      # names, descriptions, posts, uses
+  board.py <competition dir> choose --as P1 <category>|none  # once per build
+  board.py <competition dir> list [--as P1] [--category C] [--round N]
+  board.py <competition dir> show [--as P1] <post id> [...]   # a post the prompt shortened, in full
 """
-import argparse, datetime as dt, fcntl, json, pathlib, secrets, sys
+import argparse, datetime as dt, fcntl, json, os, pathlib, re, secrets, sys
 
 KINDS = ("finding", "dead_end", "open_problem")
 MAX_POSTS_PER_ROUND = 5
 MAX_TEXT = 1200
 
 
+UNIVERSAL = "universal"
+UNIVERSAL_TEXT = ("the task itself, the measurement, the harness, the rubric or the environment: "
+                  "useful to any approach")
 SHORT_CHARS = 160   # a shortened post in a prompt
 FULL_POSTS = 30     # posts a prompt shows in full before older ones are shortened
 
 
 def now():
     return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def norm_category(name):
+    """A category name: lowercase letters, digits and dashes, at most 32 characters ('' -> None)."""
+    s = re.sub(r"[^a-z0-9]+", "-", str(name or "").lower()).strip("-")[:32].strip("-")
+    return s or None
+
+
+def category_of(p):
+    """The category a post is read under: its own, or universal while the judge has not filed it."""
+    return p.get("category") or UNIVERSAL
 
 
 class Board:
@@ -70,7 +101,7 @@ class Board:
         except Exception:
             return 0
 
-    def post(self, author, kind, text, rnd=None, status="pending"):
+    def post(self, author, kind, text, rnd=None, status="pending", category=None):
         if kind not in KINDS:
             raise SystemExit(f"kind must be one of {KINDS}")
         text = " ".join(text.split())[:MAX_TEXT]
@@ -83,6 +114,9 @@ class Board:
                 raise SystemExit(f"{author} already posted {len(mine)} times this round (max {MAX_POSTS_PER_ROUND})")
             p = {"id": secrets.token_hex(3), "ts": now(), "round": rnd, "author": author,
                  "kind": kind, "text": text, "status": status, "note": ""}
+            cat = norm_category(category)
+            if cat:
+                p["category"] = cat
             with open(self.posts_path, "a") as f:
                 f.write(json.dumps(p) + "\n")
         return p
@@ -102,6 +136,9 @@ class Board:
         with self._lock():
             posts = self.posts()
             for p in posts:
+                cat = norm_category((by_id.get(p["id"]) or {}).get("category"))
+                if cat:   # the judge files (or re-files) a post, pending or not
+                    p["category"] = cat
                 if p["status"] != "pending":
                     continue
                 d = by_id.get(p["id"], {"action": "keep"})
@@ -116,6 +153,107 @@ class Board:
             tmp = self.posts_path.with_suffix(".tmp")
             tmp.write_text("".join(json.dumps(p) + "\n" for p in posts))
             tmp.replace(self.posts_path)
+
+    # -- categories --------------------------------------------------------------------------
+    def categories(self):
+        """name -> description, universal first, plus any category a moderated post carries."""
+        out = {UNIVERSAL: UNIVERSAL_TEXT}
+        try:
+            got = json.loads((self.dir / "board_categories.json").read_text())
+            if isinstance(got, dict):
+                out.update({k: str(v) for k, v in got.items() if norm_category(k) == k})
+        except (OSError, ValueError):
+            pass
+        for p in self.posts():
+            if p["status"] in ("visible", "rewritten") and p.get("category"):
+                out.setdefault(p["category"], "")
+        return out
+
+    def update_categories(self, cats=(), merges=()):
+        """The judge's category list ([{name, description}]) and merges ([{from, to}]): a merged
+        label's posts and choices move to the label it was merged into."""
+        with self._lock():
+            path = self.dir / "board_categories.json"
+            try:
+                have = json.loads(path.read_text())
+                have = have if isinstance(have, dict) else {}
+            except (OSError, ValueError):
+                have = {}
+            for c in cats or []:
+                name = norm_category((c or {}).get("name"))
+                if name and name != UNIVERSAL:
+                    have[name] = " ".join(str(c.get("description") or have.get(name, "")).split())[:200]
+            moved = {}
+            for m in merges or []:
+                a, b = norm_category((m or {}).get("from")), norm_category((m or {}).get("to"))
+                if a and b and a != b and a != UNIVERSAL:
+                    moved[a] = b
+                    if b != UNIVERSAL:
+                        have.setdefault(b, have.get(a, ""))
+                    have.pop(a, None)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(have, indent=1))
+            tmp.replace(path)
+            if moved:
+                posts = self.posts()
+                for p in posts:
+                    if p.get("category") in moved:
+                        p["category"] = moved[p["category"]]
+                t2 = self.posts_path.with_suffix(".tmp")
+                t2.write_text("".join(json.dumps(p) + "\n" for p in posts))
+                t2.replace(self.posts_path)
+
+    def summary(self, credits=None):
+        """[{name, description, posts, uses}] for every category, universal first."""
+        credits = self.credits() if credits is None else credits
+        authors = {p["id"]: p["author"] for p in self.posts()}
+        pairs = {(c["post"], c["by"]) for c in credits if c["kind"] == "confirmed" and c["by"] != authors.get(c["post"])}
+        confirmed = {}
+        for post, _ in pairs:
+            confirmed[post] = confirmed.get(post, 0) + 1
+        rows = {n: {"name": n, "description": d, "posts": 0, "uses": 0} for n, d in self.categories().items()}
+        for p in self.posts():
+            if p["status"] in ("visible", "rewritten"):
+                r = rows.setdefault(category_of(p), {"name": category_of(p), "description": "", "posts": 0, "uses": 0})
+                r["posts"] += 1
+                r["uses"] += confirmed.get(p["id"], 0)
+        return list(rows.values())
+
+    def choices(self):
+        return self._read(self.dir / "board_choices.jsonl")
+
+    def choice(self, label, rnd):
+        """(made, category) for `label`'s build of round `rnd`: category None means none."""
+        got = [c for c in self.choices() if c.get("label") == label and int(c.get("round") or 0) == int(rnd)]
+        return (True, got[-1].get("category")) if got else (False, None)
+
+    def choose(self, label, rnd, category):
+        """Record the one category `label` reads this build besides universal; once per build."""
+        cat = None if str(category).lower() in ("none", "") else norm_category(category)
+        if cat == UNIVERSAL:
+            raise SystemExit("universal posts are always yours to read: choose another category, or none")
+        if cat and cat not in self.categories():
+            raise SystemExit(f"no category {cat!r}; `categories` lists them")
+        with self._lock():
+            made, had = self.choice(label, rnd)
+            if made:
+                if had == cat:
+                    return cat
+                raise SystemExit(f"{label} already chose {had or 'none'} for round {rnd}: one category a build")
+            with open(self.dir / "board_choices.jsonl", "a") as f:
+                f.write(json.dumps({"ts": now(), "round": int(rnd), "label": label, "category": cat}) + "\n")
+            with open(self.dir / "events.jsonl", "a") as f:
+                f.write(json.dumps({"ts": now(), "round": int(rnd), "kind": "category", "who": label,
+                                    "text": f"{label} reads universal + {cat} this round" if cat
+                                    else f"{label} reads universal posts only this round"}) + "\n")
+        return cat
+
+    def readable(self, label, rnd):
+        """What `label` may read during its build of round `rnd`: moderated posts in universal and
+        in the category it chose for that build."""
+        _, cat = self.choice(label, rnd)
+        return [p for p in self.posts() if p["status"] in ("visible", "rewritten")
+                and category_of(p) in (UNIVERSAL, cat)]
 
     def visible_before(self, rnd):
         """Posts a competitor may read during round `rnd`: moderated, from earlier rounds."""
@@ -157,7 +295,8 @@ class Board:
             text = p["text"]
             if p["id"] in short and len(text) > SHORT_CHARS:
                 text = text[:SHORT_CHARS].rstrip() + " …"
-            lines.append(f"- [{p['id']}] {p['kind']} by {p['author']} (round {p['round']}; "
+            cat = f"{category_of(p)}; " if p.get("category") else ""
+            lines.append(f"- [{p['id']}] {p['kind']} by {p['author']} ({cat}round {p['round']}; "
                          f"used by {t['confirmed']}, liked by the person running this {t['like']}): {text}")
         return "\n".join(lines)
 
@@ -183,33 +322,72 @@ def main():
     ap.add_argument("dir")
     sub = ap.add_subparsers(dest="op", required=True)
     a = sub.add_parser("post"); a.add_argument("--as", dest="who", required=True)
-    a.add_argument("--kind", required=True, choices=KINDS); a.add_argument("text")
+    a.add_argument("--kind", required=True, choices=KINDS); a.add_argument("--category"); a.add_argument("text")
     u = sub.add_parser("used"); u.add_argument("--as", dest="who", required=True)
     u.add_argument("post"); u.add_argument("how")
-    l = sub.add_parser("list"); l.add_argument("--round", type=int)
-    sh = sub.add_parser("show"); sh.add_argument("post", nargs="+")
+    l = sub.add_parser("list"); l.add_argument("--round", type=int); l.add_argument("--as", dest="who")
+    l.add_argument("--category")
+    sh = sub.add_parser("show"); sh.add_argument("--as", dest="who"); sh.add_argument("post", nargs="+")
+    sub.add_parser("categories")
+    ch = sub.add_parser("choose"); ch.add_argument("--as", dest="who", required=True); ch.add_argument("category")
     o = ap.parse_args()
     b = Board(o.dir)
+    # A competitor run by the runner has its label and its own round in the environment: then
+    # it reads under the category rule, as itself only.
+    me, my_round = os.environ.get("COMPETE_LABEL"), os.environ.get("COMPETE_ROUND")
+    who = getattr(o, "who", None)
+    if me and who and who != me:
+        raise SystemExit(f"you are {me}")
+    who = who or me
+    rnd = int(my_round) if my_round and my_round.isdigit() else b.current_round()
+    ruled = bool(me and my_round)
     if o.op == "post":
         if o.kind == "open_problem":
             raise SystemExit("open problems are the judge's to post")
-        p = b.post(o.who, o.kind, o.text)
-        print(f"posted {p['id']}: the judge reviews it, and the others see it from next round")
+        p = b.post(o.who, o.kind, o.text, rnd=rnd if ruled else None, category=o.category)
+        print(f"posted {p['id']}" + (f" under {p['category']}" if p.get("category") else "")
+              + ": the judge reviews it (and its category), and the others see it from next round")
+    elif o.op == "categories":
+        for r in b.summary():
+            print(f"- {r['name']}: {r['description'] or '(no description yet)'} ({r['posts']} posts, used {r['uses']} times)")
+    elif o.op == "choose":
+        cat = b.choose(who, rnd, o.category)
+        print(f"{who} reads universal + {cat} posts this build: `list --as {who}` shows them" if cat
+              else f"{who} reads universal posts only this build")
     elif o.op == "used":
         if any(p["id"] == o.post and p["author"] == o.who for p in b.posts()):
             raise SystemExit("you cannot credit your own post")
-        if o.post not in {p["id"] for p in b.visible_before(b.current_round())}:
-            raise SystemExit("that post is not on the board yet: only posts from earlier rounds count")
-        b.credit(o.post, o.who, "used", o.how)
+        pool = b.readable(who, rnd) if ruled else b.visible_before(b.current_round())
+        if o.post not in {p["id"] for p in pool}:
+            raise SystemExit("that post is not one you can read: only moderated posts in universal or your "
+                             "chosen category count")
+        b.credit(o.post, o.who, "used", o.how, rnd=rnd if ruled else None)
         print("credited; the judge confirms it against your diff")
     elif o.op == "show":
         # moderated posts only: a pending post is shown to nobody until the judge has seen it
-        readable = {p["id"]: p for p in b.posts() if p["status"] in ("visible", "rewritten")}
+        pool = b.readable(who, rnd) if (ruled or who) else [p for p in b.posts() if p["status"] in ("visible", "rewritten")]
+        readable = {p["id"]: p for p in pool}
+        hidden = [i for i in o.post if i not in readable and any(p["id"] == i for p in b.posts())]
+        if hidden and who:
+            raise SystemExit(f"{', '.join(hidden)}: not in universal or the category {who} chose this build")
         found = [readable[i] for i in o.post if i in readable]
         print(b.render(found) or "(no such post on the board yet)")
     else:
-        rnd = o.round or b.current_round()
-        print(b.render(b.visible_before(rnd)) or "(no posts yet)")
+        if ruled or who:
+            made, cat = b.choice(who, rnd)
+            want = norm_category(o.category) if o.category else None
+            if want and want not in (UNIVERSAL, cat):
+                raise SystemExit(f"{who} reads universal + {cat or 'nothing else'} this build, not {want}"
+                                 + ("" if made else f": choose first (`choose --as {who} {want}`)"))
+            posts = [p for p in b.readable(who, rnd) if not want or category_of(p) == want]
+            note = "" if made else f"\n(no category chosen yet this build: `choose --as {who} <category>` adds one)"
+            print((b.render(posts) or "(no posts yet)") + note)
+        else:
+            rnd = o.round or b.current_round()
+            posts = b.visible_before(rnd)
+            if o.category:
+                posts = [p for p in posts if category_of(p) == norm_category(o.category)]
+            print(b.render(posts) or "(no posts yet)")
 
 
 if __name__ == "__main__":

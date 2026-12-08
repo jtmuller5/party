@@ -473,11 +473,12 @@ test('the findings board: kinds, moderation, who used each post, and sorting', a
   await press(r, 'Show the original');
   expect(texts(r)).toContain('My moving average in figure.js lags.');
   expect(texts(r)).toContain('Why: Named its own approach.');
-  // Most used first by default (the only used post on top), Newest on a tap.
+  // Most used first by default (the only used post on top), Newest from the board's one sheet.
   s = texts(r);
   expect(s).toContain('Most used first');
   expect(s.indexOf('The z axis is right-handed.')).toBeLessThan(s.indexOf('Clamp the bone lengths.'));
-  await press(r, 'Sort by newest');
+  await press(r, 'Sort and category');
+  await press(r, 'Newest first');
   s = texts(r);
   expect(s.indexOf('Clamp the bone lengths.')).toBeLessThan(s.indexOf('The z axis is right-handed.'));
   // A card's sheet: the confirmed use with the judge's note and round, the bare claim apart.
@@ -1407,4 +1408,37 @@ test('the lab notebook is one tile, closed until tapped, that never overflows', 
   });
   expect(r!.root.findByProps({accessibilityLabel: 'Hide the lab notebook'})).toBeTruthy();
   expect(texts().some(x => x.includes('smaller grid'))).toBe(true);
+});
+
+test('the board: category chips, one sheet for sort and category, and each competitor\'s pick', async () => {
+  const {filterPosts, BoardViewSheet, PostCard} = require('../src/competitions/Board');
+  const {pickText} = require('../src/api/competitions');
+  const post = (id: string, category?: string) => ({id, ts: null, round: 1, author: 'P1', author_model: 'opus', judge: false, kind: 'finding',
+    text: `post ${id}`, status: 'visible', note: '', original: null, likes: 0, liked: false, used: 0, confirmed: 0, uses: [], category, filed: !!category});
+  const posts = [post('a', 'universal'), post('b', 'vllm'), post('c')];
+  expect(filterPosts(posts, null).map((p: any) => p.id)).toEqual(['a', 'b', 'c']);
+  expect(filterPosts(posts, 'universal').map((p: any) => p.id)).toEqual(['a', 'c']);   // unfiled reads as universal
+  expect(filterPosts(posts, 'vllm').map((p: any) => p.id)).toEqual(['b']);
+  expect(pickText({round: 3, category: 'vllm'})).toBe('reads universal + vllm');
+  expect(pickText({round: 3, category: null})).toBe('reads universal only');
+  expect(pickText(undefined)).toBeNull();
+  let r: ReactTestRenderer.ReactTestRenderer;
+  await ReactTestRenderer.act(async () => {
+    r = ReactTestRenderer.create(<PostCard post={post('b', 'a-very-long-approach-category-name')} onOpen={() => {}} />);
+  });
+  const texts = () => r!.root.findAll(x => (x.type as unknown) === 'Text').map(x => [].concat(x.props.children).join(''));
+  expect(texts()).toContain('a-very-long-approach-category-name');
+  expect(unboundedRowTexts(r! as any)).toEqual([]);
+  const picked: (string | null)[] = [];
+  await ReactTestRenderer.act(async () => {
+    r = ReactTestRenderer.create(
+      <BoardViewSheet open onClose={() => {}} sort="used" onSort={() => {}} category={null} onCategory={(c: string | null) => picked.push(c)}
+        categories={[{name: 'universal', description: 'the task', posts: 2, uses: 1}, {name: 'vllm', description: 'serving with vLLM', posts: 1, uses: 0}]} />,
+    );
+  });
+  expect(texts()).toEqual(expect.arrayContaining(['Most used first', 'All categories', 'vllm', 'serving with vLLM · 1 post · used 0 times']));
+  await ReactTestRenderer.act(async () => {
+    r!.root.findByProps({accessibilityLabel: 'vllm'}).props.onPress();
+  });
+  expect(picked).toEqual(['vllm']);
 });

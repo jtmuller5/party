@@ -577,3 +577,85 @@ def test_claude_code_refuses_a_rivals_diff_but_reads_its_own(mod, repo, tmp_path
     argv[argv.index("stream-json")] = "text"
     r = subprocess.run(argv, env=env, cwd=c.worktree("P1"), capture_output=True, text=True, timeout=300)
     assert "P2 secret" not in r.stdout and "P1 secret" in r.stdout and "# Brief" in r.stdout, r.stdout
+
+
+# --- The categorised board: universal for everyone, one approach category by choice ---------------
+
+BOARD = SRC.parent / "board.py"
+
+
+def _cli(cdir, *args, env=None):
+    import os
+    import sys
+    e = {k: v for k, v in os.environ.items() if k not in ("COMPETE_LABEL", "COMPETE_ROUND")}
+    e.update(env or {})
+    return subprocess.run([sys.executable, str(BOARD), str(cdir), *args], capture_output=True, text=True, env=e)
+
+
+def _categorised(tmp_path):
+    import sys
+    sys.path.insert(0, str(SRC.parent))
+    from board import Board
+    d = tmp_path / "comp"
+    d.mkdir()
+    (d / "competition.yaml").write_text("round: 3\n")
+    rows = [("u1", "P1", None, "the harness measures p95"), ("u2", "P2", "universal", "the rubric weighs latency 8"),
+            ("v1", "P2", "vllm", "vllm needs chunked prefill off at 8 agents"), ("h1", "P1", "hyperflare", "hyperflare exports need tp1")]
+    (d / "board.jsonl").write_text("".join(json.dumps(dict({"id": i, "ts": "", "round": 1, "author": a, "kind": "finding",
+                                                           "text": x, "status": "visible", "note": ""},
+                                                          **({"category": cat} if cat else {}))) + "\n" for i, a, cat, x in rows))
+    (d / "board_categories.json").write_text(json.dumps({"vllm": "serving with vLLM", "hyperflare": "the HyperFlare engine"}))
+    return d, Board(d)
+
+
+def test_a_competitor_reads_universal_plus_the_one_category_it_chose(tmp_path):
+    d, b = _categorised(tmp_path)
+    me = {"COMPETE_LABEL": "P3", "COMPETE_ROUND": "3"}
+    out = _cli(d, "list", "--as", "P3", env=me).stdout
+    assert "[u1]" in out and "[u2]" in out and "[v1]" not in out and "[h1]" not in out   # universal only, unfiled counts as universal
+    refused = _cli(d, "list", "--as", "P3", "--category", "vllm", env=me)
+    assert refused.returncode != 0 and "choose first" in refused.stderr
+    assert "universal + vllm" in _cli(d, "choose", "--as", "P3", "vllm", env=me).stdout
+    out = _cli(d, "list", "--as", "P3", env=me).stdout
+    assert "[v1]" in out and "[h1]" not in out
+    # the access rule: the other category, a second choice, and someone else's label are refused
+    r = _cli(d, "list", "--as", "P3", "--category", "hyperflare", env=me)
+    assert r.returncode != 0 and "not hyperflare" in r.stderr
+    assert _cli(d, "show", "--as", "P3", "h1", env=me).returncode != 0
+    assert _cli(d, "used", "--as", "P3", "h1", "took it", env=me).returncode != 0
+    assert _cli(d, "used", "--as", "P3", "v1", "took it", env=me).returncode == 0
+    r = _cli(d, "choose", "--as", "P3", "hyperflare", env=me)
+    assert r.returncode != 0 and "already chose vllm" in r.stderr
+    assert _cli(d, "list", "--as", "P1", env=me).returncode != 0
+    # recorded per competitor per build, with an event; the next build may pick another
+    assert b.choice("P3", 3) == (True, "vllm")
+    ev = [json.loads(x) for x in (d / "events.jsonl").read_text().splitlines()]
+    assert ev[-1]["kind"] == "category" and ev[-1]["text"] == "P3 reads universal + vllm this round"
+    assert "universal + hyperflare" in _cli(d, "choose", "--as", "P3", "hyperflare", env={"COMPETE_LABEL": "P3", "COMPETE_ROUND": "4"}).stdout
+    # without the runner's environment (an older runner) the board reads as before
+    assert "[h1]" in _cli(d, "list").stdout
+
+
+def test_the_judge_files_posts_and_merges_categories(tmp_path):
+    d, b = _categorised(tmp_path)
+    b.post("P2", "finding", "vllm 0.9 is faster at 8", rnd=2, category="vLLM 0.9")
+    pend = next(p for p in b.posts() if p["status"] == "pending")
+    assert pend["category"] == "vllm-0-9"
+    b.moderate([{"id": pend["id"], "action": "keep"}, {"id": "u1", "action": "keep", "category": "universal"}])
+    b.update_categories([{"name": "export", "description": "re-exporting the model"}], [{"from": "vllm-0-9", "to": "vllm"}])
+    posts = {p["id"]: p for p in b.posts()}
+    assert posts[pend["id"]]["category"] == "vllm" and posts["u1"]["category"] == "universal"
+    cats = {r["name"]: r for r in b.summary()}
+    assert set(cats) == {"universal", "vllm", "hyperflare", "export"} and cats["vllm"]["posts"] == 2
+    assert cats["export"]["description"] == "re-exporting the model"
+
+
+def test_the_prompt_lists_universal_posts_and_asks_for_a_choice_first(mod, repo):
+    c = _isolated(mod, repo)
+    (c.dir / "board.jsonl").write_text("".join(json.dumps({"id": i, "ts": "", "round": 1, "author": "P2", "kind": "finding",
+                                                          "text": x, "status": "visible", "note": "", "category": cat}) + "\n"
+                                               for i, cat, x in (("u1", "universal", "UNIVERSAL FACT"), ("v1", "vllm", "VLLM FACT"))))
+    p = mod.competitor_prompt(c, c.spec(), "P1", 2, c.worktree("P1"), c.dir / "rounds/2/P1", {"label": "P1"})
+    assert "UNIVERSAL FACT" in p and "VLLM FACT" not in p
+    assert p.index("FIRST, before anything else") < p.index("## Brief")
+    assert "- vllm: (no description yet) (1 posts, used 0 times)" in p and "choose --as P1 <category>" in p

@@ -133,7 +133,56 @@ def _view(p: dict, cs: list[dict], models: dict) -> dict:
         "likes": int(on), "liked": on,
         "used": sum(1 for u in us if u["claimed"]), "confirmed": sum(1 for u in us if u["confirmed"]),
         "uses": us,
+        # the post's category (board.py): its own, or universal until the judge has filed it
+        "category": str(p.get("category") or UNIVERSAL), "filed": bool(p.get("category")),
     }
+    return out
+
+
+UNIVERSAL = "universal"
+
+
+def categories(folder: str, ps: list[dict], cs: list[dict]) -> list[dict]:
+    """[{name, description, posts, uses}]: universal first, then the judge's list
+    (board_categories.json) and any category a moderated post carries, by post count."""
+    desc: dict[str, str] = {}
+    try:
+        with open(os.path.join(folder, "board_categories.json")) as f:
+            got = json.load(f)
+        if isinstance(got, dict):
+            desc = {str(k): str(v) for k, v in got.items()}
+    except (OSError, ValueError):
+        pass
+    # a use: a competitor other than its author confirmed using the post, each pair once
+    authors = {str(p.get("id")): p.get("author") for p in ps}
+    pairs = {(str(c.get("post")), c.get("by")) for c in cs
+             if c.get("kind") == "confirmed" and c.get("by") != authors.get(str(c.get("post")))}
+    confirmed: dict[str, int] = {}
+    for post, _ in pairs:
+        confirmed[post] = confirmed.get(post, 0) + 1
+    rows = {UNIVERSAL: {"name": UNIVERSAL, "description": "the task, the measurement, the harness, the rubric or "
+                                                          "the environment: useful to any approach", "posts": 0, "uses": 0}}
+    for name, d in desc.items():
+        rows.setdefault(name, {"name": name, "description": d, "posts": 0, "uses": 0})
+    for p in ps:
+        if p.get("status") in ("visible", "rewritten"):
+            name = str(p.get("category") or UNIVERSAL)
+            r = rows.setdefault(name, {"name": name, "description": "", "posts": 0, "uses": 0})
+            r["posts"] += 1
+            r["uses"] += confirmed.get(str(p["id"]), 0)
+    rest = sorted((r for n, r in rows.items() if n != UNIVERSAL), key=lambda r: (-r["posts"], r["name"]))
+    return [rows[UNIVERSAL], *rest]
+
+
+def picks(folder: str) -> dict:
+    """Each competitor's latest category choice: {label: {round, category}} (category None: none)."""
+    out: dict[str, dict] = {}
+    for c in _lines(os.path.join(folder, "board_choices.jsonl")):
+        label = str(c.get("label") or "")
+        if label:
+            r = comp._int(c.get("round"))
+            if label not in out or r >= out[label]["round"]:
+                out[label] = {"round": r, "category": c.get("category")}
     return out
 
 
@@ -144,7 +193,8 @@ def _board(app: Party, folder: str) -> dict:
     ps, cs = posts(folder), credits(folder)
     views = [_view(p, cs, models) for p in ps]
     views.sort(key=lambda v: (v["round"], comp._iso_seconds(str(v["ts"] or ""))), reverse=True)
-    return {"posts": views, "contribution": contribution(ps, cs, [r["label"] for r in roster])}
+    return {"posts": views, "contribution": contribution(ps, cs, [r["label"] for r in roster]),
+            "categories": categories(folder, ps, cs), "picks": picks(folder)}
 
 
 @router.get("/projects/{project_id}/competitions/{slug}/board")

@@ -376,6 +376,28 @@ def test_the_board_lists_posts_with_their_tallies_and_moderation(env):
     assert by["e5e5e5"]["status"] == "pending"
     # Confirmed uses by others, each (post, user) once; P1 confirming its own post does not count.
     assert b["contribution"] == {"P1": 1, "P2": 1, "P3": 0}
+    # No categories yet: every post reads as universal.
+    assert {x["category"] for x in b["posts"]} == {"universal"} and not any(x["filed"] for x in b["posts"])
+    assert [r["name"] for r in b["categories"]] == ["universal"] and b["picks"] == {}
+
+
+def test_the_board_has_categories_with_counts_uses_and_each_competitors_pick(env):
+    c = _board_client(env)
+    p = _board_project(c, env)
+    d = _with_sample(env)
+    raw = (d / "board.jsonl").read_text()
+    (d / "board.jsonl").write_text(raw.replace('"id": "a1a1a1",', '"id": "a1a1a1", "category": "smoothing",'))
+    (d / "board_categories.json").write_text(json.dumps({"smoothing": "filtering the joints", "ik": ""}))
+    (d / "board_choices.jsonl").write_text(json.dumps({"round": 1, "label": "P2", "category": "ik"}) + "\n"
+                                           + json.dumps({"round": 2, "label": "P2", "category": "smoothing"}) + "\n")
+    b = c.get(f"/projects/{p['id']}/competitions/sample/board").json()
+    by = {x["id"]: x for x in b["posts"]}
+    assert by["a1a1a1"]["category"] == "smoothing" and by["a1a1a1"]["filed"]
+    cats = {r["name"]: r for r in b["categories"]}
+    assert b["categories"][0]["name"] == "universal"
+    assert (cats["smoothing"]["posts"], cats["smoothing"]["uses"], cats["smoothing"]["description"]) == (1, 1, "filtering the joints")
+    assert cats["ik"]["posts"] == 0
+    assert b["picks"] == {"P2": {"round": 2, "category": "smoothing"}}
 
 
 def test_a_board_that_is_not_there_is_empty(client, project, env):
@@ -383,7 +405,9 @@ def test_a_board_that_is_not_there_is_empty(client, project, env):
     d.mkdir()
     (d / "competition.yaml").write_text("title: Bare\nroster:\n  - {label: P1, model: opus}\n")
     assert client.get(f"/projects/{project['id']}/competitions/bare/board").json() == {
-        "posts": [], "contribution": {"P1": 0}}
+        "posts": [], "contribution": {"P1": 0}, "picks": {},
+        "categories": [{"name": "universal", "description": "the task, the measurement, the harness, the rubric or "
+                        "the environment: useful to any approach", "posts": 0, "uses": 0}]}
 
 
 def test_likes_are_appended_and_folded(env):

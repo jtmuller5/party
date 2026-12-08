@@ -212,9 +212,31 @@ export type Post = {
   used: number;
   confirmed: number;
   uses: PostUse[];
+  /** Its category: "universal" (the task, the measurement, the harness: useful to any approach) or
+   * an approach label that came from the work. `filed`: the judge has filed it (older posts not). */
+  category?: string;
+  filed?: boolean;
 };
 
-export type Board = {posts: Post[]; contribution: Record<string, number>; owner: string};
+/** A board category: its one-line description, its moderated posts and how often others used them. */
+export type BoardCategory = {name: string; description: string; posts: number; uses: number};
+
+/** The one category a competitor reads besides universal in its latest build (null: none). */
+export type CategoryPick = {round: number; category: string | null};
+
+export type Board = {
+  posts: Post[];
+  contribution: Record<string, number>;
+  owner: string;
+  categories?: BoardCategory[];
+  picks?: Record<string, CategoryPick>;
+};
+
+/** "universal + vllm", or "universal only". */
+export function pickText(p: CategoryPick | undefined | null): string | null {
+  if (!p) return null;
+  return p.category ? `reads universal + ${p.category}` : 'reads universal only';
+}
 
 export const KIND_NAMES: Record<Post['kind'], string> = {finding: 'Finding', dead_end: 'Dead end', open_problem: 'Open problem'};
 

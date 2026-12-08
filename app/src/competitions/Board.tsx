@@ -2,8 +2,8 @@ import React, {memo, useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, Pressable, Text, View} from 'react-native';
 
 import {errorText} from '../api/client';
-import {Board, KIND_NAMES, Post, authorName, competitionsApi, confirmedUsers, seconds} from '../api/competitions';
-import {Sheet} from '../components/Sheet';
+import {Board, BoardCategory, KIND_NAMES, Post, authorName, competitionsApi, confirmedUsers, seconds} from '../api/competitions';
+import {Sheet, SheetRow} from '../components/Sheet';
 import {Theme, useTheme} from '../theme';
 
 /**
@@ -67,6 +67,62 @@ export function sortPosts(posts: Post[], sort: Sort): Post[] {
     .map(x => x.p);
 }
 
+/** Posts in one category, or all (null). */
+export function filterPosts(posts: Post[], category: string | null): Post[] {
+  return category ? posts.filter(p => (p.category || 'universal') === category) : posts;
+}
+
+/** The board's one control (2026-12-08, categories): sort and category in one sheet, each
+ * category with its posts and how often others used them. */
+export function BoardViewSheet({
+  open,
+  onClose,
+  sort,
+  onSort,
+  category,
+  onCategory,
+  categories,
+}: {
+  open: boolean;
+  onClose: () => void;
+  sort: Sort;
+  onSort: (s: Sort) => void;
+  category: string | null;
+  onCategory: (c: string | null) => void;
+  categories: BoardCategory[];
+}) {
+  const t = useTheme();
+  const head = (text: string) => (
+    <Text numberOfLines={1} style={{color: t.muted, fontSize: 13, fontWeight: '700', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 2}}>
+      {text}
+    </Text>
+  );
+  return (
+    <Sheet open={open} onClose={onClose} title="Findings board">
+      {head('Sort')}
+      <SheetRow label="Most used first" selected={sort === 'used'} onPress={() => onSort('used')} />
+      <SheetRow label="Newest first" selected={sort === 'newest'} onPress={() => onSort('newest')} />
+      {categories.length > 1 && (
+        <>
+          {head('Category')}
+          <SheetRow label="All categories" selected={category === null} onPress={() => onCategory(null)} />
+          {categories.map(c => (
+            <SheetRow
+              key={c.name}
+              label={c.name}
+              detail={[c.description, `${c.posts} ${c.posts === 1 ? 'post' : 'posts'} · used ${c.uses} ${c.uses === 1 ? 'time' : 'times'}`]
+                .filter(Boolean)
+                .join(' · ')}
+              selected={category === c.name}
+              onPress={() => onCategory(c.name)}
+            />
+          ))}
+        </>
+      )}
+    </Sheet>
+  );
+}
+
 function kindColor(t: Theme, kind: Post['kind']) {
   return kind === 'finding' ? t.ok : kind === 'dead_end' ? t.warn : t.review;
 }
@@ -90,6 +146,13 @@ export const PostCard = memo(function PostCard({post: p, onOpen}: {post: Post; o
               {KIND_NAMES[p.kind]}
             </Text>
           </View>
+          {!!p.category && (
+            <View style={{flexShrink: 1, borderRadius: 4, borderWidth: 1, borderColor: t.line, paddingHorizontal: 6, paddingVertical: 0}}>
+              <Text numberOfLines={1} style={{color: p.filed ? t.text : t.muted, fontSize: 11, fontWeight: '600'}}>
+                {p.category}
+              </Text>
+            </View>
+          )}
           <Text numberOfLines={1} style={{flexShrink: 1, color: t.muted, fontSize: 12, fontWeight: '600'}}>
             {`${authorName(p)} · round ${p.round}`}
           </Text>
