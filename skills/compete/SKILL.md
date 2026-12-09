@@ -29,7 +29,7 @@ Run `run` in the background (`nohup … &` or a background Bash call): a round t
    metrics, test output) in an output folder. Commit it to the project's main branch
    BEFORE the competitors start; it is the same for everyone and competitors may not edit
    it. Competitors run it themselves to see what the judges will see.
-4. **The roster** — 2–8 competitors, each one of these kinds (see "Competitor kinds"):
+4. **The roster** — 2–12 competitors, each one of these kinds (see "Competitor kinds"):
    `claude` (a plan model via `claude --model`), `codex` (OpenAI's Codex CLI), `antigravity`
    (Google's Antigravity CLI) or `gateway` (Claude Code driven by a gateway model through the
    Anthropic-compatible door, e.g. `local` = a local model). Judges are always Claude

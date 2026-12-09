@@ -299,7 +299,7 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   alias: opus, sonnet, fable, haiku); every local or role model on the server's gateway runs
   through it (`kind: gateway`, the gateway's id). Judges are Claude only.
 - `POST /projects/{id}/competitions` `{"title", "build", "judge_by", "competitors": [{"kind",
-  "model"}] (2–8), "judge", "rounds", "target", "minutes", "best_ball"?, "rolling"? (default false), "auto_start"? (default
+  "model"}] (2–12), "judge", "rounds", "target", "minutes", "best_ball"?, "rolling"? (default false), "auto_start"? (default
   true)}` → `{"slug", "setup_chat"}`. With `auto_start`, the server starts the runner itself when
   the competition's status goes to `ready` (it looks at startup and every 15 s; event
   `autostart`). Competitor kinds: `claude`, `codex` and `antigravity` (other vendors' agent CLIs,

@@ -1095,7 +1095,7 @@ test('once the winner is shipping, the outcome moves to the leaderboard heading'
   await ReactTestRenderer.act(async () => r4.unmount());
 });
 
-test('the picker groups models by provider; a Codex or Gemini competitor is sent by its id; up to 8; auto-start can be turned off', async () => {
+test('the picker groups models by provider; a Codex or Gemini competitor is sent by its id; up to 12; auto-start can be turned off', async () => {
   const r = await mount(<NewCompetitionScreen projectId="p1" />);
   const type = async (label: string, v: string) => {
     const f = r.root.findAll(n => n.props.accessibilityLabel === label && typeof n.props.onChangeText === 'function');
@@ -1108,15 +1108,15 @@ test('the picker groups models by provider; a Codex or Gemini competitor is sent
   for (const g of ['|Claude|', '|Codex|', '|Gemini|', '|Local|']) expect(s).toContain(g);
   expect(s).toContain('The Codex CLI, on its own login');
   await press(r, 'GPT Sol · Codex');
-  for (let i = 0; i < 6; i++) await press(r, 'Add a competitor');
+  for (let i = 0; i < 10; i++) await press(r, 'Add a competitor');
   expect(r.root.findAll(n => n.props.accessibilityLabel === 'Add a competitor' && typeof n.props.onPress === 'function').length).toBe(0);
-  expect(texts(r)).toContain('2 to 8.');
+  expect(texts(r)).toContain('2 to 12.');
   const sw = r.root.findAll(n => n.props.accessibilityLabel === 'Start automatically when setup is done' && typeof n.props.onValueChange === 'function');
   expect(sw[sw.length - 1].props.value).toBe(true);
   await ReactTestRenderer.act(async () => sw[sw.length - 1].props.onValueChange(false));
   await press(r, 'Create');
   const sent = posts.filter(p => p.path === '/projects/p1/competitions').pop();
-  expect(sent?.body.competitors.length).toBe(8);
+  expect(sent?.body.competitors.length).toBe(12);
   expect(sent?.body.competitors[0]).toEqual({kind: 'codex', model: 'sol'});
   expect(sent?.body.auto_start).toBe(false);
   await ReactTestRenderer.act(async () => r.unmount());
@@ -1268,7 +1268,7 @@ describe('at 340 px with text at 1.3x', () => {
   test('the new competition form fits', async () => {
     const r = await mount(<NewCompetitionScreen projectId="p1" />);
     await check(r, 'new competition');
-    for (let i = 0; i < 6; i++) await press(r, 'Add a competitor');
+    for (let i = 0; i < 10; i++) await press(r, 'Add a competitor');
     await check(r, 'new competition, eight competitors');
     await press(r, 'Competitor P2: A local model with a rather long label');
     await check(r, 'model picker');

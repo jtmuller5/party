@@ -1009,7 +1009,7 @@ def test_up_to_eight_competitors_of_any_kind_and_auto_start_on_by_default(client
     assert [x["label"] for x in spec["roster"]] == ["P1", "P2", "P3", "P4", "P5", "P6"]
     assert spec["roster"][1] == {"label": "P2", "kind": "codex", "model": "sol"}
     assert spec["auto_start"] is True
-    assert _create(client, project, competitors=six * 2).status_code == 400              # 12 > 8
+    assert _create(client, project, competitors=six * 3).status_code == 400              # 18 > 12
     assert _create(client, project, competitors=[{"kind": "codex", "model": "nova"}, {"kind": "claude", "model": "opus"}]).status_code == 400
     off = _create(client, project, auto_start=False).json()["slug"]
     assert "auto_start" not in _yaml.safe_load((_comps(env) / off / "competition.yaml").read_text())

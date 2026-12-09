@@ -13,7 +13,7 @@ import {useTheme} from '../theme';
 import CompetitionScreen, {useLast} from './CompetitionScreen';
 
 /** At most this many competitors (the roster's own limit). */
-const MAX = 8;
+const MAX = 12;
 
 const FALLBACK: CompetitionOptions = {
   competitors: ['opus', 'sonnet', 'fable', 'haiku'].map(m => ({kind: 'claude', model: m, label: `Claude ${m[0].toUpperCase()}${m.slice(1)}`})),

@@ -493,7 +493,7 @@ def ship_winner(project_id: str, slug: str, app: Party = Depends(party)):
 
 # --- The roster, mid-competition -------------------------------------------------------------
 
-MAX_COMPETITORS = 8
+MAX_COMPETITORS = 12
 
 
 @contextmanager
