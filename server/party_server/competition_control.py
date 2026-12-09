@@ -44,7 +44,8 @@ router = APIRouter()
 RUNNER = Path(__file__).resolve().parents[2] / "skills" / "compete" / "compete.py"
 AGENT_KINDS = ("codex", "antigravity")
 CLAUDE_ALIASES = ("opus", "sonnet", "fable", "haiku")
-LABELS = tuple(f"P{i}" for i in range(1, 9))
+MAX_COMPETITORS = 12
+LABELS = tuple(f"P{i}" for i in range(1, MAX_COMPETITORS + 1))
 
 
 # --- Which models can compete and judge -----------------------------------------------
@@ -493,7 +494,6 @@ def ship_winner(project_id: str, slug: str, app: Party = Depends(party)):
 
 # --- The roster, mid-competition -------------------------------------------------------------
 
-MAX_COMPETITORS = 12
 
 
 @contextmanager
