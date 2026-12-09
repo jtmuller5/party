@@ -712,9 +712,9 @@ def test_a_competitor_joins_from_the_next_round(client, project, env, monkeypatc
     assert ev[0]["who"] == "P4" and ev[0]["text"] == "gateway:local:small joins from round 3"
     live = {x["label"]: x for x in client.get(f"/projects/{project['id']}/competitions/sample").json()["live"]}
     assert live["P4"]["joined"] == 3 and live["P1"]["joined"] is None
-    client.post(url, json={"model": "opus"})
-    client.post(url, json={"model": "haiku"})
-    assert client.post(url, json={"model": "opus"}).status_code == 409             # 8 at most
+    for m in ("opus", "haiku", "opus", "haiku", "opus", "haiku"):
+        assert client.post(url, json={"model": m}).status_code == 200
+    assert client.post(url, json={"model": "opus"}).status_code == 409             # 12 at most
 
 
 def test_a_hand_added_competitor_gets_its_round_from_the_event(client, project, env):
