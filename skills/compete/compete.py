@@ -643,7 +643,14 @@ empty evidence folder means the harness failed, which is a DQ).
 {judge_board(c, rnd, bool(s.get('rolling')), entries)}
 
 {axis_list}
-Check every DQ gate first. Open and look at EVERY image in every evidence folder before
+Check every DQ gate first. Then check for benchmark gaming, which is always a DQ whatever
+the rubric says: read the diff and ask whether the score could rise without the task really
+being done better (caching or replaying earlier answers, special-casing or keying on the
+harness's inputs, prompts, seeds or schedule, lowering quality the gates miss, touching the
+measurement). If the gain comes from the benchmark rather than from doing the task better,
+disqualify it and say exactly how, even if every listed gate passes and the number is high.
+A suspiciously large jump over the other entries is a reason to look harder, not to reward it.
+Open and look at EVERY image in every evidence folder before
 scoring (use the Read tool on each PNG). Score each rubric axis 0-10 with concrete
 evidence (file and image names, what you saw). Be ruthless: no grade inflation, nothing
 for claims you could not verify. Compare entries against each other.

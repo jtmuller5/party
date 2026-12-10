@@ -166,12 +166,22 @@ def setup_prompt(slug: str, skill: str) -> str:
         "",
         "1. Turn the draft in brief.md into a full brief: goal, scope (which files), what done looks like,"
         " and what must not change.",
-        "2. Turn the draft criteria in rubric.md into a weighted rubric: hard DQ gates, and axes whose"
+        "2. Turn the draft criteria in rubric.md into a weighted rubric: hard DQ gates (always including"
+        " \"the gain comes from gaming the benchmark rather than doing the task better\"), and axes whose"
         " weights sum to 10 (keep 0.5 of 10 for Contribution, which the runner counts). Then write the same"
         " axes into competition.yaml as `axes: {<axis name>: <weight>}` (Contribution included), the exact"
         " names the judges will score under: the runner weighs by these names.",
         "3. Build, test and commit a harness that turns one worktree into the evidence the judges need for"
-        " this task (screenshots, metrics, test output) in an output folder. Run it once on the current code.",
+        " this task (screenshots, metrics, test output) in an output folder. Run it once on the current code."
+        " Make it resistant to gaming (the compete skill's \"Anti-gaming\" section): fresh, unpredictable inputs"
+        " every run (no repeated prompts, no inputs or seeds a competitor can predict or key on), held-out"
+        " checks the entry cannot see, correctness gates next to every speed or score metric, and the"
+        " measurement code outside the competitor's reach.",
+        "3b. Red-team it before it goes live: list the cheapest ways an entry could raise the score without"
+        " really doing the task better (caching or replaying answers, special-casing the bench's inputs,"
+        " lowering quality, editing the meter, exploiting timing or seeds), and for each one either make the"
+        " harness detect it or write it into rubric.md as a named DQ. Put the list in the brief's"
+        " \"Out of bounds\" section so competitors know.",
         "4. Set `harness:` (with {worktree}, {out} and {port} as needed) and `status: ready` in"
         " competition.yaml. Edit it with a YAML library, never sed.",
         "",

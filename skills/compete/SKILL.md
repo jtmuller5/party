@@ -309,6 +309,32 @@ Everything a competition did is kept for later analysis (see `traces.py`).
   Models view reads the manifests, and ⋮ → Download traces zips a competition, a round or one
   competitor's round.
 
+## Anti-gaming (built in)
+
+Competitors optimise the number, not your intent, and they find loopholes fast. In the GLM
+competition two entries scored 9.8 and 9.5 by caching replies to the benchmark's repeated
+prompts and replaying them as speculative drafts: 2x on the bench, nothing for real use. So:
+
+- **Fresh, unpredictable inputs every run.** Never repeat a prompt, input or test case
+  between turns or runs; never derive seeds from the inputs; draw from a source large
+  enough that nothing can be precomputed. Legitimate reuse (a conversation's own prefix)
+  stays possible; reusing an earlier *answer* must not pay.
+- **Held-out checks** the competitor cannot see or run, beside the visible self-check.
+- **A correctness gate next to every speed or score metric** (quality evals, exact-length
+  outputs, unit tests), so a number cannot be bought with worse output.
+- **The meter is out of reach:** the harness runs from the main checkout; changes to it or to
+  the bench are a DQ.
+- **Probes for known exploits** where cheap (e.g. replay probes: the same new prompt twice with
+  different seeds must differ).
+- **Red-team before launch:** the setup chat lists the cheapest ways to raise the score without
+  doing the task better and either detects each or names it as a DQ in the brief's "Out of
+  bounds" section.
+- **The judge always checks for gaming,** whatever the rubric says, and disqualifies an entry
+  whose gain comes from the benchmark. A suspiciously large jump is a reason to look harder.
+- **When one gets through:** disqualify it (keep a backup of the leaderboard), add the rule to
+  the rubric and the judge's focus, tell every competitor at once (their prompts already carry
+  the leader's summary), and fix the harness so the trick stops working.
+
 ## Robustness
 
 - A competitor whose run ends in an error (an API error, a reply over the output cap) is
