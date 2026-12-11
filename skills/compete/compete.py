@@ -1022,9 +1022,23 @@ def build_entry(c, s, rnd, i, who, bb, timeout):
     return measure_entry(c, s, rnd, i, who, out, wt, sha)
 
 
+AGENT_PROGRAMS = ("claude", "codex", "agy")
+
+
+def _is_agent(pid):
+    """An agent CLI (claude, codex, agy, or agents.py driving one), not a script an agent left running."""
+    try:
+        argv = pathlib.Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+    except OSError:
+        return False
+    words = [os.path.basename(a.decode(errors="replace")) for a in argv[:3] if a]
+    return any(w in AGENT_PROGRAMS or w == "agents.py" for w in words[:2])
+
+
 def leftover_runs(wt):
-    """Pids of processes working in the worktree `wt` (their cwd is in it), other than this one: an agent
-    left running by a runner that died."""
+    """Pids of agent processes working in the worktree `wt` (their cwd is in it), other than this one: an
+    agent left running by a runner that died. Background scripts an agent started are not counted (a
+    competitor's 30-hour poller must not hold its next build)."""
     out, me = [], os.getpid()
     try:
         root = str(pathlib.Path(wt).resolve())
@@ -1035,7 +1049,7 @@ def leftover_runs(wt):
                 cwd = os.readlink(d / "cwd")
             except OSError:
                 continue
-            if cwd == root or cwd.startswith(root + "/"):
+            if (cwd == root or cwd.startswith(root + "/")) and _is_agent(d.name):
                 out.append(int(d.name))
     except OSError:
         pass

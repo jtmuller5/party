@@ -391,13 +391,19 @@ def test_after_a_restart_a_handed_in_entry_is_measured_not_rebuilt(mod, repo, tm
     assert (out / "submission.md").read_text() == "done"
 
 
-def test_a_restart_waits_for_an_agent_still_in_the_worktree(mod, repo, monkeypatch):
+def test_a_restart_waits_for_an_agent_still_in_the_worktree(mod, repo, tmp_path, monkeypatch):
     c, s = make(mod, repo)
     wt = commit(c, "P1", "x\n")
-    p = subprocess.Popen(["sleep", "2"], cwd=wt)
-    assert p.pid in mod.leftover_runs(wt)
+    poller = subprocess.Popen(["sleep", "30"], cwd=wt)                    # a script an agent left: not counted
+    agent = tmp_path / "claude"
+    agent.write_text("#!/bin/sh\nsleep 2\n")
+    agent.chmod(0o755)
+    p = subprocess.Popen([str(agent)], cwd=wt)
+    time.sleep(0.2)
+    assert p.pid in mod.leftover_runs(wt) and poller.pid not in mod.leftover_runs(wt)
     t = time.time()
     mod.wait_for_leftovers(c, 1, "P1", wt, 30, poll=0.2)
     assert p.poll() is not None and time.time() - t < 10
     ev = [json.loads(l) for l in (c.dir / "events.jsonl").read_text().splitlines()]
     assert any(e["kind"] == "waiting" and str(p.pid) in e["text"] for e in ev)
+    poller.kill()
