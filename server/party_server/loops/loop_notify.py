@@ -390,7 +390,12 @@ def recent(limit: int = 30):
         rows = conn.execute("SELECT n.*, l.project_id FROM loop_notifications n "
                             "LEFT JOIN loops l ON l.id = n.loop_id ORDER BY n.id DESC LIMIT ?",
                             (max(1, min(limit, 200)),)).fetchall()
-    return [dict(r) for r in rows]
+    out = [dict(r) for r in rows]
+    for r in out:   # a competition's round waiting for the owner's scores (competition_human.py)
+        if not r.get("project_id") and str(r.get("loop_id") or "").startswith("competition:"):
+            parts = str(r["loop_id"]).split(":")
+            r["project_id"] = parts[1] if len(parts) >= 4 else None
+    return out
 
 
 @router.delete("/notifications/{notification_id}")

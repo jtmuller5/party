@@ -192,7 +192,7 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
 
 ```json
 {"slug": "stick-figure", "title": "Most accurate stick figure", "goal": "one line",
- "status": "setup|ready|running|judging|done|stopped|failed", "round": 2, "max_rounds": 3,
+ "status": "setup|ready|running|judging|awaiting_judge|done|stopped|failed", "round": 2, "max_rounds": 3,
  "target": 9.0, "winner": "P1" | null, "entries": 3,
  "top": {"label": "P1", "model": "opus", "score": 8.6, "dq": false} | null,
  "updated": "2026-12-06T18:00:00Z" | 1765000000.0 | null}
@@ -430,6 +430,37 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   else, and anything that is not an image, is 404. Load it with the token like any call. With `&w=<px>`,
   a JPEG thumbnail at most that wide (rounded up to 160, 320, 480, 720 or 1080), made once and
   kept in `rounds/.thumbs/`; an image already that narrow comes back as it is.
+
+### Human judge
+
+A competition with `judges: [{kind: human}]` (create with `"judge": "human"`, offered in
+`competitions-options` as `{"model": "human", "label": "Me (I'll rank them)"}`) is judged by
+the owner (the compete skill's "Human judge"; `server/party_server/competition_human.py`).
+Rolling rounds are refused with it (400). Its summary has `human_judge: true` and, while a
+round waits (`status: awaiting_judge`), `awaiting: {"round", "since", "entries"}`.
+
+- `GET /projects/{id}/competitions/{slug}/rounds/{n}/human` → `{"round", "awaiting", "since",
+  "judge", "cards": [{"alias": "A", "dq", "dq_reason", "images": [path], "videos": [name],
+  "site": bool, "writeup" (first 1,500 characters), "writeup_cut"}], "verdict": null}`. Blind:
+  no label or model until the verdict exists; then each card adds `label`, `model`, `kind`,
+  `score`, `note`, and `verdict` is `{"by", "at", "order": [alias]}`. 404 before the round is ready.
+- `POST /projects/{id}/competitions/{slug}/rounds/{n}/verdict` `{"scores": {"A": {"score": 7.5,
+  "note"?}}, "order"?: ["A", ...]}` → `{"saved", "runner_started", "round"}`. Every entry that
+  is not disqualified needs a score, 0-10 in steps of 0.5 (400 otherwise). Writes
+  `rounds/<n>/human_verdict.json` by label (event `verdict`) and starts the runner if none is
+  alive. 409 when the round is not waiting or is already judged.
+- `POST /projects/{id}/competitions/{slug}/rounds/{n}/{alias}/preview` → `{"url":
+  "/previews/<token>/site/" | null, "videos": ["/previews/<token>/<file>"], "expires_in": 7200}`.
+- `GET /previews/<token>/<path>`: no bearer token (the signed token in the path is the
+  secret, good for 2 hours and across restarts). Serves files from that entry's `evidence/`
+  only (`index.html` for a folder), with `Content-Security-Policy` (`connect-src 'none'`,
+  `frame-ancestors 'none'`, `base-uri 'none'`, `form-action 'none'`; scripts, styles, images
+  and fonts from the page itself or inline), `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, `Cache-Control: no-store`. 404 for anything outside it or an
+  expired or forged token.
+- The notification: once per waiting round, a row in `GET /notifications` with
+  `kind: "competition"`, `loop_id: "competition:<project id>:<slug>:<round>"` and that
+  project's `project_id`; the app opens it as the judging screen.
 
 ## Roots (watched folders)
 

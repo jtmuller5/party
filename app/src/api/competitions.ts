@@ -4,7 +4,7 @@
  */
 import {call} from './client';
 
-export type CompetitionStatus = 'setup' | 'ready' | 'running' | 'judging' | 'done' | 'stopped' | 'failed';
+export type CompetitionStatus = 'setup' | 'ready' | 'running' | 'judging' | 'awaiting_judge' | 'done' | 'stopped' | 'failed';
 
 /** One competition as the project page lists it. */
 export type CompetitionSummary = {
@@ -24,6 +24,10 @@ export type CompetitionSummary = {
   judged?: Record<string, number> | null;
   /** An ISO time from the files, or epoch seconds, or null. */
   updated: string | number | null;
+  /** A person (you) judges it with a slider per entry (skills/compete/human.py). */
+  human_judge?: boolean;
+  /** While a round waits for your scores. */
+  awaiting?: {round: number; since: string | null; entries: number} | null;
   /** The chat finishing its setup, while it is being set up. */
   setup_chat?: string | null;
   /** Set on the list across projects (GET /competitions). */
@@ -492,6 +496,66 @@ export const competitionsApi = {
     call<CompetitorRound>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/${enc(label)}?limit=${limit}`),
 };
 
+/**
+ * A HUMAN-JUDGED ROUND (docs/api.md, Human judge): one card per entry under a letter, blind
+ * until the verdict is in; then each card carries its label, model, score and note.
+ */
+export type HumanCard = {
+  alias: string;
+  dq: boolean;
+  dq_reason: string | null;
+  /** Screenshots, relative to the competition's folder (evidenceUri). */
+  images: string[];
+  /** Recordings, opened through a preview link. */
+  videos: string[];
+  /** It has a live page to open. */
+  site: boolean;
+  writeup: string;
+  writeup_cut: boolean;
+  label?: string;
+  model?: string | null;
+  kind?: string | null;
+  score?: number | null;
+  note?: string;
+};
+export type HumanRound = {
+  round: number;
+  awaiting: boolean;
+  since: string | null;
+  judge: string;
+  cards: HumanCard[];
+  verdict: {by: string; at: string; order: string[]} | null;
+};
+export type PreviewLink = {url: string | null; videos: string[]; expires_in: number};
+
+export const humanApi = {
+  round: (projectId: string, slug: string, round: number) =>
+    call<HumanRound>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/human`),
+  submit: (projectId: string, slug: string, round: number, scores: Record<string, {score: number; note: string}>, order: string[]) =>
+    call<{saved: boolean; runner_started: boolean; round: HumanRound}>(
+      'POST',
+      `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/verdict`,
+      {scores, order},
+    ),
+  preview: (projectId: string, slug: string, round: number, alias: string) =>
+    call<PreviewLink>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/${enc(alias)}/preview`),
+};
+
+/**
+ * The judging stack's order: scored cards best first (ties keep their place), then the
+ * unscored, in letter order. Disqualified cards go last.
+ */
+export function judgingOrder(cards: Pick<HumanCard, 'alias' | 'dq'>[], scores: Record<string, number | undefined>): string[] {
+  const rank = (c: Pick<HumanCard, 'alias' | 'dq'>) => (c.dq ? 2 : scores[c.alias] === undefined ? 1 : 0);
+  return [...cards]
+    .map((c, i) => ({c, i}))
+    .sort((a, b) => rank(a.c) - rank(b.c) || (scores[b.c.alias] ?? 0) - (scores[a.c.alias] ?? 0) || a.i - b.i)
+    .map(x => x.c.alias);
+}
+
+/** Snap a slider value to 0–10 in steps of 0.5. */
+export const snapScore = (x: number) => Math.max(0, Math.min(10, Math.round(x * 2) / 2));
+
 /** Where the server serves one evidence image (load it with the token, as icons are). */
 export function evidenceUri(base: string, projectId: string, slug: string, path: string, width?: number): string {
   const w = width ? `&w=${Math.round(width)}` : '';
@@ -499,7 +563,7 @@ export function evidenceUri(base: string, projectId: string, slug: string, path:
 }
 
 /** Still moving: the board changes under you, so the page polls quickly. */
-export const isLive = (s: CompetitionStatus) => s === 'running' || s === 'judging';
+export const isLive = (s: CompetitionStatus) => s === 'running' || s === 'judging' || s === 'awaiting_judge';
 
 /** "round 2/3 · running", or "setup · 3 rounds" before the first round. */
 export function statusLine(c: Pick<CompetitionSummary, 'status' | 'round' | 'max_rounds' | 'winner' | 'rolling' | 'judged'>): string {
@@ -517,7 +581,7 @@ export function statusLine(c: Pick<CompetitionSummary, 'status' | 'round' | 'max
     return [word, c.max_rounds ? `${c.max_rounds} rounds` : null].filter(Boolean).join(' · ');
   }
   const round = c.max_rounds ? `round ${c.round}/${c.max_rounds}` : `round ${c.round}`;
-  const won = c.status === 'done' && c.winner ? `${c.winner} won` : c.status;
+  const won = c.status === 'done' && c.winner ? `${c.winner} won` : c.status === 'awaiting_judge' ? 'waiting for your scores' : c.status;
   return `${round} · ${won}`;
 }
 
@@ -598,6 +662,10 @@ export function eventSentence(e: CompetitionEvent, models: Record<string, string
         : `${me}'s entry failed the screenshot test: disqualified`;
     case 'judging':
       return `${label || 'A judge'} (judge) is scoring the entries`;
+    case 'awaiting_judge':
+      return `Round ${e.round ?? ''} is ready for you to judge`.replace('  ', ' ');
+    case 'verdict':
+      return `${label || 'You'} scored round ${e.round ?? ''}`.trim();
     case 'scored': {
       const n = parseFloat(text);
       const score = isFinite(n) ? `${n} / 10` : text;

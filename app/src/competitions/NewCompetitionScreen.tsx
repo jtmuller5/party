@@ -17,7 +17,10 @@ const MAX = 12;
 
 const FALLBACK: CompetitionOptions = {
   competitors: ['opus', 'sonnet', 'fable', 'haiku'].map(m => ({kind: 'claude', model: m, label: `Claude ${m[0].toUpperCase()}${m.slice(1)}`})),
-  judges: ['opus', 'sonnet', 'fable', 'haiku'].map(m => ({model: m, label: `Claude ${m[0].toUpperCase()}${m.slice(1)}`})),
+  judges: [
+    ...['opus', 'sonnet', 'fable', 'haiku'].map(m => ({model: m, label: `Claude ${m[0].toUpperCase()}${m.slice(1)}`})),
+    {model: 'human', label: "Me (I'll rank them)"},
+  ],
   defaults: {judge: 'fable', rounds: 3, target: 9, minutes: 60},
 };
 
@@ -86,7 +89,8 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
         target: parseFloat(target) || 9,
         minutes: parseInt(minutes, 10) || 60,
         best_ball: bestBall,
-        rolling,
+        // A person judges a whole round at once: rolling rounds do not apply.
+        rolling: judge === 'human' ? false : rolling,
         research,
         ...(research && shownResearcher ? {research_model: shownResearcher.model, research_kind: shownResearcher.kind} : {}),
         auto_start: autoStart,
@@ -259,6 +263,11 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
               </Pressable>
             </>
           )}
+          {judge === 'human' ? (
+            <Text style={{color: t.faint, fontSize: 12, marginTop: 16}}>
+              You judge each round: when its entries are built, For you tells you, and you score each one with a slider. The next round starts when you submit.
+            </Text>
+          ) : (
           <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 16}}>
             <View style={{flex: 1}}>
               <Text style={{color: t.text, fontSize: 14, fontWeight: '700'}}>Rolling rounds</Text>
@@ -268,6 +277,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
             </View>
             <Switch accessibilityLabel="Rolling rounds: each competitor at its own pace" value={rolling} onValueChange={setRolling} />
           </View>
+          )}
           <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 16}}>
             <View style={{flex: 1}}>
               <Text style={{color: t.text, fontSize: 14, fontWeight: '700'}}>Start automatically when setup is done</Text>

@@ -25,6 +25,9 @@ HOOK_OPEN = re.compile(r"^/hooks/[A-Za-z0-9_-]{16,}$")
 # A competition's traces zip (competition_traces.py): a one-time link, its token in the path,
 # for a browser that cannot send the bearer token. It lives 30 minutes.
 DOWNLOAD_OPEN = re.compile(r"^/downloads/[A-Za-z0-9_-]{24,}\.zip$")
+# A human-judged entry's live page (competition_human.py): a signed, time-limited token in the
+# path, served under a Content-Security-Policy that stops the page reaching this API.
+PREVIEW_OPEN = re.compile(r"^/previews/[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/")
 # A screenshot report from an app (reports.py): it carries the reports token, not the owner's,
 # which an app built for a phone should never hold. The route checks that token itself.
 REPORTS_OPEN = "/reports"
@@ -47,6 +50,8 @@ def require_token(request: Request) -> None:
     if request.method == "POST" and HOOK_OPEN.match(request.url.path):
         return
     if request.method in ("GET", "HEAD") and DOWNLOAD_OPEN.match(request.url.path):
+        return
+    if request.method in ("GET", "HEAD") and PREVIEW_OPEN.match(request.url.path):
         return
     if request.method == "POST" and request.url.path == REPORTS_OPEN:
         return

@@ -36,7 +36,7 @@ from .state import Party, party
 router = APIRouter()
 
 SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
-STATUSES = ("setup", "ready", "running", "judging", "done", "stopped", "failed")
+STATUSES = ("setup", "ready", "running", "judging", "awaiting_judge", "done", "stopped", "failed")
 EVENTS_KEPT = 100
 TEXT_MAX = 200_000
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
@@ -203,7 +203,30 @@ def _summary(slug: str, folder: str, spec: dict, board: Optional[dict]) -> dict:
         # Rolling rounds (each competitor at its own pace): how many entries each has had judged.
         "rolling": bool(spec.get("rolling")),
         "judged": _judged_counts(board) if spec.get("rolling") else None,
+        # A person judges it; `awaiting` while a round waits for their verdict.
+        "human_judge": human_judged(spec),
+        "awaiting": _awaiting(folder, spec),
     }
+
+
+def human_judged(spec: dict) -> bool:
+    """A person judges it (skills/compete/human.py): `judges: [{kind: human}]` or `judge_mode: human`."""
+    if str(spec.get("judge_mode") or "").lower() == "human":
+        return True
+    return any(isinstance(j, dict) and str(j.get("kind") or "").lower() == "human" for j in (spec.get("judges") or []))
+
+
+def _awaiting(folder: str, spec: dict) -> Optional[dict]:
+    """While a human-judged round waits for its verdict: {round, since, entries}."""
+    if str(spec.get("status") or "") != "awaiting_judge":
+        return None
+    rnd = _int(spec.get("round"))
+    try:
+        with open(os.path.join(folder, "rounds", str(rnd), "awaiting.json"), encoding="utf-8") as f:
+            a = json.load(f)
+    except (OSError, ValueError):
+        a = {}
+    return {"round": rnd, "since": a.get("since"), "entries": len(a.get("entries") or [])}
 
 
 def _judged_counts(board: Optional[dict]) -> dict:
@@ -346,7 +369,7 @@ def list_competitions(project_id: str, app: Party = Depends(party)):
 
 
 # Still going: being set up, ready to start, running or being judged.
-ACTIVE = ("setup", "ready", "running", "judging")
+ACTIVE = ("setup", "ready", "running", "judging", "awaiting_judge")
 
 
 @router.get("/competitions")

@@ -127,7 +127,7 @@ export function CompetitionSettingsSheet({
           <View style={{flex: 1}}>
             <Text style={{color: t.text, fontSize: 15}}>Rolling rounds</Text>
             <Text style={{color: t.faint, fontSize: 12, marginTop: 2}}>
-              {c && (c.status === 'running' || c.status === 'judging')
+              {c && (c.status === 'running' || c.status === 'judging' || c.status === 'awaiting_judge')
                 ? 'Each competitor builds and is judged at its own pace. Stop the competition to switch it.'
                 : 'Each competitor builds and is judged at its own pace. Takes effect when the competition starts.'}
             </Text>
@@ -135,7 +135,7 @@ export function CompetitionSettingsSheet({
           <Switch
             accessibilityLabel="Rolling rounds: each competitor at its own pace"
             value={rolling}
-            disabled={!!c && (c.status === 'running' || c.status === 'judging')}
+            disabled={!!c && (c.status === 'running' || c.status === 'judging' || c.status === 'awaiting_judge')}
             onValueChange={setRolling}
           />
         </View>

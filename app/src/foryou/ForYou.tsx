@@ -27,6 +27,8 @@ import {useTheme} from '../theme';
 import {TodoRow, TodoSheet, useTodos} from '../todos/Todos';
 import {agoText} from '../units/stats';
 import {withTick} from '../haptics';
+import {useNav} from '../nav';
+import HumanJudgingScreen from '../competitions/HumanJudging';
 
 /**
  * FOR YOU (2026-12-06: "tab 3 is open todos and notifications"): every project's open
@@ -94,7 +96,18 @@ export function ForYou({
   onOpenLoop: (id: string, name: string) => void;
 }) {
   const t = useTheme();
+  const nav = useNav();
   const {todos, notes} = data;
+  // "competition:<project>:<slug>:<round>": a round waiting for your scores (competition_human.py).
+  const judging = (n: LoopNotification) => {
+    const m = /^competition:([^:]+):([^:]+):(\d+)$/.exec(n.loop_id);
+    return m ? {projectId: m[1], slug: m[2], round: Number(m[3])} : null;
+  };
+  const openNote = (n: LoopNotification) => {
+    const j = judging(n);
+    if (j) return nav.push(`human-${j.slug}-${j.round}`, () => <HumanJudgingScreen {...j} title={n.loop_name} />);
+    if (n.chat_id) openChatById(n.chat_id);
+  };
   const {projects} = usePartyData();
   const face = (id?: string | null, name = '') => {
     const p = projects.find(x => x.id === id);
@@ -180,7 +193,7 @@ export function ForYou({
       <NotificationRow
         note={n}
         fresh={n.id > newSince}
-        onPress={n.chat_id ? () => openChatById(n.chat_id as string) : undefined}
+        onPress={n.chat_id || judging(n) ? () => openNote(n) : undefined}
         onLongPress={withTick(() => setNoteMenu(n))}
         avatar={face(n.project_id, n.loop_name)}
       />
@@ -352,11 +365,15 @@ export function ForYou({
             onPress={() => (openChatById(noteMenu.chat_id as string), closeMenus())}
           />
         )}
-        <SheetRow
-          icon={Repeat}
-          label={`Open ${noteMenu?.loop_name || 'the loop'}`}
-          onPress={() => (noteMenu && onOpenLoop(noteMenu.loop_id, noteMenu.loop_name), closeMenus())}
-        />
+        {noteMenu && judging(noteMenu) ? (
+          <SheetRow icon={Repeat} label="Judge the round" onPress={() => (openNote(noteMenu), closeMenus())} />
+        ) : (
+          <SheetRow
+            icon={Repeat}
+            label={`Open ${noteMenu?.loop_name || 'the loop'}`}
+            onPress={() => (noteMenu && onOpenLoop(noteMenu.loop_id, noteMenu.loop_name), closeMenus())}
+          />
+        )}
         <SheetRow
           icon={X}
           label="Dismiss"

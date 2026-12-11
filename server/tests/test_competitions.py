@@ -452,7 +452,7 @@ def test_the_options_are_claude_and_the_gateways_local_models(client, project, m
     # A role duplicates a local server, and an unserved model cannot compete.
     assert not any(x["model"] in ("role:smart", "local:qwen38") for x in o["competitors"])
     assert not any(x["model"] == "gemini:pro" for x in o["competitors"])
-    assert [j["model"] for j in o["judges"]] == ["opus", "sonnet", "fable", "haiku"]
+    assert [j["model"] for j in o["judges"]] == ["opus", "sonnet", "fable", "haiku", "human"]
     assert o["defaults"]["judge"] == "fable"
 
 
@@ -995,7 +995,7 @@ def test_the_picker_offers_codex_and_gemini_grouped_by_provider(client, project,
     assert {"kind": "antigravity", "model": "pro", "label": "Gemini Pro · Antigravity", "group": "Gemini"} in comp
     assert [c["group"] for c in comp] == sorted([c["group"] for c in comp], key=["Claude", "Codex", "Gemini", "Local"].index)
     judges = client.get(f"/projects/{project['id']}/competitions-options").json()["judges"]
-    assert all(j["model"] in cc.CLAUDE_ALIASES for j in judges)                # judges stay Claude
+    assert all(j["model"] in cc.CLAUDE_ALIASES + (cc.HUMAN,) for j in judges)   # judges stay Claude (or you)
 
 
 def test_up_to_eight_competitors_of_any_kind_and_auto_start_on_by_default(client, project, env, monkeypatch):

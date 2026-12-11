@@ -19,7 +19,7 @@ import {CompetitionRow} from './CompetitionsSection';
  * up, ready, running or judged, newest first, each with its project's icon.
  */
 
-const STILL_GOING = new Set(['setup', 'ready', 'running', 'judging']);
+const STILL_GOING = new Set(['setup', 'ready', 'running', 'judging', 'awaiting_judge']);
 
 /** The competitions, read now and every 15 s: `list` those still going, `finished` the
  * rest (done, stopped, failed), both newest first. */
@@ -215,7 +215,7 @@ function FinishedRow({competition: c, project, avatar, onPress}: {competition: C
 /** The tab's subtitle: how many are running, and how many otherwise still going. */
 export function activeLine(list: CompetitionSummary[] | null): string | undefined {
   if (!list) return undefined;
-  const running = list.filter(c => c.status === 'running' || c.status === 'judging').length;
+  const running = list.filter(c => c.status === 'running' || c.status === 'judging' || c.status === 'awaiting_judge').length;
   const other = list.length - running;
   if (!list.length) return 'None running';
   return [running ? `${running} running` : null, other ? `${other} being set up` : null].filter(Boolean).join(' · ');

@@ -39,7 +39,7 @@ export function useProjectCompetitions(projectId: string) {
 }
 
 export function statusColor(t: Theme, s: CompetitionStatus): string {
-  if (s === 'running' || s === 'judging') return t.accent;
+  if (s === 'running' || s === 'judging' || s === 'awaiting_judge') return t.accent;
   if (s === 'done' || s === 'ready') return t.ok;
   if (s === 'failed') return t.error;
   return t.faint;

@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, AppState, Pressable, RefreshControl, ScrollView, Text, TextInput, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {toast} from '../components/Toast';
-import {CirclePlus, Download, EllipsisVertical, Hand, Play, Rocket, MessageSquare, Settings as SettingsIcon, UserMinus, UserPlus, Users, FileText, ListChecks, MessageSquarePlus, OctagonPause, Compass} from 'lucide-react-native';
+import {CirclePlus, Download, EllipsisVertical, Hand, Play, Rocket, MessageSquare, Settings as SettingsIcon, UserMinus, UserPlus, Users, FileText, ListChecks, MessageSquarePlus, OctagonPause, Compass, Scale} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {
@@ -32,6 +32,7 @@ import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import CompetitorScreen from './CompetitorScreen';
+import HumanJudgingScreen from './HumanJudging';
 import {FeedbackSheet, NotesList, useFeedback} from './Feedback';
 import {BoardViewSheet, PostList, Sort, filterPosts, sortPosts, useBoard} from './Board';
 import {JudgingPanel} from './Judging';
@@ -242,6 +243,8 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
     nav.push(`judge-${slug}-${judgeName}-${round}${batch ? `-b${batch}` : ''}`, () => (
       <CompetitorScreen projectId={projectId} slug={slug} label={judgeName} title={name} rounds={rounds} round={round} models={models} judge batch={batch} />
     ));
+  const openJudging = (round: number) =>
+    nav.push(`human-${slug}-${round}`, () => <HumanJudgingScreen projectId={projectId} slug={slug} round={round} title={name} onDone={load} />);
   const judgeNames = (((c?.spec as {judges?: {name?: string}[]} | undefined)?.judges ?? []).map(j => j?.name).filter(Boolean) as string[]);
   // Rolling: an entry is its competitor's latest, with its own round.
   const openEntry = (e: Entry) => openCompetitor(e.label, e.model, (rolling ? e.round : null) || boardRound || c?.round || 1);
@@ -260,6 +263,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
         actions={
           c ? (
             <>
+              {!!c.awaiting && <IconAction icon={Scale} label={`Judge round ${c.awaiting.round}`} onPress={() => openJudging(c.awaiting!.round)} />}
               <IconAction icon={MessageSquarePlus} label="Feedback" onPress={() => setWriting(true)} />
               <IconAction icon={EllipsisVertical} label="More" onPress={() => setMenu(true)} />
             </>
@@ -288,6 +292,14 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
               text={`The judges scored ${c.unweighted_axes.join(', ')} with no weight: ${
                 c.unweighted_axes.length === 1 ? 'that axis counts' : 'those axes count'
               } for nothing. Name the rubric's axes in competition.yaml (axes: {name: weight}).`}
+            />
+          )}
+          {!!c.awaiting && (
+            <Banner
+              tone="ok"
+              text={`Round ${c.awaiting.round} is ready for you to judge: ${c.awaiting.entries} entries. The next round starts when you submit.`}
+              action={`Judge round ${c.awaiting.round}`}
+              onPress={() => openJudging(c.awaiting!.round)}
             />
           )}
           {c.status === 'setup' && (

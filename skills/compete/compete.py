@@ -34,6 +34,7 @@ from board import Board  # noqa: E402
 import traces  # noqa: E402
 import reuse  # noqa: E402
 import feed as feed_mod  # noqa: E402
+import human  # noqa: E402
 
 CONTRIBUTION = "Contribution"
 
@@ -607,9 +608,9 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
         f"round folder is {out}. Nothing else in {c.dir} is yours to read: not the other competitors' "
         "folders, notebooks or worktrees, nor the board's files (use the board commands below). "
         "Every tool call is logged and checked.",
-        "Other competitors are building the same thing in parallel. Blind judges score every "
-        "entry from the harness output, your diff and your summary. Target: "
-        f"{s['target']}/10 with no disqualification.",
+        "Other competitors are building the same thing in parallel. " + (human.prompt_note(s) if human.is_human(s) else
+        "Blind judges score every entry from the harness output, your diff and your summary. Target: "
+        f"{s['target']}/10 with no disqualification."),
         "\n## Brief\n" + (c.dir / "brief.md").read_text(),
         "\n## Rubric\n" + (c.dir / "rubric.md").read_text(),
         harness_section(c, s, label, out, harness),
@@ -1224,16 +1225,28 @@ def compete_round(c, s, rnd):
     if c.stopped():
         return None
 
-    c.save(status="judging")
-    # Blind: judges see labels and folders only, in a shuffled-but-stable order.
-    blind = sorted(entries, key=lambda e: hash((c.slug, rnd, e["label"])) % 997)
-    verdicts = run_judges(c, s, rnd, blind, rdir)
-    board = c.board()
-    rows = score_entries(c, s, entries, verdicts, rnd, board)
-    rows.sort(key=lambda r: -r["score"])
+    if human.is_human(s):
+        # A person judges: wait (durably) for their verdict file, then score from it (human.py).
+        verdict = human.wait_for_verdict(c, s, rnd, entries, now)
+        if verdict is None:
+            return None
+        c.save(status="judging")
+        human.publish_board(c)
+        board = c.board()
+        rows = human.rows(c, s, entries, verdict, board)
+        c.event(rnd, "judged", human.judge_name(s), f"round {rnd} scored by {verdict.get('by') or human.judge_name(s)}")
+    else:
+        c.save(status="judging")
+        # Blind: judges see labels and folders only, in a shuffled-but-stable order.
+        blind = sorted(entries, key=lambda e: hash((c.slug, rnd, e["label"])) % 997)
+        verdicts = run_judges(c, s, rnd, blind, rdir)
+        board = c.board()
+        rows = score_entries(c, s, entries, verdicts, rnd, board)
+        rows.sort(key=lambda r: -r["score"])
     # Which model produced each round's score: a competitor's model can change between rounds.
     hist = board.get("history", []) + [{"round": rnd, "label": r["label"], "score": r["score"], "dq": r["dq"],
-                                        "model": r["model"], "kind": r["kind"]}
+                                        "model": r["model"], "kind": r["kind"],
+                                        **({"judge": "human"} if r.get("judge") == "human" else {})}
                                        for r in rows]
     c.write_board({"round": rnd, "updated": now(), "target": s["target"], "entries": rows, "history": hist})
     for r in rows:
@@ -1249,6 +1262,12 @@ def compete_round(c, s, rnd):
 def cmd_run(c):
     s = c.spec()
     (c.dir / "STOP").unlink(missing_ok=True)
+    try:
+        human.check(s)
+    except RuntimeError as e:
+        c.save(status="failed")
+        c.event(int(s.get("round") or 0), "error", "compete", str(e))
+        raise
     c.save(status="running", started=s.get("started") or now())
     if s.get("rolling"):
         # Each competitor at its own pace (rolling.py).

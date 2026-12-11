@@ -46,6 +46,8 @@ AGENT_KINDS = ("codex", "antigravity")
 CLAUDE_ALIASES = ("opus", "sonnet", "fable", "haiku")
 MAX_COMPETITORS = 12
 LABELS = tuple(f"P{i}" for i in range(1, MAX_COMPETITORS + 1))
+# The judge choice for a person scoring every entry with a slider (skills/compete/human.py).
+HUMAN = "human"
 
 
 # --- Which models can compete and judge -----------------------------------------------
@@ -102,7 +104,8 @@ def options(gateway: str) -> dict:
         if not any(a["kind"] == kind for a in agents) and shutil.which(binary):
             agents += [{"kind": kind, "model": f, "label": label.format(f.capitalize()), "group": GROUPS[kind]} for f in families]
     agents.sort(key=lambda a: (a["kind"] != "codex", 0))
-    return {"competitors": claude + agents + local, "judges": [{"model": c["model"], "label": c["label"]} for c in claude],
+    return {"competitors": claude + agents + local, "judges": [{"model": c["model"], "label": c["label"]} for c in claude]
+            + [{"model": HUMAN, "label": "Me (I'll rank them)"}],
             "defaults": {"judge": "fable", "rounds": 3, "target": 9.0, "minutes": 60}}
 
 
@@ -159,7 +162,9 @@ def _write_yaml(folder: str, spec: dict) -> None:
     os.replace(tmp, os.path.join(folder, "competition.yaml"))
 
 
-def setup_prompt(slug: str, skill: str) -> str:
+def setup_prompt(slug: str, skill: str, human: bool = False) -> str:
+    if human:
+        return human_setup_prompt(slug, skill)
     return "\n".join([
         f"Use the compete skill ({skill}) to finish setting up competition `{slug}` in this project"
         f" (`.party/competitions/{slug}/`):",
@@ -190,6 +195,33 @@ def setup_prompt(slug: str, skill: str) -> str:
     ])
 
 
+def human_setup_prompt(slug: str, skill: str) -> str:
+    """The setup for a competition the owner judges themselves (skills/compete/human.py)."""
+    return "\n".join([
+        f"Use the compete skill ({skill}) to finish setting up competition `{slug}` in this project"
+        f" (`.party/competitions/{slug}/`). It is judged by ME, by taste, with a 0-10 slider per entry"
+        " (judges: kind human): read the skill's \"Human judge\" section first.",
+        "",
+        "1. Turn the draft in brief.md into a full brief: goal, scope, what done looks like, what must not"
+        " change, and an \"Out of bounds\" section. If what I asked for is genuinely unclear, ask me with the"
+        " party skill (party-ask) rather than guessing, and say in the brief what I answered.",
+        "2. rubric.md: the hard DQ gates (pass/fail) and what I will look for. No weighted axes: the score is"
+        " my slider (competition.yaml already has `axes: {Overall: 10}`; leave it).",
+        "3. Build, test and commit a harness that turns one worktree into evidence in its output folder:"
+        " the entry built to `<out>/site/` (index.html plus assets, the live page I open), 2-3 screenshots"
+        " (and a short recording if it helps) taken with Playwright, and gates: the page loads offline with"
+        " no console errors while served by `python3 <skill>/human.py serve <site> <port>` (Party's preview"
+        " headers, connect-src 'none'), the site stays under a size cap, and any accuracy check the task"
+        " needs (a DQ only when blatantly wrong; taste is mine). A failed gate exits non-zero (a DQ).",
+        "4. Red-team it: the cheapest ways to look good without doing the task, each detected or named as a DQ.",
+        "5. Set `harness:` (with {worktree}, {out} and {port}) and `status: ready` in competition.yaml. Edit it"
+        " with a YAML library, never sed.",
+        "",
+        "Do not start the competition yourself. When everything is ready, set status: ready; the competition"
+        " starts on its own (if auto_start is off, it waits for Start in Party). Then tell me it is ready.",
+    ])
+
+
 @router.post("/projects/{project_id}/competitions")
 def create_competition(project_id: str, body: CompetitionIn, app: Party = Depends(party)):
     """Scaffold a competition from the form and start the chat that finishes its setup."""
@@ -211,8 +243,11 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
         if c.kind not in ("claude", "gateway", *AGENT_KINDS):
             raise HTTPException(400, "kind must be claude, codex, antigravity or gateway")
         roster.append({"label": label, "kind": c.kind, "model": c.model})
-    if body.judge not in CLAUDE_ALIASES:
-        raise HTTPException(400, "the judge must be a Claude model")
+    human = body.judge == HUMAN
+    if not human and body.judge not in CLAUDE_ALIASES:
+        raise HTTPException(400, "the judge must be a Claude model, or human")
+    if human and body.rolling:
+        raise HTTPException(400, "a human judge needs synchronous rounds: turn rolling rounds off")
     if body.research and (body.research_kind not in ("claude", "gateway", *AGENT_KINDS) or not body.research_model.strip()):
         raise HTTPException(400, "the researcher: kind must be claude, codex, antigravity or gateway, with a model")
     rounds = max(1, min(20, int(body.rounds)))
@@ -234,9 +269,12 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
         "title": title[:200], "goal": goal, "status": "setup", "round": 0, "max_rounds": rounds,
         "target": target, "base": _git_branch(project_path), "harness": "", "timeout_min": minutes,
         "roster": roster,
-        "judges": [{"name": body.judge.capitalize(), "model": body.judge, "focus": judge_by[:500] or "everything"}],
+        "judges": ([{"name": "Me", "kind": "human", "focus": judge_by[:500] or "everything"}] if human else
+                   [{"name": body.judge.capitalize(), "model": body.judge, "focus": judge_by[:500] or "everything"}]),
         "started": None, "updated": None, "winner": None,
     }
+    if human:
+        spec["axes"] = {"Overall": 10.0}   # the slider is the score (human.py)
     if body.best_ball:
         spec["best_ball"] = True
     if body.auto_start:
@@ -257,7 +295,7 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
 
     chat_id = None
     try:
-        chat_id = chatmod.create_chat(chatmod.ChatIn(project_id=project_id, text=setup_prompt(slug, str(RUNNER.parent))),
+        chat_id = chatmod.create_chat(chatmod.ChatIn(project_id=project_id, text=setup_prompt(slug, str(RUNNER.parent), human)),
                                       app)["id"]
     except HTTPException:
         chat_id = None
@@ -722,9 +760,11 @@ def settings(project_id: str, slug: str, body: SettingsPatch, app: Party = Depen
                 spec["best_ball"] = True
             else:
                 spec.pop("best_ball", None)
+        if body.rolling and comp.human_judged(spec):
+            raise HTTPException(400, "a human judge needs synchronous rounds: rolling rounds stay off")
         if body.rolling is not None and bool(spec.get("rolling")) != body.rolling:
             # The runner picks its loop when it starts, so a running one would mix the two.
-            if str(spec.get("status")) in ("running", "judging"):
+            if str(spec.get("status")) in ("running", "judging", "awaiting_judge"):
                 raise HTTPException(409, "stop the competition before switching rolling rounds")
             changes.append("rolling rounds on" if body.rolling else "rolling rounds off")
             if body.rolling:
@@ -973,6 +1013,11 @@ class AutoStarter:
             try:
                 auto_start_once(self.app)
             except Exception:  # noqa: BLE001 -- a bad folder must not end the loop
+                pass
+            try:
+                from . import competition_human
+                competition_human.notify_once(self.app)
+            except Exception:  # noqa: BLE001
                 pass
             self._stop.wait(self.every)
 

@@ -130,7 +130,9 @@ def entries(app: Party, project: str = "", slug: str = "", since: float = 0.0) -
                     "score": 0.0 if h.get("dq") else float(comp._num(h.get("score")) or 0.0), "dq": bool(h.get("dq")),
                     "ended": ended or None, "minutes": minutes,
                     "tokens": tokens,
-                    "rolling": bool(spec.get("rolling")), "ts": comp._iso_seconds(str(h.get("ts") or "")) or None,
+                    "rolling": bool(spec.get("rolling")),
+                    # Scored by a person's slider (skills/compete/human.py) or by a model.
+                    "judge": "human" if (h.get("judge") or (row or {}).get("judge")) == "human" else "llm", "ts": comp._iso_seconds(str(h.get("ts") or "")) or None,
                     "won_competition": str(spec.get("status")) == "done" and str(spec.get("winner") or "") == label
                     and rnd == max(comp._int(x.get("round")) for x in board["history"] if str(x.get("label")) == label),
                 })
@@ -209,11 +211,11 @@ def summarise(rows: list[dict], labels: dict[str, dict]) -> list[dict]:
         for r in sorted(rs, key=lambda x: (x["project_id"], x["slug"], x["round"])):
             c = comps.setdefault((r["project_id"], r["slug"]), {
                 "project_id": r["project_id"], "project_name": r["project_name"], "slug": r["slug"], "title": r["title"],
-                "won": False, "rounds": []})
+                "won": False, "rounds": [], "judge": r.get("judge", "llm")})
             c["won"] = c["won"] or r["won_competition"]
             c["rounds"].append({"round": r["round"], "label": r["label"], "score": r["score"], "dq": r["dq"],
                                 "rank": r["rank"], "entries": r["entries"], "beat": r["beat"], "ended": r["ended"],
-                                "tokens": r["tokens"], "minutes": r["minutes"]})
+                                "tokens": r["tokens"], "minutes": r["minutes"], "judge": r.get("judge", "llm")})
         info = labels.get(key, {})
         out.append({
             "key": key, "kind": kind, "model": model, "label": info.get("label") or model,

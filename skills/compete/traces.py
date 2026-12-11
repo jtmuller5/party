@@ -245,6 +245,7 @@ def archive(c, spec, board, rounds=None):
             rows[(rnd, label)] = {
                 "project": pathlib.Path(c.project).name, "slug": c.slug, "round": rnd, "label": label,
                 "kind": kind, "model": model, "score": score, "dq": bool(h.get("dq")),
+                "judge": "human" if (h.get("judge") or judge.get("judge")) == "human" else "llm",
                 "rank": 1 + sum(1 for o in others if o > score), "entries": len(others) + 1,
                 "tokens": _tokens(src / label / "agent.log"),
                 "minutes": round((done - start) / 60, 1) if start and done and done > start else None,
