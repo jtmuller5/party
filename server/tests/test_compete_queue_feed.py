@@ -374,3 +374,30 @@ def test_a_prompt_over_the_argument_limit_goes_through_stdin(mod, tmp_path):
     assert (res, session, error) == ("200000", "s", False)
     argv, f = mod.prompt_to_stdin(["python3", "-p", "x"])
     assert argv == ["python3", "-p", "x"] and f is None     # other commands are left alone
+
+
+def test_after_a_restart_a_handed_in_entry_is_measured_not_rebuilt(mod, repo, tmp_path, monkeypatch):
+    monkeypatch.setattr(mod, "claude_cmd", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no agent may run")))
+    monkeypatch.setenv("COMPETE_MIN_FREE_GB", "0")
+    monkeypatch.setattr(mod, "HARNESS_LOCK", tmp_path / "harness.lock")
+    c, s = make(mod, repo)
+    commit(c, "P1", "handed in\n")
+    out = c.dir / "rounds" / "4" / "P1"
+    out.mkdir(parents=True)
+    (out / "submission.md").write_text("done")
+    (out / "diff.patch").write_text("+handed in\n")
+    e = mod.build_entry(c, s, 4, 0, s["roster"][0], None, 120)
+    assert e["harness_ok"] and (out / "harness.log").read_text().splitlines()[1] == "exit 0"
+    assert (out / "submission.md").read_text() == "done"
+
+
+def test_a_restart_waits_for_an_agent_still_in_the_worktree(mod, repo, monkeypatch):
+    c, s = make(mod, repo)
+    wt = commit(c, "P1", "x\n")
+    p = subprocess.Popen(["sleep", "2"], cwd=wt)
+    assert p.pid in mod.leftover_runs(wt)
+    t = time.time()
+    mod.wait_for_leftovers(c, 1, "P1", wt, 30, poll=0.2)
+    assert p.poll() is not None and time.time() - t < 10
+    ev = [json.loads(l) for l in (c.dir / "events.jsonl").read_text().splitlines()]
+    assert any(e["kind"] == "waiting" and str(p.pid) in e["text"] for e in ev)

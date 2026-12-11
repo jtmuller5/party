@@ -386,7 +386,10 @@ started after 2026-12-10 knows it.
   resumed in the same Claude Code session, up to 5 times, while its round time lasts
   (event `resumed`).
 - `run` is restart-safe: it resumes an unjudged round, reusing every entry whose
-  `harness.log` exists. To re-run one competitor's build, delete its `harness.log`.
+  `harness.log` exists. An entry that handed in (submission.md and diff.patch) but was not yet
+  measured is measured, not rebuilt. A build waits while a process left by an earlier runner
+  still works in its worktree (event `waiting`), so two agents never share one. To re-run one
+  competitor's build, delete its `harness.log` and `submission.md`.
 - `max_rounds` and `target` are re-read every round. Edit `competition.yaml` with a YAML
   library, never sed: a wrapped value breaks the file and the runner with it.
 - Prompts reach `claude -p` on stdin, not as an argument: Linux refuses any one argument over

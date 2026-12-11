@@ -936,6 +936,12 @@ def build_entry(c, s, rnd, i, who, bb, timeout):
         ok = done.read_text().splitlines()[1:2] == ["exit 0"]
         return {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
                 "branch": c.branch(label), "sha": git(wt, "rev-parse", "--short", "HEAD"), "harness_ok": ok}
+    if (out / "submission.md").exists() and (out / "diff.patch").exists():
+        # It handed in before a restart (the runner died while the entry waited to be measured):
+        # measure it, do not build it again.
+        c.event(rnd, "resumed", label, "handed in before the restart: measuring it, not rebuilding")
+        return measure_entry(c, s, rnd, i, who, out, wt, git(wt, "rev-parse", "--short", "HEAD"))
+    wait_for_leftovers(c, rnd, label, wt, timeout)
     before = git(wt, "rev-parse", "HEAD")
     wait_for_memory(c, rnd, label, "building", s.get("min_free_gb"))
     c.event(rnd, "start", label, f"{who['kind']}:{who['model']} building")
@@ -1013,6 +1019,47 @@ def build_entry(c, s, rnd, i, who, bb, timeout):
     sha = git(wt, "rev-parse", "--short", "HEAD")
     (out / "diff.patch").write_text(git(wt, "diff", f"{s.get('base', 'main')}...HEAD"))
     c.event(rnd, "submitted", label, f"{sha}" + (" (no new commits)" if git(wt, "rev-parse", "HEAD") == before else ""))
+    return measure_entry(c, s, rnd, i, who, out, wt, sha)
+
+
+def leftover_runs(wt):
+    """Pids of processes working in the worktree `wt` (their cwd is in it), other than this one: an agent
+    left running by a runner that died."""
+    out, me = [], os.getpid()
+    try:
+        root = str(pathlib.Path(wt).resolve())
+        for d in pathlib.Path("/proc").iterdir():
+            if not d.name.isdigit() or int(d.name) == me:
+                continue
+            try:
+                cwd = os.readlink(d / "cwd")
+            except OSError:
+                continue
+            if cwd == root or cwd.startswith(root + "/"):
+                out.append(int(d.name))
+    except OSError:
+        pass
+    return out
+
+
+def wait_for_leftovers(c, rnd, label, wt, timeout, poll=30):
+    """A restart must not start a second agent in a worktree an earlier runner's agent is still working
+    in (both would write the same files and the same agent.log): wait for it, up to one build's time."""
+    told, start = False, time.time()
+    while time.time() - start < timeout:
+        pids = leftover_runs(wt)
+        if not pids:
+            return
+        if not told:
+            c.event(rnd, "waiting", label, f"an earlier run is still working in its worktree (pids {', '.join(map(str, pids[:5]))}): "
+                                           "waiting for it to end before building")
+            told = True
+        time.sleep(poll)
+
+
+def measure_entry(c, s, rnd, i, who, out, wt, sha):
+    """The harness on a handed-in entry (or an earlier identical measurement reused): the entry row."""
+    label = who["label"]
     port = 18700 + rnd * 10 + i
     cmd = s["harness"].format(worktree=wt, out=out / "evidence", port=port)
     entry = {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
