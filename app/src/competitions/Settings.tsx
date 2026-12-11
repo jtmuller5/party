@@ -19,6 +19,15 @@ const num = (v: string) => (v.trim() === '' ? undefined : Number(v));
  * A COMPETITION'S SETTINGS (2026-12-06: change the minutes per round after creation): the
  * minutes, the target, the rounds and best ball, each from the next round.
  */
+type BoardMode = 'categories' | 'feed' | 'broadcast';
+
+/** How competitors read the findings board (skills/compete/feed.py). The runner reads it when it starts. */
+const BOARD_MODES: {key: BoardMode; label: string; about: string}[] = [
+  {key: 'categories', label: 'Categories', about: 'Universal posts for all; each build picks one approach category. Applies when the runner next starts.'},
+  {key: 'feed', label: 'For you', about: 'A classifier routes posts by relevance to each competitor; urgent ones go to its inbox. Applies when the runner next starts.'},
+  {key: 'broadcast', label: 'Everything', about: 'Every moderated post in every prompt. Applies when the runner next starts.'},
+];
+
 export function CompetitionSettingsSheet({
   open,
   onClose,
@@ -35,12 +44,20 @@ export function CompetitionSettingsSheet({
   onSaved: (fresh?: Competition) => void;
 }) {
   const t = useTheme();
-  const spec = (c?.spec ?? {}) as {timeout_min?: number; best_ball?: boolean; rolling?: boolean};
+  const spec = (c?.spec ?? {}) as {
+    timeout_min?: number;
+    best_ball?: boolean;
+    rolling?: boolean;
+    board_mode?: BoardMode;
+    selfchecks_per_build?: number;
+  };
   const [minutes, setMinutes] = useState('60');
   const [target, setTarget] = useState('9.0');
   const [rounds, setRounds] = useState('3');
   const [bestBall, setBestBall] = useState(false);
   const [rolling, setRolling] = useState(false);
+  const [boardMode, setBoardMode] = useState<BoardMode>('categories');
+  const [selfchecks, setSelfchecks] = useState('0');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open || !c) return;
@@ -49,6 +66,8 @@ export function CompetitionSettingsSheet({
     setRounds(String(c.max_rounds ?? 3));
     setBestBall(!!spec.best_ball);
     setRolling(!!spec.rolling);
+    setBoardMode(spec.board_mode ?? 'categories');
+    setSelfchecks(String(spec.selfchecks_per_build ?? 0));
     // Only when it opens: a poll must not overwrite what is being typed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -61,6 +80,8 @@ export function CompetitionSettingsSheet({
         max_rounds: num(rounds),
         best_ball: bestBall,
         ...(rolling !== !!spec.rolling ? {rolling} : {}),
+        board_mode: boardMode,
+        selfchecks_per_build: num(selfchecks) ?? 0,
       });
       onSaved(got.competition);
       onClose();
@@ -80,6 +101,7 @@ export function CompetitionSettingsSheet({
             {k: 'Minutes a round', v: minutes, set: setMinutes, hint: '10 to 240'},
             {k: 'Target score', v: target, set: setTarget, hint: '1 to 10'},
             {k: 'Rounds', v: rounds, set: setRounds, hint: `${Math.max(1, c?.round ?? 0)} or more`},
+            {k: 'Self-checks a build', v: selfchecks, set: setSelfchecks, hint: '0: unlimited'},
           ].map(f => (
             <View key={f.k} style={{flexGrow: 1, flexBasis: 96}}>
               <Text numberOfLines={1} style={{color: t.muted, fontSize: 12, marginBottom: 4}}>
@@ -116,6 +138,23 @@ export function CompetitionSettingsSheet({
             disabled={!!c && (c.status === 'running' || c.status === 'judging')}
             onValueChange={setRolling}
           />
+        </View>
+        <Text style={{color: t.text, fontSize: 15, marginTop: 14}}>Findings board</Text>
+        <Text style={{color: t.faint, fontSize: 12, marginTop: 2, marginBottom: 8}}>{BOARD_MODES.find(m => m.key === boardMode)?.about}</Text>
+        <View style={{flexDirection: 'row', gap: 8}}>
+          {BOARD_MODES.map(m => (
+            <Pressable
+              key={m.key}
+              accessibilityRole="button"
+              accessibilityState={{selected: boardMode === m.key}}
+              onPress={() => setBoardMode(m.key)}
+              style={{flex: 1, paddingVertical: 8, borderRadius: 10, alignItems: 'center',
+                      backgroundColor: boardMode === m.key ? t.accent : t.surfaceHigh}}>
+              <Text numberOfLines={1} style={{color: boardMode === m.key ? t.onAccent : t.text, fontSize: 14, fontWeight: '600'}}>
+                {m.label}
+              </Text>
+            </Pressable>
+          ))}
         </View>
       </View>
     </Sheet>

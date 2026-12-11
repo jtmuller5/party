@@ -186,15 +186,49 @@ def picks(folder: str) -> dict:
     return out
 
 
+# The feed's thresholds (skills/compete/feed.py): below DROP a post is not in a competitor's feed, at or
+# above URGENT it is also pushed to its inbox.
+FEED_DROP = 0.65
+FEED_URGENT = 1.55
+BOARD_MODES = ("categories", "feed", "broadcast")
+
+
+def feed_scores(folder: str) -> dict:
+    """{(post, label): score}: the newest relevance score of each post for each competitor (feed.jsonl)."""
+    out: dict = {}
+    for r in _lines(os.path.join(folder, "feed.jsonl")):
+        if isinstance(r.get("score"), (int, float)) and r.get("post") and r.get("label"):
+            out[(str(r["post"]), str(r["label"]))] = float(r["score"])
+    return out
+
+
+def feed_counts(scores: dict, labels: list[str]) -> dict:
+    """{label: {posts, urgent}}: posts in each competitor's feed (score >= DROP) and urgent ones."""
+    out = {lab: {"posts": 0, "urgent": 0} for lab in labels}
+    for (_, lab), sc in scores.items():
+        if lab in out:
+            out[lab]["posts"] += sc >= FEED_DROP
+            out[lab]["urgent"] += sc >= FEED_URGENT
+    return out
+
+
 def _board(app: Party, folder: str) -> dict:
     spec = comp._spec(folder)
     roster = comp._roster(spec)
     models = {r["label"]: r["model"] for r in roster}
     ps, cs = posts(folder), credits(folder)
     views = [_view(p, cs, models) for p in ps]
+    scores = feed_scores(folder)
+    for v in views:   # who the feed routed each post to, best first (feed mode; empty otherwise)
+        rows = [{"label": lab, "score": round(sc, 2), "urgent": sc >= FEED_URGENT}
+                for (pid, lab), sc in scores.items() if pid == v["id"] and sc >= FEED_DROP]
+        v["routed"] = sorted(rows, key=lambda r: -r["score"])
     views.sort(key=lambda v: (v["round"], comp._iso_seconds(str(v["ts"] or ""))), reverse=True)
+    mode = str(spec.get("board_mode") or "categories").lower()
     return {"posts": views, "contribution": contribution(ps, cs, [r["label"] for r in roster]),
-            "categories": categories(folder, ps, cs), "picks": picks(folder)}
+            "categories": categories(folder, ps, cs), "picks": picks(folder),
+            "mode": mode if mode in BOARD_MODES else "categories",
+            "feed": feed_counts(scores, [r["label"] for r in roster]) if scores else {}}
 
 
 @router.get("/projects/{project_id}/competitions/{slug}/board")

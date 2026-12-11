@@ -683,6 +683,8 @@ class SettingsPatch(BaseModel):
     timeout_min: Optional[int] = None
     target: Optional[float] = None
     max_rounds: Optional[int] = None
+    board_mode: Optional[str] = None             # categories | feed | broadcast (skills/compete/feed.py)
+    selfchecks_per_build: Optional[int] = None   # 0: unlimited
 
 
 @router.patch("/projects/{project_id}/competitions/{slug}")
@@ -729,12 +731,34 @@ def settings(project_id: str, slug: str, body: SettingsPatch, app: Party = Depen
                 spec["rolling"] = True
             else:
                 spec.pop("rolling", None)
+        if body.board_mode is not None:
+            mode = body.board_mode.strip().lower()
+            if mode not in ("categories", "feed", "broadcast"):
+                raise HTTPException(400, "the board mode is categories, feed or broadcast")
+            if mode != str(spec.get("board_mode") or "categories"):
+                changes.append(f"board {spec.get('board_mode') or 'categories'} → {mode}")
+                if mode == "categories":
+                    spec.pop("board_mode", None)
+                else:
+                    spec["board_mode"] = mode
+        if body.selfchecks_per_build is not None:
+            n = body.selfchecks_per_build
+            if not 0 <= n <= 20:
+                raise HTTPException(400, "self-checks per build must be between 0 (unlimited) and 20")
+            have = spec.get("selfchecks_per_build")
+            if (n or None) != have:
+                changes.append(f"self-checks per build {have or 'unlimited'} → {n or 'unlimited'}")
+                if n:
+                    spec["selfchecks_per_build"] = n
+                else:
+                    spec.pop("selfchecks_per_build", None)
         if changes:
             _write_yaml(folder, spec)
             _event(folder, comp._int(spec.get("round")), "settings", "you", f"{'; '.join(changes)} from round {next_round(spec)}")
     return {"competition": fresh(app, project_id, slug), "changes": changes, "best_ball": bool(spec.get("best_ball")),
             "rolling": bool(spec.get("rolling")), "timeout_min": spec.get("timeout_min"),
-            "target": spec.get("target"), "max_rounds": spec.get("max_rounds")}
+            "target": spec.get("target"), "max_rounds": spec.get("max_rounds"),
+            "board_mode": spec.get("board_mode") or "categories", "selfchecks_per_build": spec.get("selfchecks_per_build")}
 
 
 class StartFromIn(BaseModel):

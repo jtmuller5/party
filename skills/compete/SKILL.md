@@ -58,7 +58,11 @@ if the project uses them, and follow the project's shipping rules (a person appr
       judge.json         the judges' verdict for this entry
       notes.md           the competitor's notebook as this build left it (archived with the round)
       peeks.json         tool calls that named a rival's or a private file, if any (event `peeked`)
+      selfcheck[-k]/     the competitor's own harness runs (`compete.py selfcheck`), selfchecks.jsonl
+                         (each one: ran, reused or refused) and .selfchecks/ (live ones, stopped with the build)
   notes/<label>.md     the competitor's lab notebook (gitignored, private, kept across rounds)
+  measured.jsonl       every measurement the harness made, by key, for reuse (private)
+  feed.jsonl, inbox/   board_mode: feed -- relevance scores per post and competitor, urgent posts queued (private)
   shared/              read-only copy of brief, rubric and reference files, restaged every build
                        (gitignored); the only part of this folder a competitor is pointed at
 ```
@@ -122,6 +126,11 @@ start_from: null         # a label: everyone starts the NEXT round from its code
 started: null            # ISO times, set by compete.py
 updated: null
 winner: null             # label, once done
+board_mode: categories   # categories | feed | broadcast: how competitors read the board (see Board modes)
+selfchecks_per_build: 1  # optional: self-checks a competitor may run per build (default unlimited)
+reuse: true              # an entry identical to one already measured reuses that measurement (default on)
+measure_paths: [entry]   # optional: what of an entry the harness reads (default: the whole tree)
+harness_paths: [compete, bench]   # optional: the harness's own code in the main checkout (default: all but .party/)
 ```
 
 `leaderboard.json`:
@@ -335,6 +344,42 @@ prompts and replaying them as speculative drafts: 2x on the bench, nothing for r
   the rubric and the judge's focus, tell every competitor at once (their prompts already carry
   the leader's summary), and fix the harness so the trick stops working.
 
+## Board modes: categories, feed, broadcast
+
+`board_mode` in competition.yaml (Party: Settings, "Findings board") picks how competitors read
+the findings board. Posting, moderation, the Contribution axis and likes are the same in all three.
+
+| mode | each prompt carries | pull | trade-off |
+|---|---|---|---|
+| `categories` (default) | universal posts; the competitor chooses ONE approach category a build and may read only that | its category only | keeps approaches apart (islands) but each competitor must pick, and misses a relevant post filed elsewhere |
+| `feed` | universal posts plus its own top posts by relevance (score >= 0.65 of 2, at most 12 posts / 6,000 characters, best first); urgent ones (>= 1.55) pushed to its inbox | any moderated post (`list --as P3 --all`, `show`) | personal and quiet, and urgent news arrives mid-build; costs a classifier call per post and competitor, and relevance follows current work, so it can reinforce a rut |
+| `broadcast` | every moderated post (the oldest shortened past 30) | everything | nothing is missed, but prompts grow with the board and every competitor is pulled toward the popular path |
+
+**Feed** (`feed.py`): when moderation shares or rewrites a post, it is scored 0-2 for every
+competitor but its author against that competitor's current context: the newest part of its
+notebook, the files its branch changes, its last submission's opening and its last verdict and
+nudges. The classifier is the `decisions` role (`COMPETE_DECISIONS`, default
+`http://127.0.0.1:8100/decisions/v1/systemone`; calibrated probabilities over irrelevant / useful /
+urgent, score = p(useful) + 2 p(urgent)), falling back to a cheap gateway model (`COMPETE_FEED_MODEL`,
+default `role:fast`, asked for `{"relevance": n}` as JSON, thinking off, X-App `compete-feed`); a
+source that fails is skipped for 2 minutes. Unscored posts are scored when the competitor's next
+build starts; with no score at all (both down) its feed is every post, so an outage never hides
+the board. Measured 2026-12-10: `role:fast` (Qwen4-35B) answered in ~90 ms; `decisions` was down
+(its machines were busy with the competition itself), so the fallback did the scoring.
+
+Urgent push: competitors run headless, so nothing is injected into a live run. An urgent post goes
+to `inbox/<label>.jsonl` and is delivered once, whichever comes first: `compete.py selfcheck`
+prints it before every self-check, `board.py inbox --as P3` (the prompt says to run it before each
+self-check and before finishing), or the next build's prompt. A judge's confirmed use of any
+moderated post counts in feed and broadcast modes (nothing was closed). Party shows "Feed: N posts,
+M urgent" on each competitor's page and, on a post, who it was routed to with the scores.
+
+The design follows a personalised-feed experiment for agent teams (a fast classifier scoring each
+post's relevance to each agent's task, drop below 0.65, push above 1.55), which reported the same
+result as broadcasting with 27% less time, 33% fewer tokens and 91% fewer notifications. It is
+not measured here yet. The runner reads `board_mode` for each build's prompt, but only a runner
+started after 2026-12-10 knows it.
+
 ## Robustness
 
 - A competitor whose run ends in an error (an API error, a reply over the output cap) is
@@ -344,6 +389,9 @@ prompts and replaying them as speculative drafts: 2x on the bench, nothing for r
   `harness.log` exists. To re-run one competitor's build, delete its `harness.log`.
 - `max_rounds` and `target` are re-read every round. Edit `competition.yaml` with a YAML
   library, never sed: a wrapped value breaks the file and the runner with it.
+- Prompts reach `claude -p` on stdin, not as an argument: Linux refuses any one argument over
+  128 KiB, and on 2026-12-11 a 10-competitor competition's judge prompt (131,126 bytes) killed
+  the runner with "Argument list too long".
 
 ## Memory
 
@@ -384,9 +432,36 @@ hard-link files the device already has by content hash): that competition's buil
 all but 37-330 MB of 46 GB and were copied whole, twice over for the hard links, at 16 MB/s.
 
 Not worth it (measured 2026-12-08): a numeric or cheaper judge (judging a batch took 1-12
-minutes; on numeric rubrics the judge reads metrics.json quickly), fewer judged passes (they
-are the noise floor), and a cap on self-checks (1-2 per competitor per round; the priority
-above makes them harmless to the judged queue).
+minutes; on numeric rubrics the judge reads metrics.json quickly) and fewer judged passes (they
+are the noise floor).
+
+### Measure less (2026-12-10, `reuse.py`)
+
+With 10 competitors on one device (a 20-minute judged run, a 3-hour build limit), judged runs
+alone kept it busy and self-checks waited up to 15 hours. What the runner does about it:
+
+- **Identical entries are not measured twice.** A measurement's key is the git tree of what the
+  harness reads (`measure_paths`, default the whole worktree, uncommitted changes included) plus
+  the harness itself (its command and the tree of `harness_paths` in the main checkout). A judged
+  run reuses an earlier judged measurement with the same key (any competitor, any round, exit 0);
+  a self-check reuses any. The evidence is copied with the source's label, branch and worktree
+  rewritten to the new entry's, and judged as usual; only events.jsonl (`reused`) names the source.
+  In the GLM competition 6 of 77 judged entries were exact repeats. `reuse: false` turns it off.
+- **Self-checks go through `compete.py selfcheck <project> <slug>`**, the line the prompt gives
+  instead of the raw harness. It refuses once the build has ended, prints the competitor's urgent
+  inbox (feed mode), answers an identical entry from the earlier measurement, refuses a run over
+  `selfchecks_per_build` (reused answers do not count), and runs the harness in its own process
+  group, registered in `.selfchecks/`. Direct harness runs in agent.log are logged (`raw_selfcheck`).
+- **A self-check never outlives its build.** The runner stops every registered self-check when
+  the build hands in (`selfcheck_stopped`), and the command stops its harness if the build ends
+  while it waits. Before this, 14 of the GLM competition's 26 self-checks ran hours after their
+  build was judged, each holding the device ~13 minutes for nobody: competitors had started them
+  in the background, beyond the run's process group. A harness that queues for a device should
+  also refuse a self-check whose round folder already has submission.md (the GLM harness does).
+- **A cap on self-checks** is worth it after all when judged runs saturate the device: the
+  priority rule keeps self-checks out of the judged queue, but then they starve, so competitors
+  submit 1-line flag tweaks as judged entries instead (41 of 87 GLM builds were handed in under
+  10 minutes after they started). One self-check a build plus reuse keeps them useful.
 
 ## Competitor kinds
 

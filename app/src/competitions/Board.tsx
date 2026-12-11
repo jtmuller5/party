@@ -265,6 +265,17 @@ export function PostSheet({post, models, onClose}: {post: Post | null; models: R
                     </Text>
                   </View>
                 ))}
+                {!!p.routed?.length && heading(`Routed to ${p.routed.length}`)}
+                {(p.routed ?? []).map(r => (
+                  <View key={`r-${r.label}`} style={{flexDirection: 'row', alignItems: 'center', paddingVertical: 4}}>
+                    <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 14, fontWeight: '600'}}>
+                      {who(r.label)}
+                    </Text>
+                    <Text numberOfLines={1} style={{flexShrink: 0, marginLeft: 8, color: r.urgent ? t.warn : t.muted, fontSize: 12, fontWeight: '700'}}>
+                      {`${r.score.toFixed(2)}${r.urgent ? ' · urgent' : ''}`}
+                    </Text>
+                  </View>
+                ))}
                 {claimed.length > 0 && heading('Claimed, not confirmed')}
                 {claimed.map(u => (
                   <View key={`u-${u.by}`} style={{paddingVertical: 6}}>

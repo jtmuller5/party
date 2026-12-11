@@ -80,7 +80,15 @@ export type NewCompetition = {
   research_kind?: ModelChoice['kind'];
 };
 
-export type Settings = {timeout_min?: number; target?: number; max_rounds?: number; best_ball?: boolean; rolling?: boolean};
+export type Settings = {
+  timeout_min?: number;
+  target?: number;
+  max_rounds?: number;
+  best_ball?: boolean;
+  rolling?: boolean;
+  board_mode?: 'categories' | 'feed' | 'broadcast';
+  selfchecks_per_build?: number;
+};
 export type CompetitorConfig = {model?: string; lean?: boolean; context?: number; max_output?: number; benched?: boolean};
 
 export type Axis = {score?: number; weight?: number; why?: string};
@@ -216,6 +224,9 @@ export type Post = {
    * an approach label that came from the work. `filed`: the judge has filed it (older posts not). */
   category?: string;
   filed?: boolean;
+  /** Feed mode: the competitors the feed routed it to (relevance 0-2, 0.65 and up), best first;
+   * `urgent` (1.55 and up) also went to that competitor's inbox. */
+  routed?: {label: string; score: number; urgent: boolean}[];
 };
 
 /** A board category: its one-line description, its moderated posts and how often others used them. */
@@ -230,7 +241,17 @@ export type Board = {
   owner: string;
   categories?: BoardCategory[];
   picks?: Record<string, CategoryPick>;
+  /** How competitors read the board: by one category a build, a personal feed, or everything. */
+  mode?: 'categories' | 'feed' | 'broadcast';
+  /** Feed mode: posts in each competitor's feed, and how many of them were urgent. */
+  feed?: Record<string, {posts: number; urgent: number}>;
 };
+
+/** "Feed: 7 posts, 1 urgent", or null without a feed for this competitor. */
+export function feedText(f: {posts: number; urgent: number} | undefined | null): string | null {
+  if (!f) return null;
+  return `Feed: ${f.posts} ${f.posts === 1 ? 'post' : 'posts'}, ${f.urgent} urgent`;
+}
 
 /** "universal + vllm", or "universal only". */
 export function pickText(p: CategoryPick | undefined | null): string | null {

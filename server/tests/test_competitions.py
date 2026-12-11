@@ -405,7 +405,7 @@ def test_a_board_that_is_not_there_is_empty(client, project, env):
     d.mkdir()
     (d / "competition.yaml").write_text("title: Bare\nroster:\n  - {label: P1, model: opus}\n")
     assert client.get(f"/projects/{project['id']}/competitions/bare/board").json() == {
-        "posts": [], "contribution": {"P1": 0}, "picks": {},
+        "posts": [], "contribution": {"P1": 0}, "picks": {}, "mode": "categories", "feed": {},
         "categories": [{"name": "universal", "description": "the task, the measurement, the harness, the rubric or "
                         "the environment: useful to any approach", "posts": 0, "uses": 0}]}
 
@@ -1246,3 +1246,38 @@ def test_an_axis_scored_with_no_weight_is_flagged(client, project, env):
     b["entries"][0]["axes"]["Taste"] = {"score": 9, "weight": 0, "why": "a name the rubric does not have"}
     (d / "leaderboard.json").write_text(json.dumps(b))
     assert client.get(f"/projects/{pid}/competitions/sample").json()["unweighted_axes"] == ["Taste"]
+
+
+def test_the_board_shows_who_the_feed_routed_each_post_to(env):
+    c = _board_client(env)
+    p = _board_project(c, env)
+    d = _with_sample(env)
+    b = c.get(f"/projects/{p['id']}/competitions/sample/board").json()
+    assert b["mode"] == "categories" and b["feed"] == {} and all(x["routed"] == [] for x in b["posts"])
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    (d / "competition.yaml").write_text(_yaml.safe_dump(dict(spec, board_mode="feed")))
+    rows = [{"post": "a1a1a1", "label": "P2", "score": 1.9}, {"post": "a1a1a1", "label": "P3", "score": 0.3},
+            {"post": "b2b2b2", "label": "P2", "score": 0.4}, {"post": "b2b2b2", "label": "P2", "score": 1.1},   # newest wins
+            {"post": "a1a1a1", "label": "P3", "score": 0.9}]
+    (d / "feed.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    b = c.get(f"/projects/{p['id']}/competitions/sample/board").json()
+    by = {x["id"]: x for x in b["posts"]}
+    assert b["mode"] == "feed"
+    assert by["a1a1a1"]["routed"] == [{"label": "P2", "score": 1.9, "urgent": True}, {"label": "P3", "score": 0.9, "urgent": False}]
+    assert by["b2b2b2"]["routed"] == [{"label": "P2", "score": 1.1, "urgent": False}]
+    assert b["feed"]["P2"] == {"posts": 2, "urgent": 1} and b["feed"]["P3"] == {"posts": 1, "urgent": 0}
+
+
+def test_settings_set_the_board_mode_and_the_selfcheck_cap(env):
+    c = _board_client(env)
+    p = _board_project(c, env)
+    d = _with_sample(env)
+    url = f"/projects/{p['id']}/competitions/sample"
+    r = c.patch(url, json={"board_mode": "feed", "selfchecks_per_build": 1}).json()
+    assert r["board_mode"] == "feed" and r["selfchecks_per_build"] == 1
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    assert spec["board_mode"] == "feed" and spec["selfchecks_per_build"] == 1
+    assert c.patch(url, json={"board_mode": "everything"}).status_code == 400
+    r = c.patch(url, json={"board_mode": "categories", "selfchecks_per_build": 0}).json()
+    spec = _yaml.safe_load((d / "competition.yaml").read_text())
+    assert "board_mode" not in spec and "selfchecks_per_build" not in spec and r["selfchecks_per_build"] is None

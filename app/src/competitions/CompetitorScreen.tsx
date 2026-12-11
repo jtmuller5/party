@@ -3,7 +3,7 @@ import {AppState, FlatList, Platform, Pressable, RefreshControl, ScrollView, Tex
 import {MessageSquarePlus, Settings as SettingsIcon} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
-import {CompetitorRound, JudgeProgress, Step, competitionsApi, fmtScore, isLive, pickText, pulse, seconds, stateText} from '../api/competitions';
+import {CompetitorRound, JudgeProgress, Step, competitionsApi, feedText, fmtScore, isLive, pickText, pulse, seconds, stateText} from '../api/competitions';
 import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
@@ -340,6 +340,12 @@ export default function CompetitorScreen({
       {!judge && !!pickText(board.board?.picks?.[label]) && (
         <Text numberOfLines={2} style={{color: t.muted, fontSize: 13, marginTop: 12}}>
           {`Findings board: ${pickText(board.board?.picks?.[label])} (round ${board.board!.picks![label].round})`}
+        </Text>
+      )}
+      {/* Feed mode: how many posts the feed routed to it, and how many were urgent. */}
+      {!judge && !!feedText(board.board?.feed?.[label]) && (
+        <Text numberOfLines={1} style={{color: t.muted, fontSize: 13, marginTop: 12}}>
+          {feedText(board.board?.feed?.[label])}
         </Text>
       )}
       {/* Its private lab notebook (kept across rounds), closed by default. */}

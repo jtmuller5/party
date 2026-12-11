@@ -6,6 +6,7 @@
     compete.py status <project> <slug>
     compete.py stop   <project> <slug>
     compete.py archive <project> <slug>   # archive every judged round's traces (see traces.py)
+    compete.py selfcheck <project> <slug> # a competitor's own harness run, inside its build (see reuse.py)
 
 The folder format is the contract Party reads; it is described in SKILL.md.
 """
@@ -31,6 +32,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import board as board_mod  # noqa: E402
 from board import Board  # noqa: E402
 import traces  # noqa: E402
+import reuse  # noqa: E402
+import feed as feed_mod  # noqa: E402
 
 CONTRIBUTION = "Contribution"
 
@@ -202,6 +205,24 @@ def _stop(p):
             continue
 
 
+ARG_MAX_ONE = 100_000   # Linux refuses any single argument over 128 KiB (MAX_ARG_STRLEN) with E2BIG
+
+
+def prompt_to_stdin(argv):
+    """`claude -p <prompt>` -> (`claude -p`, a file holding the prompt for its stdin). A judge prompt in a
+    10-competitor competition reached 131,126 bytes on 2026-12-11 and the runner died on E2BIG; claude
+    reads the prompt from stdin when -p has none. Other commands are left alone: (argv, None)."""
+    if not argv or os.path.basename(str(argv[0])) != "claude" or "-p" not in argv:
+        return argv, None
+    i = argv.index("-p")
+    if i + 1 >= len(argv) or str(argv[i + 1]).startswith("--"):
+        return argv, None
+    f = tempfile.TemporaryFile("w+")
+    f.write(argv[i + 1])
+    f.seek(0)
+    return argv[:i + 1] + argv[i + 2:], f
+
+
 def run_agent(argv, env, cwd, log, timeout, append=False, bail=None):
     """Run one claude -p, streaming its output to `log` as it goes.
 
@@ -213,8 +234,9 @@ def run_agent(argv, env, cwd, log, timeout, append=False, bail=None):
     timed out, whether it was bailed)."""
     result, session, error, timed_out, bailed = "", None, False, False, False
     start = log.stat().st_size if append and log.exists() else 0
-    with open(log, "a" if append else "w") as f:
-        p = subprocess.Popen(argv, env=env, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, text=True,
+    argv, prompt_in = prompt_to_stdin(argv)
+    with open(log, "a" if append else "w") as f, (prompt_in or open(os.devnull)) as stdin:
+        p = subprocess.Popen(argv, env=env, cwd=cwd, stdout=f, stderr=subprocess.STDOUT, stdin=stdin, text=True,
                              start_new_session=True)
         deadline = time.time() + timeout
         while True:
@@ -354,7 +376,8 @@ def feedback(c, to):
 # Claude Code's sandbox, so the runner also audits every tool call for those paths (`peeked`).
 
 PRIVATE = {"rounds", "notes", "shared", "board.jsonl", "credits.jsonl", "events.jsonl", "leaderboard.json",
-           "feedback.jsonl", "competition.yaml", "runner.pid", "STOP", "research_assignments.json"}
+           "feedback.jsonl", "competition.yaml", "runner.pid", "STOP", "research_assignments.json",
+           "measured.jsonl", "feed.jsonl", "inbox"}
 NOTES_MAX_LINES = 300
 
 
@@ -397,7 +420,8 @@ def ensure_private(c):
     """notes/ and shared/ stay out of git, like rounds/ (competitions made before they existed)."""
     gi = c.dir / ".gitignore"
     have = gi.read_text().splitlines() if gi.exists() else []
-    add = [x for x in ("notes/", "shared/", ".shared*") if x not in have]
+    add = [x for x in ("notes/", "shared/", ".shared*", "inbox/", "feed.jsonl", "measured.jsonl", ".measured.lock")
+           if x not in have]
     if add:
         gi.write_text("\n".join(have + add) + "\n")
 
@@ -409,12 +433,13 @@ def rival_denies(c, s, label):
     d = f"/{c.dir}"
     paths = [f"{d}/rounds/batches/**", f"{d}/rounds/*/judge-*/**"]
     paths += [f"{d}/{n}" for n in ("board.jsonl", "credits.jsonl", "events.jsonl", "leaderboard.json",
-                                   "feedback.jsonl", "competition.yaml", "research_assignments.json")]
+                                   "feedback.jsonl", "competition.yaml", "research_assignments.json",
+                                   "measured.jsonl", "feed.jsonl")]
     for w in s.get("roster", []):
         other = w["label"]
         if other == label:
             continue
-        paths += [f"{d}/rounds/*/{other}/**", f"{d}/notes/{other}.md", f"/{c.worktree(other)}/**"]
+        paths += [f"{d}/rounds/*/{other}/**", f"{d}/notes/{other}.md", f"{d}/inbox/{other}.jsonl", f"/{c.worktree(other)}/**"]
     return [f"{tool}({x})" for x in paths for tool in ("Read", "Edit")]
 
 
@@ -427,7 +452,7 @@ def peeks(c, s, label, log):
     base = _re.escape(f"competitions/{c.slug}/")
     alts = "|".join(_re.escape(x) for x in rivals)
     pat = _re.compile(base + rf"(?:rounds/(?:\d+|batches)/(?:{alts})\b|rounds/batches/|notes/(?:{alts})\.md|"
-                      rf"(?:board|credits|events|feedback)\.jsonl|leaderboard\.json)"
+                      rf"inbox/(?:{alts})\.jsonl|(?:board|credits|events|feedback|measured|feed)\.jsonl|leaderboard\.json)"
                       + "|" + "|".join(_re.escape(str(c.worktree(x))) + r"\b" for x in rivals)
                       + "|" + "|".join(_re.escape(c.branch(x)) + r"\b" for x in rivals))
     hits = []
@@ -456,6 +481,117 @@ def last_submission(c, label, rnd):
     return None, ""
 
 
+def inbox_text(c, label, rnd):
+    """Urgent posts waiting in `label`'s inbox (feed mode), rendered and marked delivered; '' otherwise."""
+    bd = Board(c.dir)
+    if bd.mode() != "feed":
+        return ""
+    posts = {p["id"]: p for p in bd.posts() if p["status"] in ("visible", "rewritten")}
+    return feed_mod.deliver_inbox(bd, label, posts, rnd)
+
+
+BOARD_RULES = (
+    "\n## Findings board\nEvery competitor and the judge share this board. Post what you LEARN "
+    "about the problem, never your solution: facts about the data, the harness or the "
+    "rubric (`finding`), and things you tried that failed and why (`dead_end`). No code, "
+    "no description of your own approach: the judge removes or rewrites posts that give a "
+    "solution away. The others see your posts from the next round. If a post here helps "
+    "you, say so: the judge confirms it against your diff (and spots uses you don't claim), "
+    f"and confirmed uses of a competitor's posts by others score its {CONTRIBUTION} axis. "
+    "Read the board only through the list below or the `list` command: reading board.jsonl "
+    "directly for posts not yet shared is against the rules. Up to 5 posts a round.\n\n"
+    "Give every post a category: `universal` for a fact about the task itself, the measurement, "
+    "the harness, the rubric or the environment (useful to any approach); otherwise a short label "
+    "for the approach it concerns, an existing one if it fits (the judge confirms or corrects it).\n\n")
+
+
+def board_section(c, s, label, rnd):
+    """(the FIRST instruction, the board section) of a competitor's prompt, by board_mode:
+    categories (one approach category a build), feed (universal + the posts scored relevant to this
+    competitor, urgent ones pushed) or broadcast (every moderated post)."""
+    bd = Board(c.dir)
+    cli = f"python3 {pathlib.Path(__file__).resolve().parent / 'board.py'} {c.dir}"
+    mode = feed_mod.mode(s)
+    # Rolling, rounds are per competitor: a build sees every post moderated before it starts.
+    moderated = ([p for p in bd.posts() if p["status"] in ("visible", "rewritten")] if s.get("rolling")
+                 else bd.visible_before(rnd))
+    credits = bd.credits()
+    cmds = (f"    {cli} post --as {label} --kind finding --category universal \"...\"\n"
+            f"    {cli} post --as {label} --kind dead_end --category <approach> \"...\"\n"
+            f"    {cli} used --as {label} <post id> \"how it helped\"\n\n")
+
+    def shown(posts):
+        short = bd.compact(posts, credits)
+        text = bd.render(posts, credits, short=short)
+        if short:
+            text += (f"\n\n{len(short)} older posts (not used or liked) are shortened to their first 160 characters; "
+                     f"`{cli} show <post id>` prints one in full.")
+        return text
+
+    if mode == "broadcast":
+        seen = shown(moderated)
+        return ("\nFIRST, before anything else: read your lab notebook (below).",
+                BOARD_RULES + cmds + (f"Every post so far:\n{seen}" if seen else "No posts yet."))
+    if mode == "feed":
+        try:
+            feed_mod.score_posts(c, s, moderated, [label], rnd=rnd)   # anything not yet scored for it
+        except Exception as e:  # noqa: BLE001
+            c.event(rnd, "error", "feed", f"scoring for {label} failed: {e!r}")
+        uni, mine, sc = feed_mod.feed_for(c, label, moderated)
+        urgent = inbox_text(c, label, rnd)
+        lines = [BOARD_RULES + cmds,
+                 (f"Universal posts so far:\n{shown(uni)}" if uni else "No universal posts yet."),
+                 f"\nYour feed: the {len(mine)} other posts most relevant to your current work"
+                 + (", picked for you by relevance to your notebook, diff and verdict:" if sc else
+                    " (not scored yet: every other post):")]
+        lines += [bd.render([p], credits) + (f"  [relevance {sc[p['id']]:.2f}/2]" if p["id"] in sc else "") for p in mine]
+        if not mine:
+            lines.append("(nothing above the relevance threshold for you yet)")
+        lines.append(f"\nThe rest of the board is a recommendation away, not closed: `{cli} list --as {label} --all` "
+                     f"or `{cli} show <post id>`. `{cli} feed --as {label}` shows your feed as it is now.\n"
+                     f"URGENT posts for you arrive in your inbox while you work: run `{cli} inbox --as {label}` before "
+                     "each self-check and before you finish (the self-check command prints it too).")
+        if urgent:
+            lines.append("\n" + urgent)
+        return ("\nFIRST, before anything else: read your lab notebook (below), your last submission and verdict.",
+                "\n".join(lines))
+    readable = [p for p in moderated if board_mod.category_of(p) == board_mod.UNIVERSAL]   # the rest: by choice
+    seen = shown(readable)
+    cats = [r for r in bd.summary(credits) if r["name"] != board_mod.UNIVERSAL]
+    text = BOARD_RULES + cmds + (f"Universal posts so far:\n{seen}" if seen else "No universal posts yet.")
+    table = "\n".join(f"- {r['name']}: {r['description'] or '(no description yet)'} "
+                      f"({r['posts']} posts, used {r['uses']} times)" for r in cats)
+    choose = ("\nFIRST, before anything else: read your lab notebook (below), your last submission and "
+              "verdict, then choose ONE approach category of the findings board to read this build, or "
+              "none. Universal posts are always yours (they are in this prompt); the posts of the category "
+              "you choose are not, and the others stay closed to you this build. You can pick another next "
+              "build.\n\n" + table + "\n\n"
+              f"    {cli} choose --as {label} <category>     (or: choose --as {label} none)\n"
+              f"    {cli} list --as {label}                  (universal + your category)\n") if cats else \
+             ("\nFIRST, before anything else: read your lab notebook (below). The findings board has no "
+              "approach categories yet, only universal posts, which are in this prompt.")
+    return choose, text
+
+
+def harness_section(c, s, label, out, harness):
+    """How a competitor runs the harness itself: through `compete.py selfcheck`, which reuses an identical
+    measurement, applies selfchecks_per_build, delivers the urgent inbox and stops with the build."""
+    cmd = f"python3 {pathlib.Path(__file__).resolve()} selfcheck {c.project} {c.slug}"
+    cap = s.get("selfchecks_per_build")
+    text = (f"\n## Harness\nThe judges see exactly what the harness produces. Run it yourself (it runs "
+            f"`{harness}`, writing to {out / 'selfcheck'}, then selfcheck-2 and so on), look at every output "
+            f"(open the images), and fix what you see:\n\n    {cmd}\n\n"
+            "Run the harness only through this command: direct runs are logged and checked. An entry identical to "
+            "one already measured in this competition (the same files the harness reads) is answered from that "
+            "measurement at once. A self-check still queued or running when your build ends is stopped.")
+    if cap is not None:
+        n = int(cap)
+        text += (f" You have {n} self-check{'s' if n != 1 else ''} this build (answers from an earlier identical "
+                 "measurement do not count); a further one is refused. The device is shared and judged runs go first, "
+                 "so spend it on the entry you mean to submit.")
+    return text + "\n\nDo not edit the harness or anything the brief says is fixed."
+
+
 def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
     who = who or {}
     b = c.board()
@@ -476,9 +612,7 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
         f"{s['target']}/10 with no disqualification.",
         "\n## Brief\n" + (c.dir / "brief.md").read_text(),
         "\n## Rubric\n" + (c.dir / "rubric.md").read_text(),
-        f"\n## Harness\nThe judges see exactly what this produces. Run it yourself, look at "
-        f"every output (open the images), and fix what you see:\n\n    {harness}\n\n"
-        "Do not edit the harness or anything the brief says is fixed.",
+        harness_section(c, s, label, out, harness),
     ]
     notes = notes_path(c, label)
     parts.append(
@@ -500,47 +634,8 @@ def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
         parts.append("\n## The rest of the board\n" + "\n".join(others))
     if bb:
         parts.append(best_ball_note(bb, label))
-    bd = Board(c.dir)
-    cli = f"python3 {pathlib.Path(__file__).resolve().parent / 'board.py'} {c.dir}"
-    # Rolling, rounds are per competitor: a build sees every post moderated before it starts.
-    readable = ([p for p in bd.posts() if p["status"] in ("visible", "rewritten")] if s.get("rolling")
-                else bd.visible_before(rnd))
-    readable = [p for p in readable if board_mod.category_of(p) == board_mod.UNIVERSAL]   # the rest: by choice
-    credits = bd.credits()
-    short = bd.compact(readable, credits)
-    seen = bd.render(readable, credits, short=short)
-    if short:
-        seen += (f"\n\n{len(short)} older posts (not used or liked) are shortened to their first 160 characters; "
-                 f"`{cli} show <post id>` prints one in full.")
-    cats = [r for r in bd.summary(credits) if r["name"] != board_mod.UNIVERSAL]
-    parts.append(
-        "\n## Findings board\nEvery competitor and the judge share this board. Post what you LEARN "
-        "about the problem, never your solution: facts about the data, the harness or the "
-        "rubric (`finding`), and things you tried that failed and why (`dead_end`). No code, "
-        "no description of your own approach: the judge removes or rewrites posts that give a "
-        "solution away. The others see your posts from the next round. If a post here helps "
-        "you, say so: the judge confirms it against your diff (and spots uses you don't claim), "
-        f"and confirmed uses of a competitor's posts by others score its {CONTRIBUTION} axis. "
-        "Read the board only through the list below or the `list` command: reading board.jsonl "
-        "directly for posts not yet shared is against the rules. Up to 5 posts a round.\n\n"
-        "Give every post a category: `universal` for a fact about the task itself, the measurement, "
-        "the harness, the rubric or the environment (useful to any approach); otherwise a short label "
-        "for the approach it concerns, an existing one if it fits (the judge confirms or corrects it).\n\n"
-        f"    {cli} post --as {label} --kind finding --category universal \"...\"\n"
-        f"    {cli} post --as {label} --kind dead_end --category <approach> \"...\"\n"
-        f"    {cli} used --as {label} <post id> \"how it helped\"\n\n"
-        + (f"Universal posts so far:\n{seen}" if seen else "No universal posts yet."))
-    table = "\n".join(f"- {r['name']}: {r['description'] or '(no description yet)'} "
-                      f"({r['posts']} posts, used {r['uses']} times)" for r in cats)
-    choose = ("\nFIRST, before anything else: read your lab notebook (below), your last submission and "
-              "verdict, then choose ONE approach category of the findings board to read this build, or "
-              "none. Universal posts are always yours (they are in this prompt); the posts of the category "
-              "you choose are not, and the others stay closed to you this build. You can pick another next "
-              "build.\n\n" + table + "\n\n"
-              f"    {cli} choose --as {label} <category>     (or: choose --as {label} none)\n"
-              f"    {cli} list --as {label}                  (universal + your category)\n") if cats else \
-             ("\nFIRST, before anything else: read your lab notebook (below). The findings board has no "
-              "approach categories yet, only universal posts, which are in this prompt.")
+    choose, board_text = board_section(c, s, label, rnd)
+    parts.append(board_text)
     parts[1] = choose
     notes = feedback(c, ("all", label))
     if notes:
@@ -898,6 +993,9 @@ def build_entry(c, s, rnd, i, who, bb, timeout):
     if seen:
         (out / "peeks.json").write_text(json.dumps(seen, indent=1))
         c.event(rnd, "peeked", label, f"{len(seen)} tool calls named rivals' or private files: " + "; ".join(seen[:3]))
+    raw_runs = reuse.raw_harness_calls(s, out / "agent.log")
+    if raw_runs:
+        c.event(rnd, "raw_selfcheck", label, f"{len(raw_runs)} harness runs bypassed `compete.py selfcheck`: {raw_runs[0][:120]}")
     traces.finish_record(rec, out, out / "agent.log",
                          "bailed" if bailed else "timed_out" if timed_out else "error" if error else "finished",
                          resumes, session)
@@ -909,18 +1007,41 @@ def build_entry(c, s, rnd, i, who, bb, timeout):
     if bailed and not res:
         res = "(the build was stopped before a final reply: judge the branch as it stands)"
     (out / "submission.md").write_text(res or "(no submission: the agent produced no final reply)")
+    left_over = reuse.stop_selfchecks(out)   # the build is over: a self-check now would measure for nobody
+    if left_over:
+        c.event(rnd, "selfcheck_stopped", label, f"{left_over} self-check(s) still queued or running at the end of the build: stopped")
     sha = git(wt, "rev-parse", "--short", "HEAD")
     (out / "diff.patch").write_text(git(wt, "diff", f"{s.get('base', 'main')}...HEAD"))
     c.event(rnd, "submitted", label, f"{sha}" + (" (no new commits)" if git(wt, "rev-parse", "HEAD") == before else ""))
     port = 18700 + rnd * 10 + i
     cmd = s["harness"].format(worktree=wt, out=out / "evidence", port=port)
+    entry = {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
+             "branch": c.branch(label), "sha": sha, "category_rule": True}
+    try:
+        k = reuse.key(c, s, wt) if s.get("reuse", True) else None
+    except Exception as e:  # noqa: BLE001 -- no reuse, never a failed build
+        k = None
+        c.event(rnd, "error", "compete", f"{label}: no measurement key ({e!r}); measuring")
+    src = reuse.find(c, k, judged=True)
+    if src:   # an identical entry was measured: copy its evidence, still judge it
+        reuse.copy_evidence(c, src["path"], out / "evidence", src["label"], label)
+        old = src["path"].parent / "harness.log"
+        body = old.read_text(errors="replace").split("\n", 2)[2] if old.exists() else ""
+        (out / "harness.log").write_text(
+            f"$ {cmd}\nexit 0\n(an identical entry, with the same files the harness reads and the same harness, was measured "
+            f"earlier in this competition: its result is used here and nothing was measured again)\n"
+            + reuse.rewrite_log(c, body, src["label"], label))
+        c.event(rnd, "reused", label, f"identical to {src['label']} round {src['round']}: {src['dir']} copied, harness not run")
+        c.event(rnd, "harness", label, "exit 0 (reused)")
+        return dict(entry, harness_ok=True, reused=src["label"])
     wait_for_memory(c, rnd, label, "its harness",
                     s.get("min_free_gb"))
     h = run_harness(cmd, c.project, lock=s.get("harness_lock", True), label=label)
     (out / "harness.log").write_text(f"$ {cmd}\nexit {h.returncode}\n{h.stdout}\n{h.stderr}")
     c.event(rnd, "harness", label, f"exit {h.returncode}")
-    return {"label": label, "model": who["model"], "kind": who["kind"], "dir": str(out),
-            "branch": c.branch(label), "sha": sha, "harness_ok": h.returncode == 0, "category_rule": True}
+    if h.returncode == 0:
+        reuse.record(c, k, "judged", label, rnd, out / "evidence", 0)
+    return dict(entry, harness_ok=h.returncode == 0)
 
 
 def run_judges(c, s, rnd, entries, jroot, reference=None, what=None):
@@ -958,6 +1079,8 @@ def score_entries(c, s, entries, verdicts, rnd, board):
     bd.moderate([d for v in verdicts for d in (v.get("moderation") or [])])
     bd.update_categories([x for v in verdicts for x in (v.get("categories") or []) if isinstance(x, dict)],
                          [x for v in verdicts for x in (v.get("merge") or []) if isinstance(x, dict)])
+    if feed_mod.mode(s) == "feed":   # shared (or rewritten) just now: route it to each competitor
+        feed_mod.score_posts(c, s, bd.posts(), [w["label"] for w in s.get("roster", []) if not w.get("benched")], rnd=rnd)
     done = {(x["post"], x["by"]) for x in bd.credits() if x["kind"] == "confirmed"}
     rounds_of = {e["label"]: e.get("round") or rnd for e in entries}
     ruled = {e["label"] for e in entries if e.get("category_rule")}   # built under the category rule
@@ -966,7 +1089,8 @@ def score_entries(c, s, entries, verdicts, rnd, board):
         for u in v.get("confirmed_uses") or []:
             key = (u.get("post"), u.get("by"))
             made, chose = bd.choice(key[1], rounds_of.get(key[1], rnd))
-            if (made or key[1] in ruled) and cat_of.get(key[0], board_mod.UNIVERSAL) not in (board_mod.UNIVERSAL, chose):
+            if (feed_mod.mode(s) == "categories" and (made or key[1] in ruled)
+                    and cat_of.get(key[0], board_mod.UNIVERSAL) not in (board_mod.UNIVERSAL, chose)):
                 continue   # a post it could not read this build: not a use
             if key not in done:
                 try:
@@ -1187,10 +1311,13 @@ def rescore(c, write=True):
 
 
 def main():
-    if len(sys.argv) != 4 or sys.argv[1] not in ("init", "run", "status", "stop", "archive", "rescore", "rescore-dry"):
+    if len(sys.argv) != 4 or sys.argv[1] not in ("init", "run", "status", "stop", "archive", "rescore", "rescore-dry",
+                                                  "selfcheck"):
         sys.exit(__doc__)
     c = Comp(sys.argv[2], sys.argv[3])
     op = sys.argv[1]
+    if op == "selfcheck":
+        sys.exit(reuse.selfcheck(sys.modules[__name__], c, deliver_inbox=lambda label, rnd: inbox_text(c, label, rnd)))
     if op == "init":
         c.dir.mkdir(parents=True, exist_ok=True)
         if not (c.dir / "competition.yaml").exists():
@@ -1198,7 +1325,8 @@ def main():
             (c.dir / "competition.yaml").write_text(yaml.safe_dump(dict(TEMPLATE, base=base), sort_keys=False))
         for f in ("brief.md", "rubric.md"):
             (c.dir / f).touch()
-        (c.dir / ".gitignore").write_text("rounds/\nnotes/\nshared/\n.shared*\nSTOP\n*.tmp\nrunner.pid\n.board.lock\n.feedback.lock\n")
+        (c.dir / ".gitignore").write_text("rounds/\nnotes/\nshared/\n.shared*\nSTOP\n*.tmp\nrunner.pid\n.board.lock\n.feedback.lock\n"
+                                          "inbox/\nfeed.jsonl\nmeasured.jsonl\n.measured.lock\n")
         print(c.dir)
     elif op == "run":
         cmd_run(c)
