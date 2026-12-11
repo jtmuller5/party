@@ -121,7 +121,9 @@ def human_round(folder: str, spec: dict, rnd: int) -> dict:
     al = aliases(folder, rnd)
     verdict = _json(os.path.join(rdir, "human_verdict.json"))
     awaiting = _json(os.path.join(rdir, "awaiting.json"))
-    waiting = (str(spec.get("status")) == "awaiting_judge" and comp._int(spec.get("round")) == rnd and not verdict)
+    # Waiting while the round has its awaiting.json and no verdict, whatever the status says (after
+    # a STOP or a reboot the verdict is still taken, and the runner started again).
+    waiting = bool(awaiting) and not verdict
     models = _models(folder, spec, rnd) if verdict else {}
     got = (verdict or {}).get("entries") or {}
     cards = []
@@ -325,26 +327,23 @@ def notify_once(app: Party) -> list[str]:
             aw = _json(os.path.join(_round_dir(folder, rnd), "awaiting.json"))
             if not aw or os.path.exists(os.path.join(_round_dir(folder, rnd), "human_verdict.json")):
                 continue
+            # Once per round, kept beside the round: Dismiss deletes the row, which must not bring it back.
+            marker = os.path.join(_round_dir(folder, rnd), "notified")
+            if os.path.exists(marker):
+                continue
             loop_id = f"competition:{p['id']}:{slug}:{rnd}"
             n = len(aw.get("entries") or [])
             with closing(loop_notify._db()) as conn:
-                if conn.execute("SELECT 1 FROM loop_notifications WHERE loop_id = ?", (loop_id,)).fetchone():
-                    continue
                 conn.execute(
                     "INSERT INTO loop_notifications (loop_id, loop_name, chat_id, kind, ok, title, body, created_at) "
                     "VALUES (?, ?, NULL, 'competition', 1, ?, ?, ?)",
                     (loop_id, str(spec.get("title") or slug), f"Round {rnd} ready to judge: {n} entries",
                      f"{spec.get('title') or slug}: open it to score each entry.", time.time()))
                 conn.commit()
+            with open(marker, "w", encoding="utf-8") as fh:
+                fh.write(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()) + "\n")
             with loop_notify._new:
                 loop_notify._new.notify_all()
             sent.append(loop_id)
     return sent
 
-
-def project_of(loop_id: str) -> Optional[str]:
-    """The project of a competition notification's loop_id ("competition:<project>:<slug>:<round>")."""
-    if loop_id.startswith("competition:"):
-        parts = loop_id.split(":")
-        return parts[1] if len(parts) >= 4 else None
-    return None

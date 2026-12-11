@@ -129,6 +129,9 @@ def test_one_notification_per_round(client, project, env):
     assert ch.notify_once(app) == []
     [n] = [x for x in client.get("/notifications").json() if x["loop_id"].startswith("competition:")]
     assert n["title"] == "Round 1 ready to judge: 3 entries" and n["project_id"] == project["id"]
+    # Dismissed in For you: it stays dismissed.
+    assert client.delete(f"/notifications/{n['id']}").status_code == 200
+    assert ch.notify_once(app) == []
 
 
 def test_rolling_is_refused_with_a_human_judge(client, project, env):

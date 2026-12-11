@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, AppState, Pressable, RefreshControl, ScrollView, Text, TextInput, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {toast} from '../components/Toast';
-import {CirclePlus, Download, EllipsisVertical, Hand, Play, Rocket, MessageSquare, Settings as SettingsIcon, UserMinus, UserPlus, Users, FileText, ListChecks, MessageSquarePlus, OctagonPause, Compass, Scale} from 'lucide-react-native';
+import {CirclePlus, Download, EllipsisVertical, Hand, Play, Rocket, MessageSquare, Settings as SettingsIcon, UserMinus, UserPlus, Users, FileText, ListChecks, MessageSquarePlus, OctagonPause, Compass} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {
@@ -263,7 +263,6 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
         actions={
           c ? (
             <>
-              {!!c.awaiting && <IconAction icon={Scale} label={`Judge round ${c.awaiting.round}`} onPress={() => openJudging(c.awaiting!.round)} />}
               <IconAction icon={MessageSquarePlus} label="Feedback" onPress={() => setWriting(true)} />
               <IconAction icon={EllipsisVertical} label="More" onPress={() => setMenu(true)} />
             </>
