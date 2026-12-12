@@ -36,7 +36,7 @@ from .state import Party, party
 router = APIRouter()
 
 SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
-STATUSES = ("setup", "ready", "running", "judging", "awaiting_judge", "done", "stopped", "failed")
+STATUSES = ("setup", "ready", "running", "judging", "awaiting_judge", "done", "stopped", "ended", "failed")
 EVENTS_KEPT = 100
 TEXT_MAX = 200_000
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
@@ -206,6 +206,8 @@ def _summary(slug: str, folder: str, spec: dict, board: Optional[dict]) -> dict:
         # A person judges it; `awaiting` while a round waits for their verdict.
         "human_judge": human_judged(spec),
         "awaiting": _awaiting(folder, spec),
+        # Ended by the owner (POST …/end): {at, reason, round}, while status is `ended`.
+        "ended": _yaml_safe(spec["ended"]) if status == "ended" and isinstance(spec.get("ended"), dict) else None,
     }
 
 

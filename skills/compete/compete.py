@@ -58,6 +58,8 @@ class Comp:
 
     def save(self, **changes):
         with LOCK:
+            if "status" in changes and self.ended():
+                changes["status"] = "ended"   # ended by the owner: final, whatever this runner was about to say
             s = self.spec()
             s.update(changes, updated=now())
             tmp = self.dir / "competition.yaml.tmp"
@@ -91,7 +93,12 @@ class Comp:
         tmp.replace(self.dir / "leaderboard.json")
 
     def stopped(self):
-        return (self.dir / "STOP").exists()
+        return (self.dir / "STOP").exists() or self.ended()
+
+    def ended(self):
+        """Ended by the owner (Party's End competition writes ENDED): final, like done, until
+        Keep going takes the marker away."""
+        return (self.dir / "ENDED").exists()
 
     # -- git -------------------------------------------------------------------
     def worktree(self, label):
@@ -377,7 +384,7 @@ def feedback(c, to):
 # Claude Code's sandbox, so the runner also audits every tool call for those paths (`peeked`).
 
 PRIVATE = {"rounds", "notes", "shared", "board.jsonl", "credits.jsonl", "events.jsonl", "leaderboard.json",
-           "feedback.jsonl", "competition.yaml", "runner.pid", "STOP", "research_assignments.json",
+           "feedback.jsonl", "competition.yaml", "runner.pid", "STOP", "ENDED", "research_assignments.json",
            "measured.jsonl", "feed.jsonl", "inbox"}
 NOTES_MAX_LINES = 300
 
@@ -1261,6 +1268,10 @@ def compete_round(c, s, rnd):
 
 def cmd_run(c):
     s = c.spec()
+    if c.ended():
+        # Never restart an ended competition (a reboot, a hand-started runner): Keep going clears ENDED first.
+        print(f"{c.slug} was ended by its owner: not running it (Keep going in Party starts it again)", flush=True)
+        return
     (c.dir / "STOP").unlink(missing_ok=True)
     try:
         human.check(s)
@@ -1405,7 +1416,7 @@ def main():
             (c.dir / "competition.yaml").write_text(yaml.safe_dump(dict(TEMPLATE, base=base), sort_keys=False))
         for f in ("brief.md", "rubric.md"):
             (c.dir / f).touch()
-        (c.dir / ".gitignore").write_text("rounds/\nnotes/\nshared/\n.shared*\nSTOP\n*.tmp\nrunner.pid\n.board.lock\n.feedback.lock\n"
+        (c.dir / ".gitignore").write_text("rounds/\nnotes/\nshared/\n.shared*\nSTOP\nENDED\n*.tmp\nrunner.pid\n.board.lock\n.feedback.lock\n"
                                           "inbox/\nfeed.jsonl\nmeasured.jsonl\n.measured.lock\n")
         print(c.dir)
     elif op == "run":

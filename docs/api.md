@@ -368,9 +368,19 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   as handled with the chat a tap away.
 - `POST /projects/{id}/competitions/{slug}/stop` → `{"stopping": true}`: touches `STOP`; the
   runner stops after the current round.
+- `POST /projects/{id}/competitions/{slug}/end` (optional `{"reason"}`) → `{"ended", "already",
+  "stopped": [pid], "scopes"}`: End competition, now. Writes `STOP` and `ENDED`
+  (`{at, reason, by, round}`), stops the runner (its `compete-<project>-<slug>-<time>.scope`
+  with `systemctl --user stop`, else its pid) and every process working in this competition's
+  worktrees or folder (exact paths: never another competition's), drops its "ready to judge"
+  rows from For you, sets `status: ended` with `ended: {at, reason, round}` and logs an `ended`
+  event. Builds in progress are not judged; the leaderboard is kept. Idempotent; works on a
+  stopped, done or failed one; 409 in setup. `ended` is final like `done`: Start and a
+  verdict answer 409, the runner will not run it, and nothing auto-starts it. Keep going
+  clears `ENDED` and resumes from the round it ended in. The summary carries `ended`.
 - `POST /projects/{id}/competitions/{slug}/add-round` → `{"max_rounds"}`: one more round (the
   runner reads `max_rounds` again every round).
-- Every control call below (start, stop, add-round, keep-going, roster, settings,
+- Every control call below (start, stop, end, add-round, keep-going, roster, settings,
   start-from) also returns `competition`: the full competition as `GET …/{slug}` reads it after
   the change, so the app can show it at once. `start` sets `status: running` (and clears
   `winner`) before it starts the runner, so a read in between never shows it finished.

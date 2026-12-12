@@ -291,7 +291,7 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
     with open(os.path.join(folder, "rubric.md"), "w", encoding="utf-8") as f:
         f.write(f"# Rubric (draft, to be finished during setup)\n\n## How to judge it\n\n{judge_by or '(not given)'}\n")
     with open(os.path.join(folder, ".gitignore"), "w", encoding="utf-8") as f:
-        f.write("rounds/\nSTOP\n*.tmp\nrunner.pid\n.board.lock\n.feedback.lock\n")
+        f.write("rounds/\nSTOP\nENDED\n*.tmp\nrunner.pid\n.board.lock\n.feedback.lock\n")
 
     chat_id = None
     try:
@@ -397,6 +397,8 @@ def start_runner(app: Party, project_id: str, slug: str) -> dict:
     status = str(spec.get("status") or "setup")
     if status == "setup":
         raise HTTPException(409, "it is still being set up: start it once its status is ready")
+    if ended(folder) is not None or status == "ended":
+        raise HTTPException(409, "it was ended: keep going to start it again")
     if status == "done" and comp._int(spec.get("round")) >= comp._int(spec.get("max_rounds")):
         raise HTTPException(409, "it is done: add a round first (or keep going)")
     if runner_pid(project_path, folder, slug):
@@ -451,6 +453,236 @@ def stop(project_id: str, slug: str, app: Party = Depends(party)):
     return {"stopping": True, "competition": fresh(app, project_id, slug)}
 
 
+# --- End: stop it now and mark it finished ------------------------------------------------------
+
+def ended(folder: str) -> Optional[dict]:
+    """The ENDED marker ({"at", "reason", "by"}), or None. Ended is final, like done: nothing
+    starts it again until Keep going clears it."""
+    path = os.path.join(folder, "ENDED")
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            got = json.load(f)
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _scope_of(pid: int) -> Optional[str]:
+    """The systemd scope a runner lives in (`compete-….scope`), from its cgroup."""
+    try:
+        with open(f"/proc/{pid}/cgroup", encoding="utf-8") as f:
+            for line in f:
+                name = line.strip().rsplit("/", 1)[-1]
+                if name.startswith("compete-") and name.endswith(".scope"):
+                    return name
+    except OSError:
+        pass
+    return None
+
+
+def _scopes(project_path: str, slug: str) -> list[str]:
+    """This competition's live runner scopes: `compete-<project>-<slug>-<time>.scope` exactly,
+    so another competition whose slug starts the same (foo, foo-bar) never matches."""
+    stem = scope_unit(project_path, slug).rsplit("-", 1)[0]
+    pat = re.compile(re.escape(stem) + r"-\d+\.scope$")
+    sc = shutil.which("systemctl")
+    if not sc or not _user_bus():
+        return []
+    try:
+        out = subprocess.run([sc, "--user", "list-units", "--type=scope", "--plain", "--no-legend", "compete-*"],
+                             capture_output=True, text=True, timeout=10, env=_systemctl_env()).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [w[0] for w in (line.split() for line in out.splitlines()) if w and pat.match(w[0])]
+
+
+def _systemctl_env() -> dict:
+    env = dict(os.environ)
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    return env
+
+
+def _stop_scope(unit: str) -> bool:
+    sc = shutil.which("systemctl")
+    if not sc:
+        return False
+    try:
+        return subprocess.run([sc, "--user", "stop", unit], capture_output=True, timeout=KILL_GRACE + 20,
+                              env=_systemctl_env()).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _ancestors() -> set[int]:
+    """This server and the processes above it: never signalled."""
+    out, pid = set(), os.getpid()
+    while pid > 1 and pid not in out:
+        out.add(pid)
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                pid = int(f.read().rsplit(")", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    return out
+
+
+def _inside(path: str, root: str) -> bool:
+    return path == root or path.startswith(root + "/")
+
+
+def competition_processes(project_path: str, folder: str, slug: str, labels) -> list[int]:
+    """Every process working for this competition and no other: the runner, the competitors'
+    builds and harness runs (their cwd, or an argument, is one of its worktrees), and judges
+    and self-checks working in its folder. Matched by exact paths, so `foo` never takes
+    `foo-bar`'s processes."""
+    roots = [os.path.realpath(worktree(project_path, slug, lab)) for lab in labels]
+    home = os.path.realpath(folder)
+    runner = runner_pid(project_path, folder, slug)
+    skip = _ancestors()
+    out = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit() or int(name) in skip:
+            continue
+        pid = int(name)
+        if pid == runner:
+            out.append(pid)
+            continue
+        try:
+            cwd = os.path.realpath(os.readlink(f"/proc/{name}/cwd"))
+        except OSError:
+            continue
+        argv = _cmdline(pid)
+        if any(_inside(cwd, r) for r in roots) or _inside(cwd, home):
+            out.append(pid)
+        elif any(a.startswith("/") and any(_inside(os.path.normpath(a), r) for r in roots) for a in argv):
+            out.append(pid)
+    return out
+
+
+def stop_all(pids: list[int]) -> None:
+    """SIGTERM every process (its group when it leads one, else it and its descendants), wait
+    once for all of them, then SIGKILL what is left."""
+    def signal_one(pid: int, sig) -> None:
+        try:
+            if os.getpgid(pid) == pid:
+                os.killpg(pid, sig)
+                return
+        except OSError:
+            pass
+        for p in _tree(pid):
+            try:
+                os.kill(p, sig)
+            except OSError:
+                pass
+    for pid in pids:
+        signal_one(pid, signal.SIGTERM)
+    deadline = time.time() + KILL_GRACE
+    while time.time() < deadline:
+        if all(not os.path.exists(f"/proc/{p}") or _zombie(p) for p in pids):
+            return
+        time.sleep(0.2)
+    for pid in pids:
+        if os.path.exists(f"/proc/{pid}") and not _zombie(pid):
+            signal_one(pid, signal.SIGKILL)
+
+
+def _drop_notifications(project_id: str, slug: str) -> int:
+    """Take the competition's "ready to judge" rows out of For you."""
+    try:
+        from .loops import loop_notify
+    except ImportError:
+        return 0
+    if loop_notify._db is None:
+        return 0
+    from contextlib import closing
+    with closing(loop_notify._db()) as conn:
+        n = conn.execute("DELETE FROM loop_notifications WHERE loop_id LIKE ? ESCAPE '\\'",
+                         ("competition:" + f"{project_id}:{slug}:".replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%",)).rowcount
+        conn.commit()
+    return n
+
+
+class EndIn(BaseModel):
+    reason: str = Field(default="ended by the owner", max_length=500)
+
+
+@router.post("/projects/{project_id}/competitions/{slug}/end")
+def end(project_id: str, slug: str, body: Optional[EndIn] = None, app: Party = Depends(party)):
+    """End the competition now and mark it finished (`status: ended`): every build in progress
+    is stopped and not judged, the runner is stopped, and the board and everything judged so
+    far are kept. Safe to call again, and on one that is already stopped or done. Keep going
+    starts it again (and clears ENDED)."""
+    project_path = comp._project_path(app, project_id)
+    folder = comp._folder(app, project_id, slug)
+    spec = comp._spec(folder)
+    if not spec:
+        raise HTTPException(409, "its competition.yaml does not read: fix it first")
+    if str(spec.get("status") or "setup") == "setup":
+        raise HTTPException(409, "it is still being set up: there is nothing to end")
+    reason = (body.reason if body else "").strip() or "ended by the owner"
+    was = ended(folder)
+    if was is not None and str(spec.get("status")) == "ended" and not runner_pid(project_path, folder, slug):
+        return {"ended": True, "already": True, "stopped": [], "competition": fresh(app, project_id, slug)}
+    at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    rnd = comp._int(spec.get("round"))
+    marker = os.path.join(folder, "ENDED")
+    if was is None:
+        tmp = marker + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"at": at, "reason": reason, "by": "owner", "round": rnd,
+                       "status_before": str(spec.get("status") or "")}, f)
+        os.replace(tmp, marker)
+    Path(folder, "STOP").touch()
+    # A BAIL for each build in progress (a runner that is still alive hands in and stops at
+    # once); taken away again below, so a later Keep going builds the round afresh.
+    labels = set(LABELS) | {str(r.get("label")) for r in (spec.get("roster") or []) if isinstance(r, dict) and r.get("label")}
+    events = comp._events(folder, keep=5000)
+    bails = []
+    for lab in sorted(labels):
+        if comp._state_of(events, rnd, lab)["state"] == "building":
+            out = Path(folder, "rounds", str(rnd), lab)
+            out.mkdir(parents=True, exist_ok=True)
+            if not (out / "BAIL").exists():
+                (out / "BAIL").write_text(at + "\n")
+                bails.append(out / "BAIL")
+    # The runner first (its scope takes its whole cgroup with it), then whatever is left.
+    runner = runner_pid(project_path, folder, slug)
+    scopes = set(_scopes(project_path, slug))
+    if runner and _scope_of(runner):
+        scopes.add(_scope_of(runner))
+    for unit in sorted(scopes):
+        _stop_scope(unit)
+    runner = runner_pid(project_path, folder, slug)
+    if runner:
+        stop_all([runner])
+    left = competition_processes(project_path, folder, slug, labels)
+    if left:
+        stop_all(left)
+    for b in bails:
+        try:
+            b.unlink()
+        except OSError:
+            pass
+    # A human-judged round's notification goes, and comes back once if it is resumed.
+    try:
+        os.unlink(os.path.join(folder, "rounds", str(rnd), "notified"))
+    except OSError:
+        pass
+    _drop_notifications(project_id, slug)
+    with _roster_lock(folder):
+        spec = comp._spec(folder)
+        spec["status"] = "ended"
+        spec["ended"] = {"at": (was or {}).get("at") or at, "reason": (was or {}).get("reason") or reason, "round": rnd}
+        _write_yaml(folder, spec)
+    if was is None:
+        _event(folder, rnd, "ended", "owner", reason)
+    stopped = sorted(set(left) | ({runner} if runner else set()))
+    return {"ended": True, "already": was is not None, "stopped": stopped, "scopes": sorted(scopes),
+            "competition": fresh(app, project_id, slug)}
+
+
 @router.post("/projects/{project_id}/competitions/{slug}/add-round")
 def add_round(project_id: str, slug: str, app: Party = Depends(party)):
     """One more round: `max_rounds` + 1 (the runner reads it again every round)."""
@@ -485,6 +717,14 @@ def keep_going(project_id: str, slug: str, body: KeepGoingIn, app: Party = Depen
     if runner_pid(project_path, folder, slug):
         raise HTTPException(409, "a runner is already running for this competition")
     n = max(1, min(10, int(body.rounds)))
+    # Ended is final until now: Keep going takes it back.
+    try:
+        os.unlink(os.path.join(folder, "ENDED"))
+    except OSError:
+        pass
+    spec.pop("ended", None)
+    if str(spec.get("status")) == "ended":
+        spec["status"] = "stopped"
     spec["max_rounds"] = max(comp._int(spec.get("max_rounds")), comp._int(spec.get("round"))) + n
     _write_yaml(folder, spec)
     got = start(project_id, slug, app)

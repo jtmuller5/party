@@ -4,7 +4,7 @@
  */
 import {call} from './client';
 
-export type CompetitionStatus = 'setup' | 'ready' | 'running' | 'judging' | 'awaiting_judge' | 'done' | 'stopped' | 'failed';
+export type CompetitionStatus = 'setup' | 'ready' | 'running' | 'judging' | 'awaiting_judge' | 'done' | 'stopped' | 'ended' | 'failed';
 
 /** One competition as the project page lists it. */
 export type CompetitionSummary = {
@@ -30,6 +30,8 @@ export type CompetitionSummary = {
   awaiting?: {round: number; since: string | null; entries: number} | null;
   /** The chat finishing its setup, while it is being set up. */
   setup_chat?: string | null;
+  /** Ended by you (End competition): when, why, and the round it ended in. */
+  ended?: {at?: string; reason?: string; round?: number} | null;
   /** Set on the list across projects (GET /competitions). */
   project_id?: string;
   project_name?: string;
@@ -441,6 +443,9 @@ export const competitionsApi = {
     call<{slug: string; setup_chat: string | null}>('POST', `/projects/${enc(projectId)}/competitions`, body),
   start: (projectId: string, slug: string) => call<{started: boolean; pid: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start`),
   stop: (projectId: string, slug: string) => call<{stopping: boolean; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/stop`),
+  /** Stop it now and mark it finished: builds in progress are stopped and not judged. */
+  end: (projectId: string, slug: string) =>
+    call<{ended: boolean; already: boolean; stopped: number[]; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/end`),
   addCompetitor: (projectId: string, slug: string, body: {model: string; lean?: boolean}) =>
     call<{label: string; joins: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/roster`, body),
   bench: (projectId: string, slug: string, label: string, benched: boolean) =>
@@ -566,7 +571,8 @@ export function evidenceUri(base: string, projectId: string, slug: string, path:
 export const isLive = (s: CompetitionStatus) => s === 'running' || s === 'judging' || s === 'awaiting_judge';
 
 /** "round 2/3 · running", or "setup · 3 rounds" before the first round. */
-export function statusLine(c: Pick<CompetitionSummary, 'status' | 'round' | 'max_rounds' | 'winner' | 'rolling' | 'judged'>): string {
+export function statusLine(c: Pick<CompetitionSummary, 'status' | 'round' | 'max_rounds' | 'winner' | 'rolling' | 'judged'> & {ended?: CompetitionSummary['ended']}): string {
+  if (c.status === 'ended') return endedLine(c);
   if (c.rolling && c.round > 0) {
     // Each competitor has its own round: say how far the slowest and the fastest are.
     const n = Object.values(c.judged ?? {});
@@ -583,6 +589,12 @@ export function statusLine(c: Pick<CompetitionSummary, 'status' | 'round' | 'max
   const round = c.max_rounds ? `round ${c.round}/${c.max_rounds}` : `round ${c.round}`;
   const won = c.status === 'done' && c.winner ? `${c.winner} won` : c.status === 'awaiting_judge' ? 'waiting for your scores' : c.status;
   return `${round} · ${won}`;
+}
+
+/** "Ended by you · round 1": an ended competition, in the subtitle and the Finished list. */
+export function endedLine(c: {round: number; ended?: CompetitionSummary['ended']}): string {
+  const r = c.ended?.round ?? c.round;
+  return r > 0 ? `Ended by you · round ${r}` : 'Ended by you';
 }
 
 /** 8.6 → "8.6", 9 → "9.0". */
@@ -713,6 +725,8 @@ export function eventSentence(e: CompetitionEvent, models: Record<string, string
       return `${me} hit an error and was restarted: ${text.replace(/^after an error:\s*/i, '')}`;
     case 'stopped':
       return 'The competition was stopped';
+    case 'ended':
+      return 'You ended the competition: builds in progress were stopped, everything judged is kept';
     case 'error':
       return label && label !== 'compete' ? `${label} hit a problem: ${text}` : `The competition hit a problem: ${text}`;
     default:

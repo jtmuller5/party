@@ -187,6 +187,8 @@ def submit_verdict(project_id: str, slug: str, rnd: int, body: VerdictIn, app: P
     spec = comp._spec(folder)
     if not comp.human_judged(spec):
         raise HTTPException(404, "this competition is judged by a model, not by you")
+    if str(spec.get("status")) == "ended":
+        raise HTTPException(409, "it was ended: keep going to judge this round")
     rdir = _round_dir(folder, rnd)
     al = aliases(folder, rnd)
     if not al or not os.path.isfile(os.path.join(rdir, "awaiting.json")):

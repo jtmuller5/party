@@ -569,6 +569,51 @@ test('the menu stops after this round and adds a round', async () => {
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
+test('end competition: asks first, ends it at once, and then reads as ended with keep going', async () => {
+  board = {...full, runner: {alive: true, pid: 5, stopping: false}};
+  const {Alert} = require('react-native');
+  const asked: any[] = [];
+  const spy = jest.spyOn(Alert, 'alert').mockImplementation((...a: any[]) => {
+    asked.push(a);
+    a[2][1].onPress();
+  });
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r, 'More');
+  const s = texts(r);
+  expect(s).toContain('Stop after this round');
+  expect(s).toContain('Finishes and judges the round in progress, then stops');
+  expect(s).toContain('Stops everything now; builds in progress are not judged');
+  await press(r, 'End competition');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  expect(asked[0][0]).toBe('End now?');
+  expect(asked[0][1]).toBe('Builds in progress are stopped and not judged; everything judged so far is kept.');
+  expect(asked[0][2][1].style).toBe('destructive');
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig/end', method: 'POST', body: undefined});
+  spy.mockRestore();
+  await ReactTestRenderer.act(async () => r.unmount());
+
+  // Ended: the subtitle says so, Keep going is offered, End is gone from the menu.
+  board = {...full, status: 'ended', round: 1, ended: {at: '2026-12-12T10:00:00Z', reason: 'ended by the owner', round: 1}, runner: {alive: false, pid: null, stopping: false}};
+  const e = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  const t2 = texts(e);
+  expect(t2).toContain('Ended by you · round 1');
+  expect(t2).toContain('Keep going');
+  expect(t2).not.toContain('Start');
+  await press(e, 'More');
+  expect(texts(e)).not.toContain('End competition');
+  expect(texts(e)).toContain('Add a round and go on');
+  await ReactTestRenderer.act(async () => e.unmount());
+});
+
+test('an ended competition is in the finished list, said plainly', () => {
+  const {finishedResult} = require('../src/competitions/ActiveCompetitions');
+  const {statusLine} = require('../src/api/competitions');
+  const c = {...summary, status: 'ended', round: 2, ended: {round: 1}, top: {label: 'P1', model: 'opus', score: 7.9, dq: false}};
+  expect(finishedResult(c)).toBe('Ended by you · round 1 · best P1 7.9');
+  expect(statusLine(c)).toBe('Ended by you · round 1');
+  expect(finishedResult({...c, top: null})).toBe('Ended by you · round 1');
+});
+
 test('while it builds: no verdict yet, how it is doing, its latest step on the closed tile, and the tile closes on another round', async () => {
   board = {...full, round: 3, rounds: [1, 2, 3], live};
   const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
@@ -829,7 +874,7 @@ test('rolling rounds is a switch on the settings sheet', async () => {
   const sw = r.root.findAll(n => n.props.accessibilityLabel === 'Rolling rounds: each competitor at its own pace' && typeof n.props.onValueChange === 'function');
   await ReactTestRenderer.act(async () => sw[sw.length - 1].props.onValueChange(true));
   await press(r, 'Save');
-  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig', method: 'PATCH', body: {timeout_min: 60, target: 9, max_rounds: 3, best_ball: false, rolling: true}});
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig', method: 'PATCH', body: {timeout_min: 60, target: 9, max_rounds: 3, best_ball: false, rolling: true, board_mode: 'categories', selfchecks_per_build: 0}});
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
@@ -860,7 +905,7 @@ test('competition settings, best ball by hand with undo, and model changes in th
   const bb = r.root.findAll(n => n.props.accessibilityLabel === 'Best ball: everyone starts each round from the leader' && typeof n.props.onValueChange === 'function');
   await ReactTestRenderer.act(async () => bb[bb.length - 1].props.onValueChange(true));
   await press(r, 'Save');
-  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig', method: 'PATCH', body: {timeout_min: 90, target: 9, max_rounds: 3, best_ball: true}});
+  expect(posts).toContainEqual({path: '/projects/p1/competitions/fig', method: 'PATCH', body: {timeout_min: 90, target: 9, max_rounds: 3, best_ball: true, board_mode: 'categories', selfchecks_per_build: 0}});
   await ReactTestRenderer.act(async () => r.unmount());
 
   // Best ball by hand, from a competitor's page: it asks first.
@@ -1281,6 +1326,18 @@ describe('at 340 px with text at 1.3x', () => {
     const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
     await check(r, 'finished');
     await ReactTestRenderer.act(async () => r.unmount());
+  });
+
+  test('an ended competition fits, its menu too', async () => {
+    board = {...full, title: LONG, status: 'ended', round: 1, ended: {round: 1}, runner: {alive: false, pid: null, stopping: false}};
+    const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
+    await check(r, 'ended');
+    await ReactTestRenderer.act(async () => r.unmount());
+    board = {...full, title: LONG, runner: {alive: true, pid: 5, stopping: false}};
+    const m = await mount(<CompetitionScreen projectId="p1" slug="fig" title={LONG} />);
+    await press(m, 'More');
+    await check(m, 'menu with end');
+    await ReactTestRenderer.act(async () => m.unmount());
   });
 
   test('the add-competitor sheet and the roster chips fit', async () => {

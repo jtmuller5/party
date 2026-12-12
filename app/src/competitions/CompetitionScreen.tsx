@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, AppState, Pressable, RefreshControl, ScrollView, Text, TextInput, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import {toast} from '../components/Toast';
-import {CirclePlus, Download, EllipsisVertical, Hand, Play, Rocket, MessageSquare, Settings as SettingsIcon, UserMinus, UserPlus, Users, FileText, ListChecks, MessageSquarePlus, OctagonPause, Compass} from 'lucide-react-native';
+import {CirclePlus, Download, EllipsisVertical, Hand, Play, Rocket, MessageSquare, Settings as SettingsIcon, UserMinus, UserPlus, Users, FileText, ListChecks, MessageSquarePlus, OctagonPause, OctagonX, Compass} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {
@@ -23,6 +23,7 @@ import {
   seconds,
   stateText,
   statusLine,
+  endedLine,
   Research,
 } from '../api/competitions';
 import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
@@ -38,7 +39,7 @@ import {BoardViewSheet, PostList, Sort, filterPosts, sortPosts, useBoard} from '
 import {JudgingPanel} from './Judging';
 import {AddCompetitorSheet} from './Roster';
 import {CompetitionSettingsSheet, CompetitorSettingsScreen} from './Settings';
-import {confirmBail, confirmStartFrom, downloadTraces, setBenched} from './actions';
+import {confirmBail, confirmEnd, confirmStartFrom, downloadTraces, setBenched} from './actions';
 import {Bar, Section} from './parts';
 
 const EVENTS_SHOWN = 8;
@@ -171,6 +172,9 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const isStarting = starting !== null && !!c && c.round < starting && c.status === 'running';
   const [more, setMore] = useState('1');
   const done = c?.status === 'done';
+  // Ended by you (End competition): finished like done, with no winner named; Keep going resumes it.
+  const isEnded = c?.status === 'ended';
+  const finished = done || isEnded;
   /** Best ball by hand, pending: everyone starts the next round from this one. */
   const startFrom = (c?.spec as {start_from?: string} | undefined)?.start_from;
   const winner = done ? (c?.leaderboard?.entries ?? []).find(e => e.label === c?.winner) ?? (c?.leaderboard?.entries ?? []).find(e => !e.dq) : undefined;
@@ -396,8 +400,13 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
               </Pressable>
             </View>
           )}
-          {done && !runner?.alive && !handled && (
+          {((done && !handled) || isEnded) && !runner?.alive && (
             <View style={{backgroundColor: t.surfaceHigh, borderRadius: 12, padding: 12, marginHorizontal: 4, marginBottom: 10}}>
+              {isEnded && (
+                <Text style={{color: t.text, fontSize: 15, fontWeight: '700', lineHeight: 21, marginBottom: 4}}>
+                  {`${endedLine(c)}. Everything judged so far is kept.`}
+                </Text>
+              )}
               <Text style={{color: t.text, fontSize: 14, lineHeight: 19}}>
                 Keep going: more rounds on the same branches, with each competitor's last verdict and your feedback.
               </Text>
@@ -635,24 +644,33 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
         targets={feedback.targets}
         models={models}
         onSent={feedback.load}
-        ended={done}
+        ended={finished}
       />
       <Sheet open={menu} onClose={() => setMenu(false)} title={name}>
             {runner?.alive && !runner.stopping && (
               <SheetRow
                 icon={OctagonPause}
                 label="Stop after this round"
-                detail="The round in progress finishes and is judged first"
+                detail="Finishes and judges the round in progress, then stops"
                 onPress={() => act(() => competitionsApi.stop(projectId, slug))}
+              />
+            )}
+            {!!c && c.status !== 'setup' && !finished && (
+              <SheetRow
+                icon={OctagonX}
+                label="End competition"
+                detail="Stops everything now; builds in progress are not judged"
+                danger
+                onPress={() => afterMenu(() => confirmEnd(projectId, slug, () => act(() => competitionsApi.end(projectId, slug), {status: 'ended', ended: {round: c.round}})))}
               />
             )}
             {c?.status !== 'setup' && (
               <SheetRow
                 icon={CirclePlus}
-                label={done ? 'Add a round and go on' : 'Add a round'}
-                detail={done ? 'Starts the next round now' : `${c?.max_rounds ?? 0} now; the runner reads it every round`}
+                label={finished ? 'Add a round and go on' : 'Add a round'}
+                detail={finished ? 'Starts the next round now' : `${c?.max_rounds ?? 0} now; the runner reads it every round`}
                 onPress={() =>
-                  done && c && !runner?.alive
+                  finished && c && !runner?.alive
                     ? act(
                         () => competitionsApi.keepGoing(projectId, slug, 1),
                         {status: 'running', winner: null, max_rounds: Math.max(c.max_rounds ?? 0, c.round) + 1},
@@ -680,7 +698,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
               <SheetRow
                 icon={UserPlus}
                 label="Add a competitor"
-                detail={c?.status === 'done' ? 'Joins when you keep going' : `Joins from round ${(c?.round ?? 0) + 1}`}
+                detail={finished ? 'Joins when you keep going' : `Joins from round ${(c?.round ?? 0) + 1}`}
                 onPress={() => afterMenu(() => setAdding(true))}
               />
             )}

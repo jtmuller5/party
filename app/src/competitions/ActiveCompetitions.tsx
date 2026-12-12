@@ -3,7 +3,7 @@ import {Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
 import {ChevronDown, ChevronRight} from 'lucide-react-native';
 
 import {ApiError, errorText} from '../api/client';
-import {competitionsApi, CompetitionSummary, fmtScore, ModelStats as ModelStatsT, seconds} from '../api/competitions';
+import {competitionsApi, CompetitionSummary, endedLine, fmtScore, ModelStats as ModelStatsT, seconds} from '../api/competitions';
 import {usePref} from '../prefs';
 import {ErrorNote} from '../components/ui';
 import {usePartyData} from '../store';
@@ -22,7 +22,7 @@ import {CompetitionRow} from './CompetitionsSection';
 const STILL_GOING = new Set(['setup', 'ready', 'running', 'judging', 'awaiting_judge']);
 
 /** The competitions, read now and every 15 s: `list` those still going, `finished` the
- * rest (done, stopped, failed), both newest first. */
+ * rest (done, stopped, ended, failed), both newest first. */
 export function useActiveCompetitions() {
   const [list, setList] = useState<CompetitionSummary[] | null>(null);
   const [finished, setFinished] = useState<CompetitionSummary[]>([]);
@@ -167,6 +167,7 @@ export function ActiveCompetitions({
 export function finishedResult(c: CompetitionSummary): string {
   const top = c.top;
   if (c.status === 'failed') return top ? `Failed · best ${top.label} ${fmtScore(top.score)}` : 'Failed';
+  if (c.status === 'ended') return top ? `${endedLine(c)} · best ${top.label} ${fmtScore(top.score)}` : endedLine(c);
   if (!top) return c.status === 'stopped' ? 'Stopped before any scores' : 'No scores';
   const won = c.status === 'done' && c.winner && c.winner === top.label;
   const reached = c.target == null || top.score >= c.target;

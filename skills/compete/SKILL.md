@@ -17,7 +17,9 @@ python3 ~/.claude/skills/compete/compete.py rescore <project> <slug>  # re-score
 ```
 
 Run `run` in the background (`nohup … &` or a background Bash call): a round takes
-30–90 minutes. Party can also create, start and stop competitions from a project's page.
+30–90 minutes. Party can also create, start and stop competitions from a project's page, and
+End one: its builds are stopped now and not judged, and `status: ended` (with an `ENDED` file)
+is final like done; the runner will not run an ended competition until Keep going clears `ENDED`.
 
 ## Before launching: lock the spec
 

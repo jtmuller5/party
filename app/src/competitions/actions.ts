@@ -27,6 +27,14 @@ export function confirmBail(projectId: string, slug: string, round: number, labe
   ]);
 }
 
+/** End competition, after a yes: everything stops now, and it is marked finished. */
+export function confirmEnd(projectId: string, slug: string, end: () => void) {
+  Alert.alert('End now?', 'Builds in progress are stopped and not judged; everything judged so far is kept.', [
+    {text: 'Cancel', style: 'cancel'},
+    {text: 'End competition', style: 'destructive', onPress: end},
+  ]);
+}
+
 export function confirmStartFrom(projectId: string, slug: string, label: string, done?: (fresh?: Competition) => void) {
   Alert.alert(
     `Everyone starts next round from ${label}?`,
