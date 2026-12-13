@@ -545,6 +545,7 @@ class Bracket:
         st.update(season=k, dir=f"bracket/s{k}", champion=None, tree=[], qualifier=None, level=0, levels=None,
                   round_base=max(int(st.get("round") or 0), int(prev.get("round_base") or 0) + int(prev.get("levels") or 0)),
                   season_reviewed=False, season_started=self.cm.now(), season_ended=None, phase="reviewing")
+        st["round"] = st["round_base"] + 1         # the season's events belong to its first round (its review)
         for lab, comp in st["competitors"].items():
             comp.pop("out_level", None)
             comp.pop("seed", None)
