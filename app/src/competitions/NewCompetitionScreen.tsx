@@ -3,7 +3,7 @@ import {Alert, Pressable, ScrollView, Switch, Text, TextInput, View} from 'react
 import {ChevronDown, Plus, X} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
-import {CompetitionOptions, ModelChoice, competitionsApi} from '../api/competitions';
+import {CompetitionOptions, Game, ModelChoice, competitionsApi} from '../api/competitions';
 import {ModelRows} from './Roster';
 import {Sheet, SheetRow} from '../components/Sheet';
 import {ErrorNote, Header, HeaderAction, Loading} from '../components/ui';
@@ -44,7 +44,13 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   const [rounds, setRounds] = useState('3');
   const [target, setTarget] = useState('9.0');
   const [minutes, setMinutes] = useState('60');
-  const [picking, setPicking] = useState<number | 'judge' | 'research' | null>(null);
+  const [picking, setPicking] = useState<number | 'judge' | 'research' | 'format' | 'game' | null>(null);
+  // Bracket: the competitors write bots for one of the project's 1v1 games (games/<name>/), and
+  // the bots play a knockout bracket, best of N, with a review window between levels. No judge.
+  const [format, setFormat] = useState<'standard' | 'bracket'>('standard');
+  const [game, setGame] = useState<Game | null>(null);
+  const [bestOf, setBestOf] = useState('3');
+  const [review, setReview] = useState('30');
   const [busy, setBusy] = useState(false);
   const [bestBall, setBestBall] = useState(false);
   const [rolling, setRolling] = useState(false);
@@ -76,10 +82,25 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
     })();
   }, [projectId]);
 
+  const bracket = format === 'bracket';
   const create = async () => {
     setBusy(true);
     try {
-      const got = await competitionsApi.create(projectId, {
+      const got = await competitionsApi.create(projectId, bracket ? {
+        title: title.trim(),
+        build: '',
+        judge_by: '',
+        competitors: roster.map(c => ({kind: c.kind, model: c.model})),
+        judge: 'fable',
+        rounds: 1,
+        target: 10,
+        minutes: parseInt(minutes, 10) || 60,
+        format: 'bracket',
+        game: game?.name ?? '',
+        best_of: parseInt(bestOf, 10) || 3,
+        review_minutes: parseInt(review, 10) || 30,
+        auto_start: autoStart,
+      } : {
         title: title.trim(),
         build: build.trim(),
         judge_by: judgeBy.trim(),
@@ -119,7 +140,8 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
       {!!hint && <Text style={{color: t.faint, fontSize: 12, marginTop: 2}}>{hint}</Text>}
     </View>
   );
-  const ready = !!title.trim() && !!build.trim() && roster.length >= 2;
+  const ready = !!title.trim() && roster.length >= 2 && (bracket ? !!game : !!build.trim());
+  const games = opts?.games ?? [];
   const judgeName = opts?.judges.find(j => j.model === judge)?.label ?? judge;
   const shownResearcher = researcher ?? opts?.competitors.find(c => c.kind === 'claude' && c.model === 'opus') ?? opts?.competitors[0] ?? null;
   const researcherName = shownResearcher?.label ?? 'Claude Opus';
@@ -137,6 +159,35 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
           {label('Title')}
           <TextInput accessibilityLabel="Title" value={title} onChangeText={setTitle} placeholder="Most accurate human model" placeholderTextColor={t.faint} style={field} />
 
+          {label('Format')}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Format: ${bracket ? 'Bracket' : 'Standard'}`}
+            onPress={() => setPicking('format')}
+            style={[field, {flexDirection: 'row', alignItems: 'center'}]}>
+            <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 15}}>
+              {bracket ? 'Bracket: bots play a 1v1 game' : 'Standard: judged rounds'}
+            </Text>
+            <ChevronDown color={t.muted} size={18} />
+          </Pressable>
+
+          {bracket && (
+            <>
+              {label('Game', 'A folder in games/ with its engine, rules and baseline bots.')}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`Game: ${game?.title ?? 'pick one'}`}
+                onPress={() => setPicking('game')}
+                style={[field, {flexDirection: 'row', alignItems: 'center'}]}>
+                <Text numberOfLines={1} style={{flex: 1, color: game ? t.text : t.faint, fontSize: 15}}>
+                  {game?.title ?? 'Pick a game'}
+                </Text>
+                <ChevronDown color={t.muted} size={18} />
+              </Pressable>
+            </>
+          )}
+
+          {!bracket && (<>
           {label('What to build', 'The task, in your words. The setup chat turns it into the full brief.')}
           <TextInput
             accessibilityLabel="What to build"
@@ -158,8 +209,9 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
             placeholderTextColor={t.faint}
             style={[field, {minHeight: 80, textAlignVertical: 'top'}]}
           />
+          </>)}
 
-          {label('Competitors', `2 to ${MAX}. Each builds its own entry on its own branch.`)}
+          {label('Competitors', bracket ? `2 to ${MAX}. Each writes its own bot; 8 fill a three-level bracket.` : `2 to ${MAX}. Each builds its own entry on its own branch.`)}
           {roster.map((c, i) => (
             <View key={i} style={{flexDirection: 'row', alignItems: 'center', marginBottom: 8}}>
               <Text numberOfLines={1} style={{width: 30, color: t.muted, fontWeight: '700'}}>
@@ -203,6 +255,35 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
             </Pressable>
           )}
 
+          {bracket ? (
+            <>
+              {label('How long')}
+              <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 10}}>
+                {[
+                  {k: 'Best of', v: bestOf, set: setBestOf},
+                  {k: 'Build minutes', v: minutes, set: setMinutes},
+                  {k: 'Review minutes', v: review, set: setReview},
+                ].map(f => (
+                  <View key={f.k} style={{flexGrow: 1, flexBasis: 90}}>
+                    <Text numberOfLines={1} style={{color: t.muted, fontSize: 12, marginBottom: 4}}>
+                      {f.k}
+                    </Text>
+                    <TextInput accessibilityLabel={f.k} value={f.v} onChangeText={f.set} keyboardType="number-pad" style={field} />
+                  </View>
+                ))}
+              </View>
+              <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 16}}>
+                <View style={{flex: 1}}>
+                  <Text style={{color: t.text, fontSize: 14, fontWeight: '700'}}>Start right away</Text>
+                  <Text style={{color: t.faint, fontSize: 12, marginTop: 2}}>The build begins as soon as it is created.</Text>
+                </View>
+                <Switch accessibilityLabel="Start right away" value={autoStart} onValueChange={setAutoStart} />
+              </View>
+              <Text style={{color: t.faint, fontSize: 12, marginTop: 14}}>
+                No judge: every bot must pass the gate (beat the random bot), a qualifier seeds the bracket, and each match is best of {bestOf || '3'}. Winners get a review window with their replays before the next level.
+              </Text>
+            </>
+          ) : (<>
           {label('Judge', 'A Claude model: it reads the screenshots.')}
           <Pressable
             accessibilityRole="button"
@@ -288,13 +369,45 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
           <Text style={{color: t.faint, fontSize: 12, marginTop: 14}}>
             Create starts a chat in this project that writes the full brief, the rubric and a harness. Start the competition once it says ready.
           </Text>
+          </>)}
         </ScrollView>
       )}
       <Sheet
         open={picking !== null}
         onClose={() => setPicking(null)}
-        title={shownPick === 'judge' ? 'Judge' : shownPick === 'research' ? 'Researcher' : shownPick !== null ? `Competitor P${shownPick + 1}` : ''}>
-        {shownPick === 'research'
+        title={
+          shownPick === 'judge'
+            ? 'Judge'
+            : shownPick === 'research'
+            ? 'Researcher'
+            : shownPick === 'format'
+            ? 'Format'
+            : shownPick === 'game'
+            ? 'Game'
+            : shownPick !== null
+            ? `Competitor P${shownPick + 1}`
+            : ''
+        }>
+        {shownPick === 'format' ? (
+          <>
+            <SheetRow label="Standard" detail="Agents build an entry; judges score each round." selected={!bracket} onPress={() => { setFormat('standard'); setPicking(null); }} />
+            <SheetRow
+              label="Bracket"
+              detail={games.length ? 'Agents write bots for a 1v1 game; the bots play a knockout bracket.' : 'This project has no games/ folder with a game in it.'}
+              selected={bracket}
+              disabled={!games.length}
+              onPress={() => {
+                setFormat('bracket');
+                if (!game && games.length) setGame(games[0]);
+                setPicking(null);
+              }}
+            />
+          </>
+        ) : shownPick === 'game' ? (
+          games.map(g => (
+            <SheetRow key={g.name} label={g.title} detail={g.summary || g.name} selected={game?.name === g.name} onPress={() => { setGame(g); setPicking(null); }} />
+          ))
+        ) : shownPick === 'research'
           ? opts && (
               <ModelRows
                 options={opts.competitors}

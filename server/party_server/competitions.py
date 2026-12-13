@@ -206,9 +206,31 @@ def _summary(slug: str, folder: str, spec: dict, board: Optional[dict]) -> dict:
         # A person judges it; `awaiting` while a round waits for their verdict.
         "human_judge": human_judged(spec),
         "awaiting": _awaiting(folder, spec),
+        # A bracket competition (skills/compete/bracket.py): bots for a 1v1 game in a knockout bracket.
+        "format": "bracket" if str(spec.get("format") or "").lower() == "bracket" else "standard",
+        "bracket": _bracket_summary(folder) if str(spec.get("format") or "").lower() == "bracket" else None,
         # Ended by the owner (POST …/end): {at, reason, round}, while status is `ended`.
         "ended": _yaml_safe(spec["ended"]) if status == "ended" and isinstance(spec.get("ended"), dict) else None,
     }
+
+
+def _bracket(folder: str) -> Optional[dict]:
+    try:
+        with open(os.path.join(folder, "bracket.json"), encoding="utf-8") as f:
+            b = json.load(f)
+        return b if isinstance(b, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _bracket_summary(folder: str) -> dict:
+    """The bracket's live state for a card: {phase, level, levels, level_name, game, champion}."""
+    b = _bracket(folder) or {}
+    tree = b.get("tree") or []
+    lvl = _int(b.get("level"))
+    name = next((t.get("name") for t in tree if _int(t.get("level")) == lvl), None) if lvl else None
+    return {"phase": str(b.get("phase") or "building"), "level": lvl, "levels": _int(b.get("levels")) or None,
+            "level_name": name, "game": b.get("game"), "champion": b.get("champion")}
 
 
 def human_judged(spec: dict) -> bool:
@@ -432,6 +454,8 @@ def read_competition(project_id: str, slug: str, app: Party = Depends(party)):
         "live": _live(folder, spec, events),
         "research": _research(folder),
         "unweighted_axes": _unweighted(board),
+        # The full tree for a bracket competition: every match, its games, and each game's replay folder.
+        "bracket_tree": _bracket(folder) if str(spec.get("format") or "").lower() == "bracket" else None,
     }
 
 

@@ -106,6 +106,7 @@ a tile, closed until tapped.
 title: Most accurate human model
 goal: one line for the card
 status: setup            # setup | ready | running | judging | awaiting_judge | done | stopped | failed
+format: standard         # or bracket: bots for a 1v1 game play a knockout bracket (see Bracket competitions)
 round: 0                 # current round, 0 before the first
 max_rounds: 3
 target: 9.0
@@ -322,6 +323,95 @@ and `axes: {Overall: 10}`. Party's form calls it "Me (I'll rank them)". `human.p
 - **Anti-gaming:** previews are sandboxed by that CSP, write-ups are capped at 1,500
   characters (the prompt says so), competitors are told not to name their model or label,
   and the read fence keeps entries apart until the verdict.
+
+## Bracket competitions
+
+For a 1v1 game: the competitors write BOTS, and the bots play a knockout bracket. No judge: the
+games decide. `bracket.py` holds it; Party's form calls it Format: Bracket and lists the project's
+games. One game project holds every game, each behind one interface.
+
+```yaml
+format: bracket
+game: tanks                      # <project>/games/tanks/
+best_of: 3                       # 1, 3, 5 or 7
+timeout_min: 60                  # the first build
+review_min: 30                   # each review window
+harness: "python3 arena/gate.py --game tanks {worktree} {out}"   # the gate, as the harness
+harness_lock: false              # CPU-light: gates and matches run in parallel
+measure_paths: [bot]
+harness_paths: [arena, games]
+match: "python3 arena/match.py --game {game} {a} {b} --seed {seed} --out {out} --names {names}"   # optional, this is the default
+```
+
+**Phases** (`bracket.json` `phase`; status stays `running` until `done`):
+
+1. **building** (round 1): every competitor writes `bot/bot.py` (plus helpers) in its worktree,
+   with the usual prompt machinery (notebook, self-check, bail, traces, the read fence), but a
+   bracket prompt: the game's `rules.md`, how to test (`games/<g>/match.py` in its own worktree,
+   any seeds), the gate as its self-check. The harness is the **gate**: the bot loads, beats the
+   random bot in 2 of 3 games on fresh seeds, no forfeit for faults, at most 1% of ticks late, no
+   sandbox violation. A passing bot is copied from its COMMIT (`git archive <sha> bot`) to
+   `rounds/1/<label>/bot/`; matches only ever use that copy. **A competitor that fails the gate
+   plays with the random bot under its label and is seeded last** (it stays in, so the bracket
+   keeps its size; it almost always goes out in its first match).
+2. **qualifying**: each bot plays every baseline in `game.yaml` twice, sides swapped, secret
+   seeds. Points (win 1, draw 0.5), then the damage margin, seed the bracket.
+3. **playing level k**: the next power of two, top seeds get byes (1 meets the lowest seed;
+   1 and 2 only in the final). Every match in a level runs in parallel. A match is best of
+   `best_of`: game 1 the higher seed is side A, then the sides alternate, every game on a fresh
+   secret seed; a drawn game does not count and is replayed (up to 3 extra games; still level:
+   more damage over the match, then the higher seed).
+4. **reviewing** (round k+1), after every level but the final: the survivors build again for
+   `review_min`, with their own games' `result.json`, `replay.js` and viewer copied to
+   `rounds/<k+1>/<label>/matches/<match>/g<n>/` and summarised in the prompt. Never the opponent's
+   bot; its play in the replays is fair game. A bot that fails the gate after a review keeps its
+   last bot that passed. Eliminated competitors are done (no losers' bracket).
+5. **champion**: the final's winner; `status: done`, `winner`.
+
+**Files:** `bracket.json` (competitors with seed, bot, status, dq; `tree`: levels of matches, each
+with its games: sides, winner, reason, stats, violations and `dir`), `bracket/<match>/g<n>/`
+(`result.json`, `replay.js`, `index.html`) and `bracket/qualifier/<label>-<baseline>-<n>/`.
+**Leaderboard:** one entry per competitor with `placement` ("1", "2", "3-4", "5-8"), `wins` and
+`losses` (matches), `games_won`/`games_lost`, `win_rate` (games), `seed`, and a score of
+4 + 6 x matches advanced / levels (8 bots: champion 10, final 8, semis 6, quarters 4; DQ 0); one
+`history` row per match played, `round` = its level, score 10 x its share of the decided games,
+`judge: "bracket"`. Round k's history is the bot built in round k, so the Models view's tokens
+and minutes line up.
+
+**Party:** the board shows the tree (levels stacked for a phone; each match its sides, models and
+games won); tap a match for its games and a game to watch the replay in the browser:
+`POST …/bracket/replay {dir}` answers a link on the human judge's preview route
+(`/previews/<token>/index.html`, the same signed token with round -1 and the game folder as its
+label, confined to that folder, under `PREVIEW_CSP`). The subtitle says the phase: building bots,
+qualifying, playing quarterfinals, review window after quarterfinals, P5 is champion.
+
+**Anti-gaming** (on top of the read fence: `bracket/` and `bracket.json` are denied and audited):
+
+- **The sandbox** (`arena/bot_host.py` in the game project). This machine cannot use user
+  namespaces (AppArmor), so it is Python's audit hook plus rlimits: 1 GB address space, CPU
+  seconds, no new processes or threads (NPROC 0), no file writes (FSIZE 0). The hook is a closure
+  over frozen copies (folders, lists, builtins, the raw `posix.write`), reads no module global, and
+  reports a violation to the parent at once, so a bot that reaches `__main__`, patches `os` or
+  walks frames cannot loosen it (tests try each). `gc` is unimportable. Violations (sockets,
+  exec/spawn/fork/system, kill, ctypes calls, mmap, threads, new audit hooks, `sys._getframe`,
+  opening or listing outside its folder and the Python library) forfeit the game and **disqualify**
+  the competitor; writes and imports off the whitelist are only faults.
+- **Time** is the parent's wall clock: 20 ms a tick plus a 2 s bank a game; 30 faults forfeit a game.
+- **Secret seeds:** matches and the qualifier draw `secrets.randbits(48)` when the game is played;
+  a bot's `random` is seeded from a hash of the seed, so it says nothing about the map.
+- **The engine is out of reach:** matches and gates run from the main checkout; only `bot/` is
+  taken from a worktree (changes elsewhere are noted in a `note` event and ignored).
+- **Red team, as built:** reading the opponent's bot (fenced and audited, and in a bracket a
+  build with a `peeks.json` is disqualified; the bots never sit in `bracket/`); reading the engine or seed at match time (the sandbox); precomputing for known
+  maps (fresh secret seeds); a huge lookup table (the bot folder is capped at 2 MB); thinking in a
+  background thread (no threads); stalling the opponent (separate processes, kill is a violation).
+
+**Adding a game** (in the game project, `README.md` there has the detail): `games/<name>/engine.py`
+with a deterministic `Game(seed)` (`static`, `observe(side)`, `step(actions)`, `done`, `tick`,
+`frame`, `events`, `result`, `end_by_forfeit`); `viewer/index.html` that plays `window.REPLAY` from
+a `replay.js` beside it (no fetch: the preview CSP has `connect-src 'none'`); `bots/random` and
+stronger baselines; `game.yaml` (`title`, `summary`, `baselines` weakest first); `rules.md` (the
+competitors read it whole). The arena (`arena/match.py`, `gate.py`, the sandbox) is shared.
 
 ## Bail
 

@@ -35,6 +35,7 @@ import traces  # noqa: E402
 import reuse  # noqa: E402
 import feed as feed_mod  # noqa: E402
 import human  # noqa: E402
+import bracket  # noqa: E402
 
 CONTRIBUTION = "Contribution"
 
@@ -385,7 +386,7 @@ def feedback(c, to):
 
 PRIVATE = {"rounds", "notes", "shared", "board.jsonl", "credits.jsonl", "events.jsonl", "leaderboard.json",
            "feedback.jsonl", "competition.yaml", "runner.pid", "STOP", "ENDED", "research_assignments.json",
-           "measured.jsonl", "feed.jsonl", "inbox"}
+           "measured.jsonl", "feed.jsonl", "inbox", "bracket", "bracket.json"}
 NOTES_MAX_LINES = 300
 
 
@@ -442,7 +443,8 @@ def rival_denies(c, s, label):
     paths = [f"{d}/rounds/batches/**", f"{d}/rounds/*/judge-*/**"]
     paths += [f"{d}/{n}" for n in ("board.jsonl", "credits.jsonl", "events.jsonl", "leaderboard.json",
                                    "feedback.jsonl", "competition.yaml", "research_assignments.json",
-                                   "measured.jsonl", "feed.jsonl")]
+                                   "measured.jsonl", "feed.jsonl", "bracket.json")]
+    paths += [f"{d}/bracket/**"]   # bracket competitions: every match's replays (a competitor gets its own copies)
     for w in s.get("roster", []):
         other = w["label"]
         if other == label:
@@ -460,7 +462,7 @@ def peeks(c, s, label, log):
     base = _re.escape(f"competitions/{c.slug}/")
     alts = "|".join(_re.escape(x) for x in rivals)
     pat = _re.compile(base + rf"(?:rounds/(?:\d+|batches)/(?:{alts})\b|rounds/batches/|notes/(?:{alts})\.md|"
-                      rf"inbox/(?:{alts})\.jsonl|(?:board|credits|events|feedback|measured|feed)\.jsonl|leaderboard\.json)"
+                      rf"inbox/(?:{alts})\.jsonl|(?:board|credits|events|feedback|measured|feed)\.jsonl|leaderboard\.json|bracket/|bracket\.json)"
                       + "|" + "|".join(_re.escape(str(c.worktree(x))) + r"\b" for x in rivals)
                       + "|" + "|".join(_re.escape(c.branch(x)) + r"\b" for x in rivals))
     hits = []
@@ -601,6 +603,8 @@ def harness_section(c, s, label, out, harness):
 
 
 def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
+    if bracket.is_bracket(s):   # agents write bots for a 1v1 game (bracket.py)
+        return bracket.competitor_prompt(sys.modules.get(__name__) or types.SimpleNamespace(**globals()), c, s, label, rnd, wt, out, who)
     who = who or {}
     b = c.board()
     mine = next((e for e in b["entries"] if e["label"] == label), None)
@@ -1280,6 +1284,15 @@ def cmd_run(c):
         c.event(int(s.get("round") or 0), "error", "compete", str(e))
         raise
     c.save(status="running", started=s.get("started") or now())
+    if bracket.is_bracket(s):
+        # Agents write bots, the bots play a knockout bracket (bracket.py).
+        try:
+            bracket.run(sys.modules.get(__name__) or types.SimpleNamespace(**globals()), c)
+        except Exception as e:
+            c.save(status="failed")
+            c.event(c.spec().get("round", 0), "error", "compete", repr(e))
+            raise
+        return
     if s.get("rolling"):
         # Each competitor at its own pace (rolling.py).
         import rolling

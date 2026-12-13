@@ -32,12 +32,83 @@ export type CompetitionSummary = {
   setup_chat?: string | null;
   /** Ended by you (End competition): when, why, and the round it ended in. */
   ended?: {at?: string; reason?: string; round?: number} | null;
+  /** `bracket`: agents write bots for a 1v1 game and the bots play a knockout bracket. */
+  format?: 'standard' | 'bracket';
+  bracket?: BracketSummary | null;
   /** Set on the list across projects (GET /competitions). */
   project_id?: string;
   project_name?: string;
 };
 
 export type Runner = {alive: boolean; pid: number | null; stopping: boolean};
+
+/** A bracket's live state (skills/compete/bracket.py): building, qualifying, playing level N, reviewing, champion. */
+export type BracketPhase = 'building' | 'qualifying' | 'playing' | 'reviewing' | 'champion';
+export type BracketSummary = {
+  phase: BracketPhase;
+  level: number;
+  levels: number | null;
+  level_name: string | null;
+  game: string | null;
+  champion: string | null;
+};
+export type GameStats = {hp?: number; shots?: number; hits?: number; damage_dealt?: number; damage_taken?: number; pickups?: number; faults?: number; timeouts?: number; avg_ms?: number};
+export type BracketGame = {
+  n: number;
+  A: string;
+  B: string;
+  winner: string | null;
+  reason: string;
+  ticks?: number;
+  stats?: Record<string, GameStats>;
+  violations?: Record<string, string[]>;
+  /** The game's folder (bracket/<match>/g<n>): its replay is index.html there. */
+  dir: string;
+};
+export type BracketMatch = {
+  id: string;
+  a: string | null;
+  b: string | null;
+  seed_a?: number | null;
+  seed_b?: number | null;
+  games: BracketGame[];
+  wins: Record<string, number>;
+  winner: string | null;
+  done: boolean;
+  bye?: boolean;
+  walkover?: boolean;
+  how?: string;
+};
+export type BracketLevel = {level: number; name: string; matches: BracketMatch[]};
+export type BracketTree = {
+  phase: BracketPhase;
+  level: number;
+  levels?: number;
+  game: string;
+  best_of: number;
+  champion?: string | null;
+  competitors: Record<string, {model: string; kind: string; seed?: number; status?: string; dq?: string; bot?: string}>;
+  tree?: BracketLevel[];
+};
+export type Game = {name: string; title: string; summary: string};
+
+/** "building bots", "quarterfinals", "review window", "P5 is champion": a bracket's state in a line. */
+export function bracketLine(b: BracketSummary | null | undefined, status: CompetitionStatus, winner?: string | null): string {
+  if (status === 'setup' || status === 'ready') return status === 'ready' ? 'bracket · ready to start' : 'bracket · setting up';
+  if (!b) return 'bracket';
+  const tail = status === 'running' || status === 'judging' ? null : status === 'done' ? null : status;
+  const what =
+    b.phase === 'champion' || (status === 'done' && (b.champion || winner))
+      ? `${b.champion || winner} is champion`
+      : b.phase === 'building'
+      ? 'building bots'
+      : b.phase === 'qualifying'
+      ? 'qualifying'
+      : b.phase === 'reviewing'
+      ? `review window after ${(b.level_name || `level ${b.level}`).toLowerCase()}`
+      : `playing ${(b.level_name || `level ${b.level}`).toLowerCase()}`;
+  return [what, tail].filter(Boolean).join(' · ');
+}
 
 export type ModelChoice = {
   kind: 'claude' | 'codex' | 'antigravity' | 'gateway';
@@ -67,6 +138,8 @@ export type CompetitionOptions = {
   competitors: ModelChoice[];
   judges: {model: string; label: string}[];
   defaults: {judge: string; rounds: number; target: number; minutes: number};
+  /** The project's 1v1 games (games/<name>/), for a bracket. */
+  games?: Game[];
 };
 export type NewCompetition = {
   title: string;
@@ -84,6 +157,10 @@ export type NewCompetition = {
   /** The researcher, picked from the gateway's list like a competitor (default Claude Opus). */
   research_model?: string;
   research_kind?: ModelChoice['kind'];
+  format?: 'standard' | 'bracket';
+  game?: string;
+  best_of?: number;
+  review_minutes?: number;
 };
 
 export type Settings = {
@@ -418,6 +495,8 @@ export type Competition = CompetitionSummary & {
   /** The researcher's map of the idea space (`research: true`), once written, and the approach
    * each competitor started from. */
   research?: Research | null;
+  /** A bracket competition's whole tree, matches and games. */
+  bracket_tree?: BracketTree | null;
 };
 
 export type Research = {map: string; approaches: number; assignments: Record<string, {id: string; name: string}>};
@@ -533,6 +612,12 @@ export type HumanRound = {
 };
 export type PreviewLink = {url: string | null; videos: string[]; expires_in: number};
 
+export const bracketApi = {
+  /** A short-lived link to one game's replay (the game's own viewer, sandboxed like a live preview). */
+  replay: (projectId: string, slug: string, dir: string) =>
+    call<{url: string; expires_in: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/bracket/replay`, {dir}),
+};
+
 export const humanApi = {
   round: (projectId: string, slug: string, round: number) =>
     call<HumanRound>('GET', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/human`),
@@ -571,8 +656,15 @@ export function evidenceUri(base: string, projectId: string, slug: string, path:
 export const isLive = (s: CompetitionStatus) => s === 'running' || s === 'judging' || s === 'awaiting_judge';
 
 /** "round 2/3 · running", or "setup · 3 rounds" before the first round. */
-export function statusLine(c: Pick<CompetitionSummary, 'status' | 'round' | 'max_rounds' | 'winner' | 'rolling' | 'judged'> & {ended?: CompetitionSummary['ended']}): string {
+export function statusLine(
+  c: Pick<CompetitionSummary, 'status' | 'round' | 'max_rounds' | 'winner' | 'rolling' | 'judged'> & {
+    ended?: CompetitionSummary['ended'];
+    format?: CompetitionSummary['format'];
+    bracket?: CompetitionSummary['bracket'];
+  },
+): string {
   if (c.status === 'ended') return endedLine(c);
+  if (c.format === 'bracket') return bracketLine(c.bracket, c.status, c.winner);
   if (c.rolling && c.round > 0) {
     // Each competitor has its own round: say how far the slowest and the fastest are.
     const n = Object.values(c.judged ?? {});

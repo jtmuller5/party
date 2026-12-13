@@ -472,6 +472,29 @@ round waits (`status: awaiting_judge`), `awaiting: {"round", "since", "entries"}
   `kind: "competition"`, `loop_id: "competition:<project id>:<slug>:<round>"` and that
   project's `project_id`; the app opens it as the judging screen.
 
+### Bracket competitions
+
+`format: bracket` (skills/compete/bracket.py, SKILL.md "Bracket competitions"): the competitors
+write bots for a 1v1 game in the project's `games/<name>/`, and the bots play a knockout bracket.
+
+- `GET …/competitions-options` also answers `"games": [{"name", "title", "summary"}]`: every
+  `games/<name>/` with an `engine.py` (`game.yaml` gives the title and summary).
+- `POST /projects/{id}/competitions` with `"format": "bracket", "game", "best_of"` (1, 3, 5 or 7),
+  `"minutes"` (the first build) and `"review_minutes"` (each review window, default 30): no setup
+  chat (`setup_chat: null`); the yaml is written `ready` with the gate as its harness, and
+  `brief.md` and `rubric.md` describe the format. 400 for an unknown game, rolling, or another best-of.
+- A competition's summary carries `"format": "standard" | "bracket"` and, for a bracket,
+  `"bracket": {"phase": "building" | "qualifying" | "playing" | "reviewing" | "champion", "level",
+  "levels", "level_name", "game", "champion"}`; `GET …/competitions/{slug}` adds `"bracket_tree"`:
+  `bracket.json` as the runner writes it (competitors with seed, bot, status, dq; `tree`: levels of
+  matches `{id, a, b, seed_a, seed_b, games: [{n, A, B, winner, reason, ticks, stats, violations,
+  dir}], wins, winner, done, bye?, walkover?, how}`).
+- `POST /projects/{id}/competitions/{slug}/bracket/replay` `{"dir": "bracket/<match>/g<n>"}` →
+  `{"url": "/previews/<token>/index.html", "expires_in": 7200}`: the game's own viewer and its
+  replay, through `GET /previews/…` as above (the token carries round -1 and the game folder,
+  which must match `bracket/<name>/<name>`; nothing outside it is served). 400 for any other
+  folder, 404 when it has no replay.
+
 ## Roots (watched folders)
 
 A root is a folder whose project subfolders become projects on their own. The server

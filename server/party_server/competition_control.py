@@ -111,8 +111,10 @@ def options(gateway: str) -> dict:
 
 @router.get("/projects/{project_id}/competitions-options")
 def read_options(project_id: str, app: Party = Depends(party)):
-    comp._project_path(app, project_id)
-    return options(app.config.gateway)
+    from . import competition_bracket as cb
+    path = comp._project_path(app, project_id)
+    # `games`: the project's 1v1 games (games/<name>/), for a bracket competition.
+    return {**options(app.config.gateway), "games": cb.games(path)}
 
 
 # --- Create ------------------------------------------------------------------------------
@@ -140,6 +142,12 @@ class CompetitionIn(BaseModel):
     # The researcher, picked from the gateway's list like a competitor.
     research_model: str = "opus"
     research_kind: str = "claude"
+    # `bracket`: the competitors write bots for a 1v1 game in the project's games/<game>/, and the bots
+    # play a knockout bracket (competition_bracket.py, the compete skill's bracket.py). No judge.
+    format: str = "standard"
+    game: str = ""
+    best_of: int = 3
+    review_minutes: int = 30
 
 
 def slugify(title: str) -> str:
@@ -243,6 +251,10 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
         if c.kind not in ("claude", "gateway", *AGENT_KINDS):
             raise HTTPException(400, "kind must be claude, codex, antigravity or gateway")
         roster.append({"label": label, "kind": c.kind, "model": c.model})
+    if body.format == "bracket":
+        return _create_bracket(project_path, title, body, roster)
+    if body.format not in ("standard", ""):
+        raise HTTPException(400, "format must be standard or bracket")
     human = body.judge == HUMAN
     if not human and body.judge not in CLAUDE_ALIASES:
         raise HTTPException(400, "the judge must be a Claude model, or human")
@@ -303,6 +315,32 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
         spec["setup_chat"] = chat_id
         _write_yaml(folder, spec)
     return {"slug": slug, "setup_chat": chat_id}
+
+
+def _create_bracket(project_path: str, title: str, body: CompetitionIn, roster: list[dict]) -> dict:
+    from . import competition_bracket as cb
+    game = next((g for g in cb.games(project_path) if g["name"] == body.game), None)
+    if not game:
+        raise HTTPException(400, f"no game {body.game!r} in this project's games/ folder")
+    if body.rolling:
+        raise HTTPException(400, "a bracket runs its own phases: turn rolling rounds off")
+    best_of = int(body.best_of)
+    if best_of not in (1, 3, 5, 7):
+        raise HTTPException(400, "best of 1, 3, 5 or 7")
+    minutes = max(5, min(600, int(body.minutes)))
+    review = max(5, min(240, int(body.review_minutes)))
+    root = comp._root(project_path)
+    os.makedirs(root, exist_ok=True)
+    base = slugify(title)
+    slug, n = base, 2
+    while os.path.exists(os.path.join(root, slug)):
+        slug, n = f"{base}-{n}", n + 1
+    folder = os.path.join(root, slug)
+    os.makedirs(folder)
+    _write_yaml(folder, cb.spec_for(title, game, roster, _git_branch(project_path), minutes, review, best_of,
+                                    body.auto_start))
+    cb.write_files(folder, title, game, best_of, minutes, review, len(roster))
+    return {"slug": slug, "setup_chat": None}
 
 
 def fresh(app: Party, project_id: str, slug: str) -> dict:

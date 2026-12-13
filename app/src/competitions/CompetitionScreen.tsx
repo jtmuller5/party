@@ -37,6 +37,7 @@ import HumanJudgingScreen from './HumanJudging';
 import {FeedbackSheet, NotesList, useFeedback} from './Feedback';
 import {BoardViewSheet, PostList, Sort, filterPosts, sortPosts, useBoard} from './Board';
 import {JudgingPanel} from './Judging';
+import {BracketView} from './Bracket';
 import {AddCompetitorSheet} from './Roster';
 import {CompetitionSettingsSheet, CompetitorSettingsScreen} from './Settings';
 import {confirmBail, confirmEnd, confirmStartFrom, downloadTraces, setBenched} from './actions';
@@ -232,7 +233,13 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
   const inProgress =
     !!c &&
     (c.live?.length ?? 0) > 0 &&
-    (isStarting || (rolling ? c.round > 0 && isLive(c.status) : c.round > 0 && (!c.leaderboard || boardRound < c.round)));
+    (isStarting ||
+      (c.format === 'bracket'
+        ? // a bracket builds only in its build and review windows; the tree shows the matches
+          isLive(c.status) && (c.bracket?.phase === 'building' || c.bracket?.phase === 'reviewing')
+        : rolling
+        ? c.round > 0 && isLive(c.status)
+        : c.round > 0 && (!c.leaderboard || boardRound < c.round)));
   // While a round is starting, everyone is waiting for it.
   const liveRows = isStarting
     ? (c?.live ?? []).filter(x => !x.benched).map(x => ({...x, round: starting!, state: 'waiting' as const, sha: null, score: null, dq: false, since: null}))
@@ -479,6 +486,11 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                 />
               ))}
             </>
+          )}
+          {c.format === 'bracket' && !!c.bracket_tree && (
+            <View style={{marginTop: inProgress ? 10 : 0}}>
+              <BracketView projectId={projectId} slug={slug} tree={c.bracket_tree} />
+            </View>
           )}
           {!(inProgress && entries.length === 0) && (
             <View style={{paddingHorizontal: 4, marginTop: inProgress ? 10 : 0}}>

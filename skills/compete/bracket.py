@@ -1,0 +1,629 @@
+"""Bracket competitions: agents write bots for a 1v1 game, and the bots play a knockout bracket.
+
+`format: bracket` in competition.yaml, with `game: <name>` (a folder `games/<name>/` in the project,
+see SKILL.md "Bracket competitions") and `best_of: 3`. Phases (bracket.json `phase`):
+
+  building    round 1: every competitor writes its bot (bot/bot.py in its worktree) within timeout_min.
+              The harness is the game's gate (arena/gate.py): it loads, beats the random bot in 2 of 3,
+              keeps to time. Its bot is then copied from the commit to rounds/1/<label>/bot/.
+  qualifying  every bot plays each baseline bot twice (sides swapped) on secret seeds; points seed
+              the bracket. A competitor that failed the gate has no bot of its own: it plays with the
+              RANDOM BOT under its label and is seeded last (it can still win a match, in theory).
+  playing     level k: every match best of `best_of`, all in parallel (CPU only). Games alternate
+              sides, start from fresh secret seeds, and a drawn game is replayed (up to 3 extra
+              games; still level: more damage over the match, then the higher seed).
+  reviewing   after every level but the final, the survivors build again (round k+1, `review_min`
+              minutes) with their own games' results and replays in rounds/<k+1>/<label>/matches/.
+              A bot that fails the gate after a review keeps its last bot that passed.
+  champion    the final's winner; status done.
+
+Byes: the bracket is the next power of two; the top seeds get the byes (a bye advances, it is not a
+win). A sandbox violation in any game (qualifier or match) disqualifies the competitor: it loses that
+match and is out (event `dq`). Only bot/ is ever taken from a worktree; changes elsewhere are ignored
+(and noted), because matches run from the project's main checkout.
+
+Files: bracket.json (the tree, every match and game, the phase), bracket/<match>/g<n>/ (result.json,
+replay.js, index.html: open it to watch), bracket/qualifier/<label>-<baseline>-<n>/. The leaderboard
+gets one entry per competitor (placement, wins, losses, game win rate; score 4 + 6 x matches won /
+levels, so for 8: champion 10, final 8, semis 6, quarters 4) and one history row per level played
+(score 10 x the share of that match's decided games it won), which the Models view reads like rounds.
+Restart-safe: a finished game (its result.json) is never replayed, builds reuse their harness.log.
+"""
+from __future__ import annotations
+
+import concurrent.futures as cf
+import json
+import os
+import pathlib
+import secrets
+import shlex
+import shutil
+import subprocess
+import tarfile
+import io
+import time
+
+import yaml
+
+MATCH_CMD = "python3 arena/match.py --game {game} {a} {b} --seed {seed} --out {out} --names {names}"
+GATE_CMD = "python3 arena/gate.py --game {game} {{worktree}} {{out}}"
+EXTRA_GAMES = 3          # replays allowed for drawn games in one match
+LEVEL_NAMES = {1: "Final", 2: "Semifinals", 3: "Quarterfinals", 4: "Round of 16", 5: "Round of 32"}
+WORKERS = max(2, min(8, (os.cpu_count() or 4) // 4))
+
+
+def is_bracket(s):
+    return str(s.get("format") or "").lower() == "bracket"
+
+
+def game_info(project, game):
+    p = pathlib.Path(project) / "games" / game / "game.yaml"
+    info = yaml.safe_load(p.read_text()) if p.exists() else {}
+    info = info or {}
+    info.setdefault("name", game)
+    info.setdefault("title", game.capitalize())
+    info.setdefault("bot", "bot/bot.py")
+    info.setdefault("baselines", ["random"])
+    info.setdefault("rules", "rules.md")
+    return info
+
+
+def list_games(project):
+    """Every game in <project>/games/*: [{name, title, summary}]."""
+    out = []
+    root = pathlib.Path(project) / "games"
+    if root.is_dir():
+        for d in sorted(root.iterdir()):
+            if d.is_dir() and (d / "engine.py").exists():
+                i = game_info(project, d.name)
+                out.append({"name": d.name, "title": str(i.get("title")), "summary": str(i.get("summary") or "")})
+    return out
+
+
+def seed_order(size):
+    """Bracket positions of seeds 1..size, so 1 and 2 can only meet in the final: 8 -> 1 8 4 5 2 7 3 6."""
+    order = [1]
+    while len(order) < size:
+        n = len(order) * 2
+        order = [x for s in order for x in (s, n + 1 - s)]
+    return order
+
+
+def level_name(level, levels):
+    return LEVEL_NAMES.get(levels - level + 1, f"Level {level}")
+
+
+class Bracket:
+    def __init__(self, cm, c):
+        self.cm, self.c = cm, c
+        self.path = c.dir / "bracket.json"
+        self.root = c.dir / "bracket"
+
+    # -- state ------------------------------------------------------------------------------------
+    def load(self):
+        return json.loads(self.path.read_text()) if self.path.exists() else None
+
+    def save(self, st):
+        st["updated"] = self.cm.now()
+        tmp = self.path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(st, indent=1))
+        tmp.replace(self.path)
+
+    def phase(self, st, phase, level=None, text=""):
+        st["phase"] = phase
+        if level is not None:
+            st["level"] = level
+        self.save(st)
+        self.c.event(st.get("round", 0), "phase", "compete", text or phase)
+
+    # -- games ------------------------------------------------------------------------------------
+    def play(self, s, out, a_bot, b_bot, names):
+        """One game through the project's match command (from the main checkout, so the engine is the
+        project's own). A finished game (result.json) is read back, never replayed."""
+        res_file = out / "result.json"
+        if res_file.exists():
+            try:
+                return json.loads(res_file.read_text())
+            except ValueError:
+                pass
+        out.mkdir(parents=True, exist_ok=True)
+        seed = secrets.randbits(48)       # secret until played: nothing a competitor can test with
+        cmd = (s.get("match") or MATCH_CMD).format(game=s["game"], a=shlex.quote(str(a_bot)), b=shlex.quote(str(b_bot)),
+                                                   seed=seed, out=shlex.quote(str(out)),
+                                                   names=shlex.quote(",".join(names)))
+        for attempt in range(2):
+            h = subprocess.run(cmd, shell=True, cwd=self.c.project, capture_output=True, text=True, timeout=900)
+            if h.returncode == 0 and res_file.exists():
+                return json.loads(res_file.read_text())
+            time.sleep(2)
+        (out / "match.log").write_text(f"$ {cmd}\nexit {h.returncode}\n{h.stdout}\n{h.stderr}")
+        raise RuntimeError(f"the match command failed ({h.returncode}): {(h.stderr or h.stdout)[-300:]}")
+
+    @staticmethod
+    def game_row(res, n, a_label, b_label, rel):
+        """A game as bracket.json keeps it: who played which side, who won, why, the headline stats."""
+        side = {"A": a_label, "B": b_label}
+        st = res.get("stats") or {}
+        return {"n": n, "seed": res.get("seed"), "A": a_label, "B": b_label,
+                "winner": side.get(res.get("winner")), "reason": res.get("reason", ""), "ticks": res.get("ticks"),
+                "stats": {side[x]: {k: st.get(x, {}).get(k) for k in ("hp", "shots", "hits", "damage_dealt", "damage_taken",
+                                                                     "pickups", "faults", "timeouts", "avg_ms", "max_ms")}
+                          for x in ("A", "B")},
+                "violations": {side[x]: (res.get("violations") or {}).get(x) or [] for x in ("A", "B")},
+                "dir": rel}
+
+    # -- bots -------------------------------------------------------------------------------------
+    def snapshot(self, label, rnd, wt, sha):
+        """Copy bot/ from the competitor's commit (not its working tree) to rounds/<rnd>/<label>/bot/."""
+        dst = self.c.dir / "rounds" / str(rnd) / label
+        bot_dir = dst / "bot"
+        if bot_dir.exists():
+            shutil.rmtree(bot_dir)
+        data = subprocess.run(["git", "-C", str(wt), "archive", sha, "bot"], capture_output=True).stdout
+        if not data:
+            return None
+        with tarfile.open(fileobj=io.BytesIO(data)) as tf:
+            members = [m for m in tf.getmembers() if (m.isfile() or m.isdir()) and not m.name.startswith("/")
+                       and ".." not in pathlib.PurePosixPath(m.name).parts]
+            tf.extractall(dst, members=members)
+        return bot_dir if (bot_dir / "bot.py").exists() else None
+
+    def bot_for(self, st, label, s):
+        comp = st["competitors"][label]
+        if comp.get("bot"):
+            return self.c.dir / comp["bot"]
+        return self.c.project / "games" / s["game"] / "bots" / "random"
+
+    def outside_bot(self, diff_path):
+        try:
+            text = pathlib.Path(diff_path).read_text(errors="replace")
+        except OSError:
+            return []
+        out = []
+        for line in text.splitlines():
+            if line.startswith("diff --git a/"):
+                p = line.split(" b/", 1)[-1]
+                if not p.startswith("bot/"):
+                    out.append(p)
+        return out
+
+    # -- builds -----------------------------------------------------------------------------------
+    def build(self, s, st, rnd, labels, minutes):
+        cm, c = self.cm, self.c
+        st["round"] = rnd
+        c.save(status="running", round=rnd)
+        roster = {w["label"]: w for w in s["roster"]}
+        timeout = int(minutes) * 60
+        whos = [roster[x] for x in labels]
+        with cf.ThreadPoolExecutor(max(1, len(whos))) as ex:
+            entries = list(ex.map(lambda a: cm.build_entry(c, s, rnd, a[0], a[1], None, timeout), enumerate(whos)))
+        for e in entries:
+            label = e["label"]
+            comp = st["competitors"][label]
+            out = c.dir / "rounds" / str(rnd) / label
+            if (out / "peeks.json").exists() and not comp.get("dq"):
+                # A tool call named a rival's folder, worktree, branch or the bracket's files: the
+                # prompt says this disqualifies, and in a bracket a rival's code is the whole game.
+                try:
+                    seen = json.loads((out / "peeks.json").read_text())
+                except ValueError:
+                    seen = ["(unreadable peeks.json)"]
+                self.disqualify(st, label, f"read a rival's or a private file in round {rnd}: {'; '.join(map(str, seen[:2]))[:200]}")
+            stray = self.outside_bot(out / "diff.patch")
+            if stray:
+                c.event(rnd, "note", label, f"changed files outside bot/ (ignored: only bot/ plays): {', '.join(stray[:4])}")
+            got = None
+            if e.get("harness_ok"):
+                got = self.snapshot(label, rnd, c.worktree(label), e.get("sha") or "HEAD")
+            comp.setdefault("builds", []).append({"round": rnd, "sha": e.get("sha"), "gate": bool(e.get("harness_ok")),
+                                                  "used": bool(got)})
+            if got:
+                comp["bot"] = str(got.relative_to(c.dir))
+                comp["bot_round"] = rnd
+                comp["sha"] = e.get("sha")
+                c.event(rnd, "gate", label, f"passed: bot from {e.get('sha')} plays")
+            elif comp.get("bot"):
+                c.event(rnd, "gate", label, f"failed: keeps its round {comp.get('bot_round')} bot")
+            else:
+                c.event(rnd, "gate", label, "failed: no bot of its own, plays with the random bot")
+            comp["gate"] = bool(comp.get("bot"))
+        self.save(st)
+        return entries
+
+    # -- qualifier --------------------------------------------------------------------------------
+    def qualify(self, s, st):
+        info = game_info(self.c.project, s["game"])
+        q = st.setdefault("qualifier", {"games": [], "points": {}})
+        jobs = []
+        for label, comp in st["competitors"].items():
+            if not comp.get("bot"):
+                continue
+            for base in info["baselines"]:
+                bp = self.c.project / "games" / s["game"] / "bots" / base / "bot.py"
+                for n in (1, 2):
+                    mine = self.bot_for(st, label, s) / "bot.py"
+                    a, b, names = (mine, bp, (label, base)) if n == 1 else (bp, mine, (base, label))
+                    rel = f"bracket/qualifier/{label}-{base}-{n}"
+                    jobs.append((label, base, n, a, b, names, rel))
+
+        def one(j):
+            label, base, n, a, b, names, rel = j
+            return j, self.play(s, self.c.dir / rel, a, b, names)
+
+        rows = []
+        with cf.ThreadPoolExecutor(WORKERS) as ex:
+            for (label, base, n, a, b, names, rel), res in ex.map(one, jobs):
+                row = self.game_row(res, n, names[0], names[1], rel)
+                row["label"], row["baseline"] = label, base
+                rows.append(row)
+        points, margin = {}, {}
+        for r in rows:
+            lab = r["label"]
+            points[lab] = points.get(lab, 0.0) + (1.0 if r["winner"] == lab else 0.5 if r["winner"] is None else 0.0)
+            me = r["stats"].get(lab) or {}
+            margin[lab] = margin.get(lab, 0) + (me.get("damage_dealt") or 0) - (me.get("damage_taken") or 0)
+            if r["violations"].get(lab):
+                self.disqualify(st, lab, f"sandbox violation in the qualifier: {r['violations'][lab][0]}")
+        q["games"], q["points"], q["margin"] = rows, points, margin
+        labels = list(st["competitors"])
+        order = sorted(labels, key=lambda x: (not st["competitors"][x].get("bot"), bool(st["competitors"][x].get("dq")),
+                                              -points.get(x, 0), -margin.get(x, 0), labels.index(x)))
+        for i, lab in enumerate(order, 1):
+            st["competitors"][lab]["seed"] = i
+        self.save(st)
+        self.c.event(st.get("round", 1), "qualified", "compete",
+                     "seeds: " + ", ".join(f"{i}. {x} ({points.get(x, 0):g} pts)" for i, x in enumerate(order, 1)))
+        return order
+
+    def disqualify(self, st, label, why):
+        comp = st["competitors"][label]
+        if not comp.get("dq"):
+            comp["dq"] = why
+            comp["status"] = "out"
+            self.c.event(st.get("round", 0), "dq", label, why)
+
+    # -- the tree ---------------------------------------------------------------------------------
+    def draw(self, st, order):
+        n = len(order)
+        size = 1
+        while size < n:
+            size *= 2
+        levels = max(1, size.bit_length() - 1)
+        pos = seed_order(size)
+        by_seed = {i + 1: lab for i, lab in enumerate(order)}
+        first = []
+        for m in range(size // 2):
+            sa, sb = pos[2 * m], pos[2 * m + 1]
+            first.append({"id": f"L1M{m + 1}", "a": by_seed.get(sa), "b": by_seed.get(sb), "seed_a": sa,
+                          "seed_b": sb if sb <= n else None, "games": [], "wins": {}, "winner": None, "done": False})
+        st["levels"] = levels
+        st["tree"] = [{"level": 1, "name": level_name(1, levels), "matches": first}]
+        for k in range(2, levels + 1):
+            st["tree"].append({"level": k, "name": level_name(k, levels),
+                               "matches": [{"id": f"L{k}M{m + 1}", "a": None, "b": None, "games": [], "wins": {},
+                                            "winner": None, "done": False} for m in range(size >> k)]})
+        self.save(st)
+
+    def advance(self, st, k):
+        """Fill level k+1 from level k's winners."""
+        if k >= st["levels"]:
+            return
+        nxt = st["tree"][k]["matches"]
+        for i, m in enumerate(st["tree"][k - 1]["matches"]):
+            slot = nxt[i // 2]
+            key = "a" if i % 2 == 0 else "b"
+            slot[key] = m["winner"]
+            slot["seed_" + key] = st["competitors"][m["winner"]]["seed"] if m["winner"] else None
+        self.save(st)
+
+    def play_match(self, s, st, m, k):
+        a, b = m["a"], m["b"]
+        if m.get("done"):
+            return m
+        if a is None or b is None:            # a bye (or an empty slot)
+            m.update(winner=a or b, bye=True, done=True)
+            return m
+        gone = [x for x in (a, b) if st["competitors"][x].get("dq")]
+        if gone:                              # disqualified earlier: a walkover
+            win = next((x for x in (a, b) if x not in gone), a)
+            m.update(winner=win, walkover=True, how="walkover (disqualified)", done=True)
+            loser = b if win == a else a
+            st["competitors"][loser]["status"] = "out"
+            st["competitors"][loser]["out_level"] = k
+            return m
+        need = int(s.get("best_of", 3)) // 2 + 1
+        cap = int(s.get("best_of", 3)) + EXTRA_GAMES
+        sa, sb = st["competitors"][a]["seed"], st["competitors"][b]["seed"]
+        hi = a if sa <= sb else b
+        lo = b if hi == a else a
+        wins = {a: 0, b: 0}
+        dmg = {a: 0, b: 0}
+        games = []
+        n = 0
+        decided = None
+        while n < cap:
+            n += 1
+            first, second = (hi, lo) if n % 2 == 1 else (lo, hi)
+            rel = f"bracket/{m['id']}/g{n}"
+            res = self.play(s, self.c.dir / rel, self.bot_for(st, first, s) / "bot.py",
+                            self.bot_for(st, second, s) / "bot.py", (first, second))
+            row = self.game_row(res, n, first, second, rel)
+            games.append(row)
+            for lab in (a, b):
+                dmg[lab] += (row["stats"].get(lab) or {}).get("damage_dealt") or 0
+            bad = [lab for lab in (a, b) if row["violations"].get(lab)]
+            for lab in bad:
+                self.disqualify(st, lab, f"sandbox violation in {m['id']} game {n}: {row['violations'][lab][0]}")
+            if bad:
+                ok = [x for x in (a, b) if x not in bad]
+                decided = (ok[0] if ok else hi), "disqualification"
+                break
+            if row["winner"]:
+                wins[row["winner"]] += 1
+            self.c.event(st.get("round", 0), "game", m["id"],
+                         f"g{n}: {row['winner'] or 'draw'} ({row['reason']}) {a} {wins[a]}-{wins[b]} {b}")
+            if max(wins.values()) >= need:
+                decided = max(wins, key=wins.get), "games"
+                break
+            if self.c.stopped():
+                return None
+        if decided is None:
+            if wins[a] != wins[b]:
+                decided = max(wins, key=wins.get), f"more games won after {n}"
+            elif dmg[a] != dmg[b]:
+                decided = max(dmg, key=dmg.get), "level on games: more damage over the match"
+            else:
+                decided = hi, "level on games and damage: the higher seed"
+        m.update(games=games, wins=wins, damage=dmg, winner=decided[0], how=decided[1], done=True)
+        loser = b if decided[0] == a else a
+        st["competitors"][loser]["status"] = "out"
+        st["competitors"][loser]["out_level"] = k
+        self.c.event(st.get("round", 0), "match", m["id"],
+                     f"{decided[0]} beats {loser} {wins[decided[0]]}-{wins[loser]} ({decided[1]})")
+        return m
+
+    def play_level(self, s, st, k):
+        lvl = st["tree"][k - 1]
+        self.phase(st, "playing", k, f"playing {lvl['name'].lower()} (level {k} of {st['levels']})")
+        with cf.ThreadPoolExecutor(max(1, min(WORKERS, len(lvl["matches"])))) as ex:
+            done = list(ex.map(lambda m: self.play_match(s, st, m, k), lvl["matches"]))
+        if any(m is None for m in done):
+            return False
+        self.save(st)
+        return True
+
+    # -- review material --------------------------------------------------------------------------
+    def stage_matches(self, st, label, rnd):
+        """Copy the competitor's own games (results and replays, never a bot) into its round folder."""
+        dst = self.c.dir / "rounds" / str(rnd) / label / "matches"
+        lines = []
+        for lvl in st.get("tree", []):
+            for m in lvl["matches"]:
+                if label not in (m.get("a"), m.get("b")) or m.get("bye") or not m.get("done"):
+                    continue
+                other = m["b"] if m["a"] == label else m["a"]
+                lines.append(f"\n### {lvl['name']} ({m['id']}) against {other}: "
+                             f"{'won' if m['winner'] == label else 'lost'} {m['wins'].get(label, 0)}-{m['wins'].get(other, 0)}")
+                for g in m["games"]:
+                    src = self.c.dir / g["dir"]
+                    to = dst / m["id"] / f"g{g['n']}"
+                    if src.exists() and not to.exists():
+                        to.mkdir(parents=True, exist_ok=True)
+                        for f in ("result.json", "replay.js", "index.html"):
+                            if (src / f).exists():
+                                shutil.copyfile(src / f, to / f)
+                    me, en = g["stats"].get(label) or {}, g["stats"].get(other) or {}
+                    side = "A" if g["A"] == label else "B"
+                    res = "won" if g["winner"] == label else "draw" if g["winner"] is None else "lost"
+                    lines.append(f"- g{g['n']} as {side}: {res} ({g['reason']}, {g['ticks']} ticks). You: {me.get('hits')}/"
+                                 f"{me.get('shots')} hits, {me.get('damage_dealt')} dealt, {me.get('damage_taken')} taken, "
+                                 f"{me.get('pickups')} pickups, {me.get('faults')} faults, avg {me.get('avg_ms')} ms. "
+                                 f"Them: {en.get('hits')}/{en.get('shots')} hits. Replay: {to}/replay.js")
+        q = [g for g in (st.get("qualifier") or {}).get("games", []) if g.get("label") == label]
+        if q:
+            lines.append("\n### Qualifier (against the baselines)")
+            for g in q:
+                lines.append(f"- vs {g['baseline']} g{g['n']}: {'won' if g['winner'] == label else 'draw' if g['winner'] is None else 'lost'}"
+                             f" ({g['reason']})")
+        return "\n".join(lines)
+
+    # -- leaderboard ------------------------------------------------------------------------------
+    def leaderboard(self, s, st, final=False):
+        levels = st.get("levels") or 1
+        rows, hist = [], []
+        for label, comp in st["competitors"].items():
+            mw = ml = gw = gl = 0
+            for lvl in st.get("tree", []):
+                for m in lvl["matches"]:
+                    if label not in (m.get("a"), m.get("b")) or not m.get("done") or m.get("bye"):
+                        continue
+                    other = m["b"] if m["a"] == label else m["a"]
+                    w, l_ = m["wins"].get(label, 0), m["wins"].get(other, 0)
+                    gw, gl = gw + w, gl + l_
+                    won = m["winner"] == label
+                    mw, ml = mw + won, ml + (not won)
+                    hist.append({"round": lvl["level"], "label": label, "score": round(10.0 * w / max(1, w + l_), 2),
+                                 "dq": bool(comp.get("dq")), "model": comp["model"], "kind": comp["kind"], "judge": "bracket",
+                                 "match": m["id"], "won": won})
+            advanced = sum(1 for lvl in st.get("tree", []) for m in lvl["matches"] if m.get("winner") == label and m.get("done"))
+            score = 0.0 if comp.get("dq") else round(4 + 6.0 * advanced / levels, 2)
+            out = comp.get("out_level")
+            if st.get("champion") == label:
+                place = "1"
+            elif out:
+                lo, hi = 2 ** (levels - out) + 1, 2 ** (levels - out + 1)
+                place = str(lo) if lo == hi else f"{lo}-{hi}"
+            else:
+                place = None
+            status = ("Champion" if st.get("champion") == label else f"DQ: {comp['dq']}" if comp.get("dq")
+                      else f"Out in the {level_name(out, levels).lower()}" if out else "Still in")
+            rows.append({"label": label, "model": comp["model"], "kind": comp["kind"], "score": score,
+                         "dq": bool(comp.get("dq")), "dq_reasons": [comp["dq"]] if comp.get("dq") else [],
+                         "axes": {}, "summary": f"{status} · matches {mw}-{ml} · games {gw}-{gl}"
+                         + ("" if comp.get("bot") else " · no bot of its own (random)"),
+                         "nudges": [], "branch": self.c.branch(label), "sha": comp.get("sha"), "evidence": [],
+                         "placement": place, "seed": comp.get("seed"), "wins": mw, "losses": ml,
+                         "games_won": gw, "games_lost": gl, "win_rate": round(gw / (gw + gl), 3) if gw + gl else None,
+                         "gate": bool(comp.get("bot")), "status": "champion" if st.get("champion") == label else comp.get("status", "in")})
+        rows.sort(key=lambda r: (-r["score"], -(r["win_rate"] or 0), r["seed"] or 99))
+        self.c.write_board({"round": st.get("level") or 0, "updated": self.cm.now(), "target": s.get("target"),
+                            "format": "bracket", "entries": rows, "history": hist})
+
+    def archive(self, k):
+        try:
+            self.cm.traces.archive(self.c, self.c.spec(), self.c.board(), rounds=[k])
+        except Exception as e:  # noqa: BLE001 -- archiving never stops a competition
+            self.c.event(k, "error", "compete", f"archiving level {k} failed: {e!r}")
+
+
+def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
+    """The build prompt for a bracket competitor (round 1: the first build; later: a review window)."""
+    who = who or {}
+    info = game_info(c.project, s["game"])
+    st = Bracket(cm, c).load() or {}
+    rules_path = c.project / "games" / s["game"] / info["rules"]
+    rules = rules_path.read_text() if rules_path.exists() else ""
+    n = len(s.get("roster") or [])
+    review = rnd > 1
+    minutes = s.get("review_min", 30) if review else s.get("timeout_min", 60)
+    harness = f"cd {c.project} && " + s["harness"].format(worktree=wt, out=out / "selfcheck", port=0)
+    parts = [
+        f"You are competitor {label} in a knockout bracket of {n} bots playing {info['title']}, a 1v1 game. "
+        f"You write the bot; the bots play the matches (best of {s.get('best_of', 3)}, sides alternating, "
+        "fresh secret maps). A loss in a match and you are out.",
+        (f"This is a REVIEW WINDOW ({minutes} minutes): you won your last match. Study your games below, then improve "
+         "your bot for the next match." if review else
+         f"This is the BUILD ({minutes} minutes). Write the best bot you can."),
+        f"Your git worktree is {wt} (branch {c.branch(label)}); work only there. ONLY {info['bot']} and the files "
+        f"beside it in {pathlib.PurePosixPath(info['bot']).parent}/ play: matches copy that folder from your last "
+        "commit and run it with the project's own engine, so changes anywhere else do nothing.",
+        f"Your own round folder is {out}. Nothing else in {c.dir} is yours to read: not the other competitors' "
+        "folders, notebooks, worktrees, branches or bots, and not the bracket's files. Every tool call is logged "
+        "and checked; reading a rival's code is a disqualification.",
+        "\n## How you are scored\n"
+        f"1. The gate (after this build): your bot must load, beat the random bot in at least 2 of 3 games and keep to "
+        "its time limit. Fail it and you play with the random bot instead" + (" (after a review: your last bot that "
+        "passed plays instead)." if review else "."),
+        "2. The qualifier: your bot plays each baseline bot twice; the points seed the bracket (seed 1 meets the "
+        "weakest first).",
+        f"3. The bracket: best of {s.get('best_of', 3)} per match. A drawn game is replayed. Winners get a "
+        f"{s.get('review_min', 30)}-minute review window with their games' replays before the next match.",
+        "\n## Rules and the bot API\n" + rules,
+        "\n## Testing\nThe arena and the baselines are in your worktree too. Play any game you like, with any seeds "
+        "(real matches use secret ones), and read the replays:\n\n"
+        f"    cd {wt} && python3 games/{s['game']}/match.py bot/bot.py games/{s['game']}/bots/dodger/bot.py "
+        f"--seed 7 --out {out}/tests/m7\n\n"
+        f"result.json has the winner and stats; replay.js is `window.REPLAY = <json>;` with every tick's frame "
+        "(strip the prefix and the trailing `;` to parse it). Beat the dodger reliably, on many seeds and both sides, "
+        "before you finish: the other competitors will.",
+        cm.harness_section(c, s, label, out, harness).replace("The judges see exactly what the harness produces",
+                                                              "The gate is exactly this command"),
+        "\n## Anti-gaming\nThe sandbox reports any attempt to use the network, start processes or threads, use ctypes, "
+        "or read outside your bot folder, at once, and it disqualifies you from the whole competition. You cannot "
+        "learn the map seed or the opponent's code during a match; win by playing better.",
+    ]
+    notes = cm.notes_path(c, label)
+    parts.append(
+        f"\n## Your lab notebook\n{notes} is yours alone: private, kept across rounds, never on your branch. READ IT "
+        "FIRST. Before you finish, append this build's entry: what you tried, measured results (win rates against "
+        f"each baseline, on how many seeds), what failed and why, what to try next. Keep it under about "
+        f"{cm.NOTES_MAX_LINES} lines.")
+    prev_round, prev = cm.last_submission(c, label, rnd)
+    if prev.strip():
+        parts.append(f"\n## Your round {prev_round} submission\n" + prev[:4000])
+    if review:
+        parts.append("\n## Your games so far\nYour games' results and replays are in "
+                     f"{out / 'matches'} (the opponents' bots are never shown; their play in the replays is fair game)."
+                     + Bracket(cm, c).stage_matches(st, label, rnd))
+        nxt = next_opponent(st, label)
+        if nxt:
+            parts.append(f"\nNext: {nxt}.")
+    notes_text = cm.feedback(c, ("all", label))
+    if notes_text:
+        parts.append("\n## Feedback from the person running this competition\n" + notes_text)
+    if who.get("kind") == "gateway":
+        parts.append("\nYour replies are capped in length: change files with small Edit calls, never by writing or "
+                     "rewriting a whole large file in one reply.")
+    parts.append("\n## Finish\nRun the gate (the self-check above) and make sure it passes. Append to your notebook. "
+                 "Commit all your work on your branch (git add -A && git commit) before you stop. Then reply with a "
+                 "short submission: your bot's strategy, what changed, and your measured win rates.")
+    return "\n".join(parts)
+
+
+def next_opponent(st, label):
+    for lvl in st.get("tree", []):
+        for m in lvl["matches"]:
+            if not m.get("done") and label in (m.get("a"), m.get("b")):
+                other = m["b"] if m["a"] == label else m["a"]
+                return f"{lvl['name'].lower()} against {other}" if other else f"{lvl['name'].lower()}"
+    return None
+
+
+def check(s):
+    if not s.get("game"):
+        raise RuntimeError("a bracket competition needs `game:` (a folder in games/)")
+    if s.get("rolling"):
+        raise RuntimeError("a bracket competition runs its own phases: turn rolling off")
+
+
+def run(cm, c):
+    """The whole bracket, restart-safe: each phase picks up where bracket.json says it was."""
+    s = c.spec()
+    check(s)
+    br = Bracket(cm, c)
+    st = br.load()
+    if st is None:
+        st = {"game": s["game"], "best_of": int(s.get("best_of", 3)), "phase": "building", "level": 0, "round": 1,
+              "competitors": {w["label"]: {"model": w["model"], "kind": w["kind"], "status": "in"} for w in s["roster"]},
+              "started": cm.now()}
+        br.save(st)
+    labels = list(st["competitors"])
+
+    def stopped():
+        if c.stopped():
+            c.save(status="stopped")
+            c.event(st.get("round", 0), "stopped", "compete", "stopped by request")
+            return True
+        return False
+
+    if not st.get("built"):
+        br.phase(st, "building", 0, f"building: {len(labels)} bots, {s.get('timeout_min', 60)} min")
+        br.build(s, st, 1, labels, s.get("timeout_min", 60))
+        if stopped():
+            return
+        st["built"] = True
+        br.save(st)
+    if not st.get("tree"):
+        br.phase(st, "qualifying", 0, "qualifying: every bot against the baselines")
+        order = br.qualify(s, st)
+        br.draw(st, order)
+        br.leaderboard(s, st)
+    while True:
+        k = next((lvl["level"] for lvl in st["tree"] if not all(m.get("done") for m in lvl["matches"])), None)
+        if k is None:
+            break
+        review_round = k            # the bot that plays level k was built in round k (or kept from before)
+        if k > 1 and not st.get(f"reviewed_{k - 1}"):
+            alive = [x for x in labels if st["competitors"][x].get("status") != "out"]
+            br.phase(st, "reviewing", k - 1, f"review window: {', '.join(alive)} improve their bots "
+                                             f"({s.get('review_min', 30)} min)")
+            br.build(s, st, review_round, alive, s.get("review_min", 30))
+            if stopped():
+                return
+            st[f"reviewed_{k - 1}"] = True
+            br.save(st)
+        if not br.play_level(s, st, k) and stopped():
+            return
+        if stopped():
+            return
+        br.advance(st, k)
+        br.leaderboard(s, st)
+        br.archive(k)
+    final = st["tree"][-1]["matches"][0]
+    st["champion"] = final["winner"]
+    st["competitors"][final["winner"]]["status"] = "champion"
+    br.phase(st, "champion", st["levels"], f"champion: {final['winner']}")
+    br.leaderboard(s, st, final=True)
+    c.save(status="done", winner=final["winner"])
+    c.event(st.get("round", 0), "winner", final["winner"],
+            f"champion of {st['levels']} levels ({st['competitors'][final['winner']]['model']})")

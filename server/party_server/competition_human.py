@@ -25,6 +25,7 @@ import hmac
 import json
 import mimetypes
 import os
+import re
 import time
 from contextlib import closing
 from typing import Optional
@@ -48,6 +49,10 @@ PREVIEW_CSP = ("default-src 'self' data: blob:; script-src 'self' 'unsafe-inline
                "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; "
                "media-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'none'; "
                "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+# A bracket game's replay (competition_bracket.py) is served by the same signed route: its token
+# carries this round and the game's folder (bracket/<match>/g<n>) as the label.
+REPLAY_ROUND = -1
+REPLAY_DIR = re.compile(r"^bracket/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$")
 PREVIEW_HEADERS = {"Content-Security-Policy": PREVIEW_CSP, "X-Content-Type-Options": "nosniff",
                    "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
 
@@ -286,7 +291,12 @@ def serve_preview(token: str, path: str = "", app: Party = Depends(party)):
         raise HTTPException(404, "that link has expired")
     project_id, slug, rnd, label = hit
     folder = os.path.realpath(comp._folder(app, project_id, slug))
-    root = os.path.realpath(os.path.join(folder, "rounds", str(rnd), label, "evidence"))
+    if rnd == REPLAY_ROUND:   # a bracket game's replay: `label` is its folder, bracket/<match>/g<n>
+        if not REPLAY_DIR.match(label) or ".." in label.split("/"):
+            raise HTTPException(404, "no such file")
+        root = os.path.realpath(os.path.join(folder, label))
+    else:
+        root = os.path.realpath(os.path.join(folder, "rounds", str(rnd), label, "evidence"))
     if "\x00" in path or path.startswith("/") or not root.startswith(folder + os.sep):
         raise HTTPException(404, "no such file")
     full = os.path.realpath(os.path.join(root, path))
