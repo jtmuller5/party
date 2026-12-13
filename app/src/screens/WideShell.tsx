@@ -173,7 +173,7 @@ export default function WideShell() {
         </View>
       ) : (
         <>
-          {list && listOpen && (
+          {list && (listOpen || !sel) && (
             <View style={{width: LIST, borderLeftWidth: 1, borderRightWidth: 1, borderColor: t.line, backgroundColor: t.surface}}>
               {dest === 'projects' && projectId ? (
                 <ProjectScreen
