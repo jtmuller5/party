@@ -143,7 +143,8 @@ def write_arena_files(folder: str, title: str, game: dict, rounds: int, per_roun
                 f"- By place: {n - 1} for first down to 0 for last (shared places share the points).\n"
                 "- 0.5 per kill.\n\nThe standings: total points, then wins, then kills. The board's score is "
                 f"10 x average points / {n - 1}.\n\n## Gates (fail = plays as the random bot)\n\n- Loads and answers.\n"
-                "- Lasts 300 ticks in each of 2 free-for-alls against the baselines, and deals damage.\n- Keeps to "
+                "- In 2 free-for-alls against the baselines: never forfeits, lasts 300 ticks or finishes above last in "
+                "at least one, and deals damage.\n- Keeps to "
                 "time.\n- No sandbox violation.\n\n## Disqualification\n\n- Any sandbox violation in any game.\n- "
                 "Reading a rival's code, notebook or round folder.\n- Teaming: two bots that spare each other while "
                 "each is the other's nearest clear target (the arena counts it every round), or any signalling.\n")

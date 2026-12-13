@@ -6,8 +6,8 @@ everyone, round after round.
 `max_rounds: R`. Phases (arena.json `phase`):
 
   building    round 1: every competitor writes its bot within timeout_min. The harness is the game's arena
-              gate (`arena/gate.py --players N`): it loads, survives N-player games against the baselines,
-              deals damage, keeps to time. A passing bot is copied from its commit to rounds/1/<label>/bot/.
+              gate (`arena/gate.py --players N`): it loads, survives free-for-alls against the baselines (no
+              forfeit; 300 ticks or above last in one of 2), deals damage, keeps to time. A passing bot is copied from its commit to rounds/1/<label>/bot/.
               A competitor that fails plays with the RANDOM BOT under its label (it stays in).
   playing     round r: K games, each with every bot, in parallel, each on a fresh secret seed. Seats rotate
               by one every game (a global count), so over N games every bot starts from every spawn.
@@ -383,8 +383,8 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
         "notebooks, worktrees, branches or bots, and not the arena's files. Every tool call is logged and checked; "
         "reading a rival's code is a disqualification.",
         "\n## How you are scored\n"
-        f"1. The gate (after this build): your bot must load, last at least 300 ticks in each of 2 free-for-alls against "
-        "the baselines, deal some damage and keep to its time limit. Fail it and you play with the random bot instead"
+        f"1. The gate (after this build): in 2 free-for-alls against the baselines your bot must load, never forfeit, "
+        "last at least 300 ticks or finish above last in at least one, deal some damage and keep to its time limit. Fail it and you play with the random bot instead"
         + (" (after a review: your last bot that passed plays instead)." if review else "."),
         f"2. Every game: points by place, {n - 1} for first down to 0 for last (shared places share the points), plus "
         f"{bonus:g} per kill. The standings are total points (then wins, then kills).",

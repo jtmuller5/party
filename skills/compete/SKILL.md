@@ -460,8 +460,10 @@ match: "python3 arena/match.py --game {game} {bots} --seed {seed} --out {out} --
    (notebook, self-check, bail, traces, the read fence) and an arena prompt (the game's rules with its
    free-for-all section, the scoring, how to play test free-for-alls). The harness is the **arena gate**:
    two free-for-alls of 3-4 seats (the bot and the baselines), the bot on a different spawn each; it must
-   load, last 300 ticks in each without forfeiting, deal some damage (an idle bot fails), keep to time
-   (1% of ticks late at most) and cause no sandbox violation. A passing bot is copied from its commit to
+   load, never forfeit, last 300 ticks or finish above last in at least one of them, deal some damage (an
+   idle bot fails), keep to time (1% of ticks late at most) and cause no sandbox violation. ("Last 300
+   ticks in every game" failed the chaser baseline, an aggressive working bot, which would then have
+   played as the random bot: the gate catches broken bots, not weak ones.) A passing bot is copied from its commit to
    `rounds/1/<label>/bot/`. A competitor that fails plays with the random bot under its label.
 2. **playing round r**: K games in parallel, each with every bot that is not disqualified, each on a fresh
    secret seed. **Seats rotate** by one every game (a count kept across rounds), so over N games every bot
