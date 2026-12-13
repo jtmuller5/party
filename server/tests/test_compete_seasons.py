@@ -5,6 +5,7 @@ the others. (An arena keeping going: test_compete_arena.py.)
 
 Same stub game as test_compete_bracket.py: a bot is `STRENGTH = n` and the stronger one wins."""
 import json
+import threading
 
 import yaml
 
@@ -159,3 +160,149 @@ def test_season_two_replays_are_served():
     from party_server import competition_human as ch
     assert ch.REPLAY_DIR.match("bracket/s2/L1M1/g1") and ch.REPLAY_DIR.match("bracket/L1M1/g1")
     assert not ch.REPLAY_DIR.match("bracket/s2/L1M1/g1/x") and not ch.REPLAY_DIR.match("bracket/sx/L1M1/g1")
+
+
+# --- Roster changes at a season boundary ---------------------------------------------------------
+
+def _watch(cm, monkeypatch, during=None):
+    """Record every build's timeout; `during(c, label, rnd)` runs before each build (a change made mid-season)."""
+    timeouts, inner = {}, cm.build_entry
+
+    def wrap(c, s, rnd, i, who, bb, timeout):
+        if during:
+            during(c, who["label"], rnd)
+        timeouts[(who["label"], rnd)] = (timeout, who["kind"], who["model"])
+        return inner(c, s, rnd, i, who, bb, timeout)
+    monkeypatch.setattr(cm, "build_entry", wrap)
+    return timeouts
+
+
+def test_a_newcomer_added_mid_season_plays_the_next_season(repo, monkeypatch):
+    cm = _load("compete")
+    # P5 (strong) and P6 (its gate fails) are added while season 1's bots are building.
+    plan = {"P1": [5, 6], "P2": [7, 7], "P3": [3, 3], "P4": [4, 4], "P5": [40], "P6": [None]}
+    c = _comp(cm, repo, [plan[x] for x in ("P1", "P2", "P3", "P4")])
+    _set(c, timeout_min=5)          # a newcomer's first build: max(5, the season review's 2) = 5 min
+
+    def add_two(c, label, rnd):
+        with lock:
+            first = rnd == 1 and not once
+            once.append(1)
+        if first:
+            s = c.spec()
+            s["roster"] += [{"label": "P5", "kind": "claude", "model": "sonnet", "joined_season": 2},
+                            {"label": "P6", "kind": "codex", "model": "astra", "joined_season": 2}]
+            (c.dir / "competition.yaml").write_text(yaml.safe_dump(s))
+    lock, once = threading.Lock(), []
+    fake_builds(cm, monkeypatch, plan)
+    timeouts = _watch(cm, monkeypatch, add_two)
+    cm.cmd_run(c)
+    st = json.loads((c.dir / "bracket.json").read_text())
+    # season 1 played with the four it started with
+    assert sorted(st["competitors"]) == ["P1", "P2", "P3", "P4"] and st["levels"] == 2
+    assert not any(lab in ("P5", "P6") for lab, _ in timeouts)
+    _set(c, max_seasons=2, status="running")
+    cm.cmd_run(c)
+    st = json.loads((c.dir / "bracket.json").read_text())
+    p5, p6 = st["competitors"]["P5"], st["competitors"]["P6"]
+    assert (p5["model"], p5["kind"], p6["model"], p6["kind"]) == ("sonnet", "claude", "astra", "codex")
+    # a bracket of 8 with two byes; the newcomers seeded after the four returning bots, in roster order
+    assert st["levels"] == 3 and (p5["seed"], p6["seed"]) == (5, 6)
+    assert sorted(m["seed_b"] is None for m in st["seasons"][1]["tree"][0]["matches"]).count(True) == 2
+    base = st["round_base"]
+    # first builds in the season review window, for the longer of the two windows; the returning bots review
+    assert timeouts[("P5", base + 1)] == (300, "claude", "sonnet") and timeouts[("P1", base + 1)][0] == 120
+    p5_prompt = (c.dir / "rounds" / str(base + 1) / "P5" / "prompt.md").read_text()
+    assert "FIRST BUILD (5 minutes)" in p5_prompt and "join this competition at season 2" in p5_prompt
+    assert "seed 5" in p5_prompt and "REVIEW WINDOW" not in p5_prompt.split("## How you are scored")[0]
+    p1_prompt = (c.dir / "rounds" / str(base + 1) / "P1" / "prompt.md").read_text()
+    assert "SEASON 2's REVIEW WINDOW" in p1_prompt
+    # the gate: P5 passed, P6 failed and plays with the random bot
+    assert p5["bot"] and not p6.get("bot")
+    ev = _events(c)
+    assert "failed: no bot of its own, plays with the random bot" in ev
+    assert "new this season, seeded after the returning bots: P5, P6" in ev
+    # P5 (40) wins season 2; the bracket and the leaderboard list both newcomers
+    assert st["champion"] == "P5"
+    b = c.board()
+    labels = {e["label"]: e for e in b["entries"]}
+    assert {"P5", "P6"} <= set(labels) and labels["P5"]["model"] == "sonnet"
+    assert any(h["label"] == "P5" and h["model"] == "sonnet" and h["season"] == 2 for h in b["history"])
+    assert any(x["label"] == "P5" and x["titles"] == 1 for x in b["all_time"]["competitors"])
+
+
+def test_bench_unbench_and_a_model_swap_at_season_boundaries(repo, monkeypatch):
+    cm = _load("compete")
+    plan = {"P1": [5], "P2": [7], "P3": [3], "P4": [4]}
+    c = _comp(cm, repo, list(plan.values()))
+    fake_builds(cm, monkeypatch, plan)
+    timeouts = _watch(cm, monkeypatch)
+    cm.cmd_run(c)
+    # between seasons: bench P4, swap P2 to claude:opus
+    s = c.spec()
+    s["roster"][3]["benched"] = True
+    s["roster"][1].update(kind="claude", model="opus")
+    s.update(max_seasons=2, status="running")
+    (c.dir / "competition.yaml").write_text(yaml.safe_dump(s))
+    cm.cmd_run(c)
+    st = json.loads((c.dir / "bracket.json").read_text())
+    base2 = st["round_base"]
+    assert st["competitors"]["P4"]["status"] == "benched" and "seed" not in st["competitors"]["P4"]
+    assert st["levels"] == 2 and not any(lab == "P4" and r > base2 for lab, r in timeouts)
+    assert all("P4" not in (m["a"], m["b"]) for lvl in st["tree"] for m in lvl["matches"])
+    assert timeouts[("P2", base2 + 1)][1:] == ("claude", "opus")
+    b = c.board()
+    p4 = next(e for e in b["entries"] if e["label"] == "P4")
+    assert "Sits out this season" in p4["summary"] and p4["score"] == 0
+    # history keeps the model that played each season
+    assert {h["model"] for h in b["history"] if h["label"] == "P2" and h["season"] == 1} == {"local:qwen"}
+    assert {h["model"] for h in b["history"] if h["label"] == "P2" and h["season"] == 2} == {"opus"}
+    assert "sitting out: P4" in _events(c)
+    # season 3: P4 is back, and reviews (it has built before): no first build
+    s = c.spec()
+    s["roster"][3].pop("benched")
+    s.update(max_seasons=3, status="running")
+    (c.dir / "competition.yaml").write_text(yaml.safe_dump(s))
+    cm.cmd_run(c)
+    st = json.loads((c.dir / "bracket.json").read_text())
+    assert st["season"] == 3 and st["competitors"]["P4"]["status"] != "benched" and st["competitors"]["P4"]["seed"]
+    p4p = (c.dir / "rounds" / str(st["round_base"] + 1) / "P4" / "prompt.md").read_text()
+    assert "SEASON 3's REVIEW WINDOW" in p4p and "FIRST BUILD" not in p4p
+
+
+def test_the_roster_messages_say_when_it_plays(client, project, env):
+    pid = project["id"]
+    roster = [{"label": f"P{i}", "kind": "gateway", "model": "local:qwen"} for i in (1, 2, 3)]
+    # a bracket in the middle of season 3
+    d = _folder(env, "duel", _spec("bracket", status="running", roster=roster, max_seasons=3, winner=None),
+                {"season": 3, "champion": None, "phase": "playing", "level": 1})
+    r = client.post(f"/projects/{pid}/competitions/duel/roster", json={"model": "sonnet"})
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert j["joins_text"] == "joins next season (season 4)" and j["joined_season"] == 4 and "joined" not in j
+    assert j["wait"] == "Season 3 is in progress, so it won't play until season 4."
+    assert j["competition"]["join"]["when"] == "joins next season (season 4)"
+    ev = (d / "events.jsonl").read_text()
+    assert "claude:sonnet joins next season (season 4). Season 3 is in progress, so it won't play until season 4." in ev
+    assert "round" not in json.loads(ev.splitlines()[-1])["text"]
+    r = client.patch(f"/projects/{pid}/competitions/duel/roster/P2", json={"benched": True})
+    assert r.status_code == 200 and r.json()["from_text"] == "season 4"
+    assert "sits out from season 4" in (d / "events.jsonl").read_text()
+    # once the season is over and no more are wanted: Keep going
+    (d / "bracket.json").write_text(json.dumps({"season": 3, "champion": "P1"}))
+    j = client.get(f"/projects/{pid}/competitions/duel").json()
+    assert j["join"]["wait"] == "Season 3 is over: season 4 starts when you Keep going."
+    # an arena: playing round 2, then in the review window after round 2
+    a = _folder(env, "brawl", _spec("arena", status="running", roster=roster, winner=None))
+    (a / "arena.json").write_text(json.dumps({"built": True, "phase": "playing", "level": 2}))
+    j = client.post(f"/projects/{pid}/competitions/brawl/roster", json={"model": "sonnet"}).json()
+    assert (j["joins_text"], j["joined"]) == ("joins after round 2", 3)
+    assert j["wait"] == "Round 2 is being played, so it won't play until round 3."
+    (a / "arena.json").write_text(json.dumps({"built": True, "phase": "reviewing", "level": 2}))
+    j = client.get(f"/projects/{pid}/competitions/brawl").json()
+    assert j["join"]["when"] == "joins after round 3"
+    assert j["join"]["wait"] == "The review window after round 2 has started, so it won't play until round 4."
+    # anything else: the next round
+    _folder(env, "plain", _spec("standard", status="running", roster=roster, round=4, winner=None))
+    j = client.post(f"/projects/{pid}/competitions/plain/roster", json={"model": "sonnet"}).json()
+    assert (j["joins_text"], j["joined"]) == ("joins from round 5", 5)

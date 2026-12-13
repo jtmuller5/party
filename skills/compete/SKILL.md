@@ -394,6 +394,19 @@ the others. A new season:
    improved) is the bar. A disqualification lasts for good: that competitor sits out.
 3. **A whole new bracket** in `bracket/s<k>/` (season 1 stays in `bracket/`), with review windows
    for the survivors between levels, recordings, a champion.
+**Roster changes apply at the next season** (2026-12-13: Sonnet and Astra added during season 3 never
+played, because a season's competitors were fixed when it began). Adding a competitor, benching one or
+swapping a model mid-season changes competition.yaml only; `new_season` syncs it (`sync_roster`): a
+newcomer joins `competitors` (`joined_season`), a benched one gets status `benched` (no seed, no build, not
+in the tree, "Sits out this season" on the board), and each competitor's roster entry is pinned in
+`entry`, which every build of the season uses (so a swap lands at the next season's build, never at a level
+review). A **newcomer** (no `builds` yet) does a **first build** in the season review window instead of a
+review: the build prompt, `max(timeout_min, season_review_min)` minutes, the gate, the random bot if it
+fails. **Newcomers are seeded after every returning competitor**, in roster order: the bracket is drawn
+before the review window (so each review knows its first opponent), when a newcomer has no bot to qualify
+with. The bracket grows to the next power of two with byes. History rows keep the model that played each
+season. Party's roster endpoints and the Add a competitor sheet say "joins next season (season N)", and,
+while a season is running, that it won't play until then (`competitions.join_note`).
 `bracket.json`'s top level is always the current season (`season`, `dir`, `round_base`, tree,
 phase, champion); `seasons` holds every finished one with its tree, champion and placements. A
 bracket.json from before seasons reads as season 1. **A restart with nothing left to do exits
@@ -493,6 +506,13 @@ match: "python3 arena/match.py --game {game} {bots} --seed {seed} --out {out} --
    `rounds/<r+1>/<label>/games/r<r>/g<n>/` and summarised in the prompt (place, points, kills, damage,
    when it went out, who won). A bot that fails the gate after a review keeps its last bot that passed.
 4. **done** after round R: the most points wins (then wins, then kills).
+
+**Roster changes apply at the next round boundary**: each review window first syncs competition.yaml
+(`sync_roster`, as a bracket's new season does). A newcomer joins (`joined_round`) with a **first build**
+in that window (the build prompt, `max(timeout_min, review_min)`, the gate, the random bot if it fails)
+and plays from the next round on 0 points (its score is its average points a game); a benched one leaves
+the games. Party says "joins after round N" (while round N is played; once its review window has begun,
+after round N+1), and the roster endpoint refuses more players than the game's `players` maximum.
 
 **Scoring:** per game, points by place, N-1 for first down to 0 for last (places can be shared: two
 tanks with equal keys both get the better place's points), plus `kill_bonus` per kill. The standings

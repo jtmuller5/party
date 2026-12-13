@@ -935,15 +935,38 @@ def add_competitor(project_id: str, slug: str, body: JoinIn, app: Party = Depend
         while f"P{n}" in labels:
             n += 1
         label = f"P{n}"
-        rnd = next_round(spec)
+        fmt = comp._format(spec)
+        if fmt == "arena":
+            most = _arena_max_players(folder, spec)
+            playing = [r for r in roster if isinstance(r, dict) and not r.get("benched")]
+            if most and len(playing) >= most:
+                raise HTTPException(409, f"its game takes at most {most} players: bench one first")
+        # When it plays: a bracket's roster changes apply at the next season, an arena's at the next round
+        # boundary, anything else's at the next round (comp.join_note says which, in words).
+        note = comp.join_note(folder, spec)
         new = {"label": label, **entry}
-        if comp._int(spec.get("round")) > 0:
-            new["joined"] = rnd
+        if fmt == "bracket":
+            if comp._bracket(folder):
+                new["joined_season"] = note["season"]
+        elif comp._int(spec.get("round")) > 0 or (fmt == "arena" and comp._arena(folder)):
+            new["joined"] = note["round"]
         spec["roster"] = roster + [new]
         _write_yaml(folder, spec)
-        _event(folder, comp._int(spec.get("round")), "joined", label,
-               f"{entry['kind']}:{entry['model']} joins from round {rnd}")
-    return {**new, "joins": rnd, "competition": fresh(app, project_id, slug)}
+        text = f"{entry['kind']}:{entry['model']} {note['when']}" + (f". {note['wait']}" if note.get("wait") else "")
+        _event(folder, comp._int(spec.get("round")), "joined", label, text)
+    return {**new, "joins": note["round"], "joins_season": note["season"], "joins_text": note["when"],
+            "wait": note.get("wait"), "competition": fresh(app, project_id, slug)}
+
+
+def _arena_max_players(folder, spec: dict) -> int:
+    """The most players the arena's game takes (game.yaml `players: [2, N]`), 0 if it does not say."""
+    try:
+        project = Path(folder).parents[2]
+        g = yaml.safe_load((project / "games" / str(spec.get("game")) / "game.yaml").read_text()) or {}
+        players = g.get("players")
+        return int(players[-1]) if isinstance(players, list) and players else 0
+    except (OSError, ValueError, TypeError, yaml.YAMLError):
+        return 0
 
 
 class CompetitorPatch(BaseModel):
@@ -975,6 +998,9 @@ def configure(project_id: str, slug: str, label: str, body: CompetitorPatch, app
         if hit is None:
             raise HTTPException(404, "no such competitor")
         rnd = next_round(spec)
+        # Where the change lands: the next season for a bracket, the next round boundary for an arena.
+        note = comp.join_note(folder, spec)
+        when = note["from"]
         changes = []
         before = dict(hit)
         if body.model is not None:
@@ -1011,16 +1037,17 @@ def configure(project_id: str, slug: str, label: str, body: CompetitorPatch, app
                 hit["benched"] = True
             else:
                 hit.pop("benched", None)
-            bench_event = ("benched", f"sits out from round {rnd}") if body.benched else ("unbenched", f"is back from round {rnd}")
+            bench_event = ("benched", f"sits out from {when}") if body.benched else ("unbenched", f"is back from {when}")
         if changes or bench_event:
             _write_yaml(folder, spec)
         now_rnd = comp._int(spec.get("round"))
         if changes:
-            _event(folder, now_rnd, "config", label, f"{'; '.join(changes)} from round {rnd}")
+            _event(folder, now_rnd, "config", label, f"{'; '.join(changes)} from {when}")
         if bench_event:
             _event(folder, now_rnd, bench_event[0], label, bench_event[1])
     return {"competition": fresh(app, project_id, slug),
             "label": label, "benched": bool(hit.get("benched")), "from": rnd if (changes or bench_event) else None,
+            "from_text": when if (changes or bench_event) else None,
             "changes": changes, "entry": hit}
 
 

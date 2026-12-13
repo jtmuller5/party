@@ -699,8 +699,9 @@ def test_a_competitor_joins_from_the_next_round(client, project, env, monkeypatc
     url = f"/projects/{project['id']}/competitions/sample/roster"
     r = client.post(url, json={"model": "local:small"})
     assert r.status_code == 200, r.text
-    assert {k: v for k, v in r.json().items() if k != "competition"} == {"label": "P4", "kind": "gateway", "model": "local:small", "context": 32768,
+    assert {k: v for k, v in r.json().items() if k not in ("competition", "joins_season", "joins_text", "wait")} == {"label": "P4", "kind": "gateway", "model": "local:small", "context": 32768,
                         "max_output": 4000, "lean": True, "joined": 3, "joins": 3}
+    assert r.json()["joins_text"] == "joins from round 3"
     r = client.post(url, json={"model": "local:big", "max_output": 32000}).json()
     assert (r["label"], r.get("lean"), r["max_output"]) == ("P5", None, 32000)
     assert client.post(url, json={"model": "claude:sonnet"}).json()["label"] == "P6"

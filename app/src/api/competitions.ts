@@ -37,6 +37,9 @@ export type CompetitionSummary = {
   bracket?: BracketSummary | null;
   /** An arena competition (format arena): its live state. */
   arena?: ArenaSummary | null;
+  /** When a competitor added now plays: a bracket's next season, an arena's next round boundary, else the next
+   * round. `wait` says plainly that it won't play until then when a season or round is under way. */
+  join?: JoinNote | null;
   /** Set on the list across projects (GET /competitions). */
   project_id?: string;
   project_name?: string;
@@ -270,6 +273,16 @@ export type NewCompetition = {
   games_per_round?: number;
 };
 
+export type JoinNote = {
+  /** "joins next season (season 4)", "joins after round 2", "joins from round 5". */
+  when: string;
+  wait?: string | null;
+  season?: number | null;
+  round?: number | null;
+  /** "season 4", "round 3": where a bench or a model swap lands. */
+  from?: string;
+};
+
 export type Settings = {
   timeout_min?: number;
   target?: number;
@@ -330,6 +343,8 @@ export type Live = {
   benched?: boolean;
   /** Added late: the round it joined from. */
   joined?: number | null;
+  /** Added to a bracket: the season it plays from. */
+  joined_season?: number | null;
 };
 
 export type Step = {
@@ -639,7 +654,7 @@ export const competitionsApi = {
   end: (projectId: string, slug: string) =>
     call<{ended: boolean; already: boolean; stopped: number[]; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/end`),
   addCompetitor: (projectId: string, slug: string, body: {model: string; lean?: boolean}) =>
-    call<{label: string; joins: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/roster`, body),
+    call<{label: string; joins: number | null; joins_text?: string; wait?: string | null; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/roster`, body),
   bench: (projectId: string, slug: string, label: string, benched: boolean) =>
     call<{label: string; benched: boolean; from: number | null}>(
       'PATCH',
@@ -910,16 +925,21 @@ export function eventSentence(e: CompetitionEvent, models: Record<string, string
         : 'The last round is done';
     }
     case 'joined': {
+      // A bracket's newcomer plays from the next season, an arena's after the next round boundary.
+      const s = text.match(/season (\d+)/);
+      if (s) return `${me} joins next season (season ${s[1]})`;
+      const a = text.match(/after round (\d+)/);
+      if (a) return `${me} joins after round ${a[1]}`;
       const r = text.match(/round (\d+)/);
       return r ? `${me} joined the competition, from round ${r[1]}` : `${me} joined the competition`;
     }
     case 'benched': {
-      const r = text.match(/round (\d+)/);
-      return r ? `${me} sits out from round ${r[1]}` : `${me} sits out`;
+      const r = text.match(/(round|season) (\d+)/);
+      return r ? `${me} sits out from ${r[1]} ${r[2]}` : `${me} sits out`;
     }
     case 'unbenched': {
-      const r = text.match(/round (\d+)/);
-      return r ? `${me} is back from round ${r[1]}` : `${me} is back`;
+      const r = text.match(/(round|season) (\d+)/);
+      return r ? `${me} is back from ${r[1]} ${r[2]}` : `${me} is back`;
     }
     case 'best_ball': {
       const m = text.match(/round (\d+) from (\S+?)'s entry(?: \(([\d.]+)\))?/);

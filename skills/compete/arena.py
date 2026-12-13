@@ -134,7 +134,7 @@ class Arena(bracket.Bracket):
 
     # -- a round ----------------------------------------------------------------------------------
     def active(self, st):
-        return [x for x in st["competitors"] if not st["competitors"][x].get("dq")]
+        return [x for x in st["competitors"] if not st["competitors"][x].get("dq") and not st["competitors"][x].get("benched")]
 
     def play_round(self, s, st, rnd):
         k = int(s.get("games_per_round") or 4)
@@ -276,7 +276,8 @@ class Arena(bracket.Bracket):
             games = x["games"]
             avg = x["points"] / games if games else 0.0
             score = 0.0 if comp.get("dq") else round(min(10.0, 10.0 * avg / (n - 1)), 2) if games else 0.0
-            status = ("Winner" if st.get("winner") == lab else f"DQ: {comp['dq']}" if comp.get("dq") else "In")
+            status = ("Winner" if st.get("winner") == lab else f"DQ: {comp['dq']}" if comp.get("dq")
+                      else "Sits out" if comp.get("benched") else "In")
             rows.append({"label": lab, "model": comp["model"], "kind": comp["kind"], "score": score,
                          "dq": bool(comp.get("dq")), "dq_reasons": [comp["dq"]] if comp.get("dq") else [], "axes": {},
                          "summary": f"{status} · {x['points']:g} pts in {games} games · {x['wins']} wins · {x['kills']} kills"
@@ -361,11 +362,14 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
     st = ar.load() or {}
     rules_path = c.project / "games" / s["game"] / info["rules"]
     rules = rules_path.read_text() if rules_path.exists() else ""
-    n = len(s.get("roster") or [])
+    comps = st.get("competitors") or {}
+    n = len([x for x in comps.values() if not x.get("benched") and not x.get("dq")]) or len(s.get("roster") or [])
     k = int(s.get("games_per_round") or 4)
     rounds = int(s.get("max_rounds") or 3)
-    review = rnd > 1
-    minutes = s.get("review_min", 30) if review else s.get("timeout_min", 60)
+    first = not (comps.get(label) or {}).get("builds")      # no build yet: round 1, or a newcomer
+    late = first and rnd > 1
+    review = rnd > 1 and not first
+    minutes = s.get("review_min", 30) if review else first_build_min(s) if late else s.get("timeout_min", 60)
     harness = f"cd {c.project} && " + s["harness"].format(worktree=wt, out=out / "selfcheck", port=0)
     bonus = float(s.get("kill_bonus", KILL_BONUS))
     base = info["baselines"]
@@ -375,7 +379,11 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
         f"all {n} bots in the same arena, everyone against everyone. You write the bot; the bots play {rounds} rounds of "
         f"{k} games, on fresh secret maps, with the starting spots rotating. Nobody is eliminated.",
         (f"This is a REVIEW WINDOW ({minutes} minutes) after round {rnd - 1}. Study your games below, then improve your "
-         "bot for the next round." if review else f"This is the BUILD ({minutes} minutes). Write the best bot you can."),
+         "bot for the next round." if review else
+         f"This is your FIRST BUILD ({minutes} minutes). You are new: you join this arena after round {rnd - 1} and play "
+         f"from round {rnd}. You start on 0 points, so the total-points standings start without you, but your score is "
+         "your average points a game. Write the best bot you can." if late else
+         f"This is the BUILD ({minutes} minutes). Write the best bot you can."),
         f"Your git worktree is {wt} (branch {c.branch(label)}); work only there. ONLY {info['bot']} and the files "
         f"beside it in {pathlib.PurePosixPath(info['bot']).parent}/ play: games copy that folder from your last commit "
         "and run it with the project's own engine, so changes anywhere else do nothing.",
@@ -413,11 +421,12 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
     prev_round, prev = cm.last_submission(c, label, rnd)
     if prev.strip():
         parts.append(f"\n## Your round {prev_round} submission\n" + prev[:4000])
-    if review:
+    if rnd > 1:
         table = ar.standings(st)
         parts.append("\n## The standings after round " + str(rnd - 1) + "\n" + "\n".join(
             f"{i}. {x['label']}{' (you)' if x['label'] == label else ''}: {x['points']:g} pts, {x['games']} games, "
             f"{x['wins']} wins, {x['kills']} kills" for i, x in enumerate(table, 1)))
+    if review:
         parts.append("\n## Your games\nYour round's games (results and replays) are in "
                      f"{out / 'games'} (the other bots' code is never shown; their play in the replays is fair game)."
                      + ar.stage_games(st, label, rnd))
@@ -431,6 +440,14 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
                  "Commit all your work on your branch (git add -A && git commit) before you stop. Then reply with a "
                  "short submission: your bot's strategy, what changed, and your measured places and points.")
     return "\n".join(parts)
+
+
+def first_build_min(s):
+    """A newcomer's first build, in a review window: the build's minutes or the review's, whichever is longer."""
+    try:
+        return max(int(s.get("timeout_min", 60)), int(s.get("review_min", 30)))
+    except (TypeError, ValueError):
+        return 60
 
 
 def check(s):
@@ -450,10 +467,10 @@ def run(cm, c):
     if st is None:
         st = {"game": s["game"], "format": "arena", "players": len(s["roster"]), "games_per_round": int(s.get("games_per_round") or 4),
               "rounds_total": rounds, "phase": "building", "level": 0, "round": 1, "seat": 0, "rounds": [],
-              "competitors": {w["label"]: {"model": w["model"], "kind": w["kind"], "status": "in"} for w in s["roster"]},
+              "competitors": {w["label"]: {"model": w["model"], "kind": w["kind"], "status": "in", "entry": dict(w)}
+                              for w in s["roster"] if not w.get("benched")},
               "started": cm.now()}
         ar.save(st)
-    labels = list(st["competitors"])
     played = sum(1 for r in st.get("rounds") or [] if r.get("done"))
     if st.get("phase") == "done" and played >= rounds:
         # Nothing left to play (a restart, a second Start): no phase or winner event again, and the status Party
@@ -477,6 +494,7 @@ def run(cm, c):
         return False
 
     if not st.get("built"):
+        labels = ar.active(st)
         ar.phase(st, "building", 0, f"building: {len(labels)} bots, {s.get('timeout_min', 60)} min")
         ar.build(s, st, 1, labels, s.get("timeout_min", 60))
         if stopped():
@@ -488,10 +506,22 @@ def run(cm, c):
         ar.save(st)
     for r in range(1, rounds + 1):
         if r > 1 and not st.get(f"reviewed_{r - 1}"):
+            # Roster changes apply at the round boundary: newcomers join (a FIRST build in this review window, for
+            # the build's minutes or the review's, whichever is longer), benched ones sit out, a swapped model
+            # builds from here. A newcomer starts on 0 points; its score is its average a game.
+            s = c.spec()
+            new = ar.sync_roster(s, st, round=r)
             alive = ar.active(st)
-            ar.phase(st, "reviewing", r - 1, f"review window after round {r - 1}: {', '.join(alive)} improve their bots "
-                                             f"({s.get('review_min', 30)} min)")
-            ar.build(s, st, r, alive, s.get("review_min", 30))
+            fresh = [x for x in alive if not st["competitors"][x].get("builds")]
+            back = [x for x in alive if x not in fresh]
+            first = first_build_min(s)
+            if new:
+                c.event(st.get("round", 0), "note", "compete",
+                        f"new from round {r}: {', '.join(new)} (first build in the review window after round {r - 1})")
+            ar.phase(st, "reviewing", r - 1, f"review window after round {r - 1}: {', '.join(back) or 'nobody'} improve their bots "
+                                             f"({s.get('review_min', 30)} min)"
+                     + (f"; {', '.join(fresh)} build their first bots ({first} min)" if fresh else ""))
+            ar.build(s, st, r, alive, {x: first if x in fresh else s.get("review_min", 30) for x in alive})
             if stopped():
                 return
             st[f"reviewed_{r - 1}"] = True

@@ -2,7 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {Alert, Switch, Text, View} from 'react-native';
 
 import {errorText} from '../api/client';
-import {Competition, CompetitionOptions, ModelChoice, choiceDetail, choiceId, competitionsApi} from '../api/competitions';
+import {Competition, CompetitionOptions, JoinNote, ModelChoice, choiceDetail, choiceId, competitionsApi} from '../api/competitions';
 import {Sheet, SheetRow} from '../components/Sheet';
 import {HeaderAction} from '../components/ui';
 import {useTheme} from '../theme';
@@ -47,29 +47,34 @@ export function ModelRows({
   );
 }
 
+/** "Joins next season (season 4)": the server's join line, capitalised (before it says, the next round). */
+export const joinLine = (join: JoinNote | null | undefined) =>
+  join?.when ? join.when.charAt(0).toUpperCase() + join.when.slice(1) : 'Joins from the next round';
+
 /** A model's context window is small enough that lean mode helps (2026-12-06: 64k or less). */
 export const leanByDefault = (m: ModelChoice | null) => !!m && m.kind === 'gateway' && !!m.context && m.context <= 65536;
 
 /**
  * ADD A COMPETITOR to a running (or finished) competition (2026-12-06: "I don't see a way to
  * add more agents once the competition starts"): the same models as a new competition, and
- * lean mode for a small context window. The runner reads the roster when a round starts,
- * so it joins from the next round.
+ * lean mode for a small context window. When it plays is the server's `join` line: a
+ * bracket takes roster changes at the next season, an arena at the next round boundary,
+ * anything else at the next round (2026-12-13: Sonnet and Astra added mid-season never played).
  */
 export function AddCompetitorSheet({
   open,
   onClose,
   projectId,
   slug,
-  joinsFrom,
+  join,
   onAdded,
 }: {
   open: boolean;
   onClose: () => void;
   projectId: string;
   slug: string;
-  joinsFrom: number;
-  onAdded: (label: string, fresh?: Competition) => void;
+  join: JoinNote | null | undefined;
+  onAdded: (label: string, fresh?: Competition, joins?: string) => void;
 }) {
   const t = useTheme();
   const [opts, setOpts] = useState<CompetitionOptions | null>(null);
@@ -95,7 +100,7 @@ export function AddCompetitorSheet({
         model: choiceId(pick),
         lean: pick.kind === 'gateway' ? lean : undefined,
       });
-      onAdded(got.label, got.competition);
+      onAdded(got.label, got.competition, got.joins_text);
       onClose();
     } catch (e) {
       Alert.alert('Party', errorText(e));
@@ -111,7 +116,7 @@ export function AddCompetitorSheet({
       title="Add a competitor"
       action={<HeaderAction label={busy ? 'Adding…' : 'Add'} disabled={!pick || busy} onPress={add} />}>
       <Text style={{color: t.muted, fontSize: 13, paddingHorizontal: 16, paddingBottom: 6}}>
-        {`Joins from round ${joinsFrom}, on its own branch, with the brief, the rubric and the board.`}
+        {`${joinLine(join)}, on its own branch, with the brief, the rubric and the board.${join?.wait ? ` ${join.wait}` : ''}`}
       </Text>
       <ModelRows
         options={opts?.competitors ?? []}

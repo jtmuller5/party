@@ -257,10 +257,13 @@ class Bracket:
         st["round"] = rnd
         c.save(status="running", round=rnd)
         roster = {w["label"]: w for w in s["roster"]}
-        timeout = int(minutes) * 60
-        whos = [roster[x] for x in labels]
+        # The season's (or the arena round's) pinned roster entry: a model swapped since takes effect at the
+        # next sync (the next season, or the next round boundary), not in the middle of one.
+        whos = [st["competitors"][x].get("entry") or roster[x] for x in labels]
+        mins = minutes if isinstance(minutes, dict) else {x: minutes for x in labels}
         with cf.ThreadPoolExecutor(max(1, len(whos))) as ex:
-            entries = list(ex.map(lambda a: cm.build_entry(c, s, rnd, a[0], a[1], None, timeout), enumerate(whos)))
+            entries = list(ex.map(lambda a: cm.build_entry(c, s, rnd, a[0], a[1], None, int(mins[a[1]["label"]]) * 60),
+                                  enumerate(whos)))
         for e in entries:
             label = e["label"]
             comp = st["competitors"][label]
@@ -293,6 +296,34 @@ class Bracket:
             comp["gate"] = bool(comp.get("bot"))
         self.save(st)
         return entries
+
+    # -- the roster -------------------------------------------------------------------------------
+    def sync_roster(self, s, st, **joined):
+        """Bring competition.yaml's roster into the state at a boundary (a new season, an arena round): add
+        competitors not in it yet (newcomers: no builds, so their next build is a FIRST build), mark benched
+        (or removed) ones, and pin each one's roster entry, so a model swap takes effect from here. Returns the
+        newcomers' labels, in roster order. `joined` (season=k or round=r) is stamped on each newcomer."""
+        roster = [w for w in s.get("roster") or [] if isinstance(w, dict) and w.get("label")]
+        new = []
+        for w in roster:
+            lab = str(w["label"])
+            comp = st["competitors"].get(lab)
+            if comp is None:
+                if w.get("benched"):
+                    continue
+                comp = st["competitors"][lab] = {"model": w["model"], "kind": w["kind"], "status": "in"}
+                comp.update({f"joined_{k}": v for k, v in joined.items()})
+                new.append(lab)
+            comp.update(model=w["model"], kind=w["kind"], entry=dict(w))
+            if w.get("benched"):
+                comp["benched"] = True
+            else:
+                comp.pop("benched", None)
+        listed = {str(w["label"]) for w in roster}
+        for lab, comp in st["competitors"].items():
+            if lab not in listed:
+                comp["benched"] = True
+        return new
 
     # -- qualifier --------------------------------------------------------------------------------
     def qualify(self, s, st):
@@ -478,11 +509,15 @@ class Bracket:
                 self.draw(st, order)
                 self.leaderboard(s, st)
         elif not st.get("season_reviewed"):
-            # Everyone improves between seasons, the eliminated bots too.
-            who = [x for x in labels if not st["competitors"][x].get("dq")]
-            minutes = season_review_min(s)
-            self.phase(st, "reviewing", 0, f"season {season} review window: {', '.join(who)} improve their bots "
-                                           f"({minutes} min)")
+            # Everyone improves between seasons, the eliminated bots too; a newcomer (no build yet) does its
+            # first build instead, for the build's minutes or the review's, whichever is longer.
+            who = [x for x in labels if not st["competitors"][x].get("dq") and not st["competitors"][x].get("benched")]
+            fresh = [x for x in who if not st["competitors"][x].get("builds")]
+            minutes = {x: first_build_min(s, season) if x in fresh else season_review_min(s) for x in who}
+            back = [x for x in who if x not in fresh]
+            self.phase(st, "reviewing", 0, f"season {season} review window: {', '.join(back) or 'nobody'} improve their bots "
+                                           f"({season_review_min(s)} min)"
+                       + (f"; {', '.join(fresh)} build their first bots ({first_build_min(s, season)} min)" if fresh else ""))
             self.build(s, st, base + 1, who, minutes)
             if stopped():
                 return False
@@ -493,7 +528,7 @@ class Bracket:
             if k is None:
                 return True
             if k > 1 and not st.get(f"reviewed_{k - 1}"):
-                alive = [x for x in labels if st["competitors"][x].get("status") != "out"]
+                alive = [x for x in labels if st["competitors"][x].get("status") not in ("out", "benched")]
                 self.phase(st, "reviewing", k - 1, f"review window: {', '.join(alive)} improve their bots "
                                                    f"({s.get('review_min', 30)} min)")
                 self.build(s, st, base + k, alive, s.get("review_min", 30))   # the bot that plays level k
@@ -538,8 +573,13 @@ class Bracket:
         """Season k+1: re-seeded from season k's placement, its bracket drawn (so the review knows the first
         opponent), every competitor back in except the disqualified."""
         prev = next(x for x in st["seasons"] if x.get("season") == (st.get("season") or 1))
-        order = reseed(st, prev)
         k = (st.get("season") or 1) + 1
+        # Roster changes made since the last season began apply now: newcomers join, benched ones sit out,
+        # a swapped model builds from here. Newcomers are seeded after every returning competitor: the bracket
+        # is drawn before the review window (so each review knows its first opponent), when a newcomer has no
+        # bot yet to qualify with.
+        new = self.sync_roster(s, st, season=k)
+        order = [x for x in reseed(st, prev) if x not in new] + [x for x in new if not st["competitors"][x].get("dq")]
         for key in [x for x in st if x.startswith("reviewed_")]:
             st.pop(key)
         st.update(season=k, dir=f"bracket/s{k}", champion=None, tree=[], qualifier=None, level=0, levels=None,
@@ -549,13 +589,17 @@ class Bracket:
         for lab, comp in st["competitors"].items():
             comp.pop("out_level", None)
             comp.pop("seed", None)
-            comp["status"] = "out" if comp.get("dq") else "in"
+            comp["status"] = "out" if comp.get("dq") else "benched" if comp.get("benched") else "in"
         for i, lab in enumerate(order, 1):
             st["competitors"][lab]["seed"] = i
         self.draw(st, order)
         self.c.save(status="running", season=k)
+        benched = [x for x, comp in st["competitors"].items() if comp.get("benched") and not comp.get("dq")]
         self.c.event(st.get("round", 0), "season", "compete",
-                     f"season {k}: seeded by season {k - 1}'s placement: " + ", ".join(f"{i}. {x}" for i, x in enumerate(order, 1)))
+                     f"season {k}: seeded by season {k - 1}'s placement: " + ", ".join(f"{i}. {x}" for i, x in enumerate(order, 1))
+                     + (f"; new this season, seeded after the returning bots: {', '.join(new)} (first build in the review window)"
+                        if new else "")
+                     + (f"; sitting out: {', '.join(benched)}" if benched else ""))
         self.leaderboard(s, st)
 
     # -- review material --------------------------------------------------------------------------
@@ -610,7 +654,11 @@ class Bracket:
             score = 0.0 if comp.get("dq") else round(4 + 6.0 * t.get("advanced", 0) / levels, 2)
             out = comp.get("out_level")
             place = places.get(label)
+            sits = comp.get("status") == "benched"
+            if sits:
+                score = 0.0
             status = ("Champion" if st.get("champion") == label else f"DQ: {comp['dq']}" if comp.get("dq")
+                      else "Sits out this season" if sits
                       else f"Out in the {level_name(out, levels).lower()}" if out else "Still in")
             rows.append({"label": label, "model": comp["model"], "kind": comp["kind"], "score": score,
                          "dq": bool(comp.get("dq")), "dq_reasons": [comp["dq"]] if comp.get("dq") else [],
@@ -626,8 +674,10 @@ class Bracket:
         for sv in season_views(st):
             for h in season_tally(sv, history=True).get("_history", []):
                 comp = st["competitors"].get(h["label"]) or {}
-                h.update(dq=bool((sv.get("competitors") or {}).get(h["label"], {}).get("dq")),
-                         model=comp.get("model"), kind=comp.get("kind"))
+                snap = (sv.get("competitors") or {}).get(h["label"]) or {}
+                # the model that played that season (a later swap does not rewrite history)
+                h.update(dq=bool(snap.get("dq")), model=snap.get("model") or comp.get("model"),
+                         kind=snap.get("kind") or comp.get("kind"))
                 hist.append(h)
         self.c.write_board({"round": (st.get("round_base") or 0) + (st.get("level") or 0), "updated": self.cm.now(),
                             "target": s.get("target"), "format": "bracket", "season": st.get("season") or 1,
@@ -642,7 +692,7 @@ class Bracket:
 
 
 # -- seasons -----------------------------------------------------------------------------------------
-SNAP_KEYS = ("model", "kind", "seed", "status", "out_level", "dq", "bot", "bot_round", "sha")
+SNAP_KEYS = ("model", "kind", "seed", "status", "out_level", "dq", "bot", "bot_round", "sha", "benched", "joined_season")
 
 
 def migrate(st):
@@ -784,7 +834,7 @@ def reseed(st, prev):
         g = t.get("gw", 0) + t.get("gl", 0)
         return (_place_rank(pl.get(lab)), -t.get("mw", 0), -(t.get("gw", 0) / g if g else 0),
                 (old.get(lab) or {}).get("seed") or 99, lab)
-    return sorted([lab for lab, c in st["competitors"].items() if not c.get("dq")], key=key)
+    return sorted([lab for lab, c in st["competitors"].items() if not c.get("dq") and not c.get("benched")], key=key)
 
 
 def seasons_wanted(s):
@@ -801,19 +851,25 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
     st = Bracket(cm, c).load() or {}
     rules_path = c.project / "games" / s["game"] / info["rules"]
     rules = rules_path.read_text() if rules_path.exists() else ""
-    n = len(s.get("roster") or [])
+    comps = st.get("competitors") or {}
+    n = len([x for x in comps.values() if not x.get("benched") and not x.get("dq")]) or len(s.get("roster") or [])
     season = int(st.get("season") or 1)
     base = int(st.get("round_base") or 0)
-    between = season > 1 and rnd == base + 1      # the review between seasons: everyone, eliminated or not
-    review = rnd > 1 and not between
-    minutes = (season_review_min(s) if between else s.get("review_min", 30) if review else s.get("timeout_min", 60))
+    me = comps.get(label) or {}
+    first = not me.get("builds")                  # no build yet: the first build (season 1, or a newcomer)
+    late = first and season > 1                   # a newcomer, joining at a season boundary
+    between = season > 1 and rnd == base + 1 and not first      # the review between seasons: everyone, eliminated or not
+    review = rnd > 1 and not between and not first
+    minutes = (first_build_min(s, season) if first else season_review_min(s) if between
+               else s.get("review_min", 30))
     harness = f"cd {c.project} && " + s["harness"].format(worktree=wt, out=out / "selfcheck", port=0)
     parts = [
         f"You are competitor {label} in a knockout bracket of {n} bots playing {info['title']}, a 1v1 game. "
         f"You write the bot; the bots play the matches (best of {s.get('best_of', 3)}, sides alternating, "
         "fresh secret maps). A loss in a match and you are out for the season"
         + (f" (this is season {season}; every season is a whole new bracket)." if season > 1 else "."),
-        (season_intro(st, label, season, minutes) if between else
+        (late_intro(st, label, season, minutes, n) if late else
+         season_intro(st, label, season, minutes) if between else
          f"This is a REVIEW WINDOW ({minutes} minutes): you won your last match. Study your games below, then improve "
          "your bot for the next match." if review else
          f"This is the BUILD ({minutes} minutes). Write the best bot you can."),
@@ -826,9 +882,9 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
         "\n## How you are scored\n"
         f"1. The gate (after this build): your bot must load, beat the random bot in at least 2 of 3 games and keep to "
         "its time limit. Fail it and you play with the random bot instead" + (" (after a review: your last bot that "
-        "passed plays instead)." if rnd > 1 else "."),
-        ("2. Seeding: last season's placement (the champion seed 1, the finalist 2, and so on); seed 1 meets the "
-         "weakest first." if season > 1 else
+        "passed plays instead)." if not first else "."),
+        ("2. Seeding: last season's placement (the champion seed 1, the finalist 2, and so on), then the competitors "
+         "new this season; seed 1 meets the weakest first." if season > 1 else
          "2. The qualifier: your bot plays each baseline bot twice; the points seed the bracket (seed 1 meets the "
          "weakest first)."),
         f"3. The bracket: best of {s.get('best_of', 3)} per match. A drawn game is replayed. Winners get a "
@@ -884,6 +940,16 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
     return "\n".join(parts)
 
 
+def late_intro(st, label, season, minutes, n):
+    """A newcomer's first build: it joins at this season, seeded after the returning bots."""
+    seed = (st.get("competitors") or {}).get(label, {}).get("seed")
+    nxt = next_opponent(st, label)
+    return (f"This is your FIRST BUILD ({minutes} minutes). You are new: you join this competition at season {season}. "
+            f"The other {n - 1} bots have played {season - 1} season{'s' if season > 2 else ''} already and are improving "
+            f"their bots right now, so expect strong opponents. New competitors are seeded after the returning ones: you "
+            f"are seed {seed}" + (f", and you open with the {nxt}." if nxt else ".") + " Write the best bot you can.")
+
+
 def season_intro(st, label, season, minutes):
     """The between-seasons review's opening: the competitor's last placement, its seed now, its notebook."""
     prev = next((x for x in st.get("seasons") or [] if x.get("season") == season - 1), None) or {}
@@ -926,6 +992,16 @@ def season_review_min(s):
         return 60
 
 
+def first_build_min(s, season=1):
+    """A first build's minutes: `timeout_min` in season 1; for a newcomer in a later season, the build's
+    minutes or the season review's, whichever is longer."""
+    try:
+        build = int(s.get("timeout_min", 60))
+    except (TypeError, ValueError):
+        build = 60
+    return build if season <= 1 else max(build, season_review_min(s))
+
+
 def run(cm, c):
     """The whole bracket, season after season, restart-safe: each phase picks up where bracket.json says it was."""
     s = c.spec()
@@ -934,7 +1010,8 @@ def run(cm, c):
     st = br.load()
     if st is None:
         st = migrate({"game": s["game"], "best_of": int(s.get("best_of", 3)), "phase": "building", "level": 0, "round": 1,
-                      "competitors": {w["label"]: {"model": w["model"], "kind": w["kind"], "status": "in"} for w in s["roster"]},
+                      "competitors": {w["label"]: {"model": w["model"], "kind": w["kind"], "status": "in", "entry": dict(w)}
+                                      for w in s["roster"] if not w.get("benched")},
                       "started": cm.now()})
         br.save(st)
 

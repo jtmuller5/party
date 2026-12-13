@@ -6,6 +6,7 @@ The game here is a stub: a bot is `STRENGTH = n` and the stronger finishes highe
 a negative strength is a sandbox violation; two bots with `PACT = 1` never fire at each other (a collusion red
 team). The build is faked (no agent runs)."""
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -392,3 +393,41 @@ def test_an_arena_keeps_going_with_a_review_for_everyone(repo, monkeypatch):
     assert sorted(seen) == [(x, r) for x in ("P1", "P2", "P3") for r in (1, 2)]
     assert len(st["rounds"]) == 2 and st["rounds_total"] == 2 and st["winner"]
     assert [json.loads(x)["kind"] for x in _events(c).splitlines()].count("winner") == 2
+
+
+def test_a_newcomer_joins_the_arena_at_the_next_round_boundary(repo, monkeypatch):
+    cm = _load("compete")
+    plan = {"P1": [S(5)], "P2": [S(3)], "P3": [S(4)], "P4": [S(9)]}
+    c = _comp(cm, repo, 3, rounds=2, per=3, timeout_min=4)
+    seen = fake_builds(cm, monkeypatch, plan)
+    timeouts, inner, lock, once = {}, cm.build_entry, threading.Lock(), []
+
+    def wrap(c, s, rnd, i, who, bb, timeout):
+        with lock:
+            first = rnd == 1 and not once
+            once.append(1)
+        if first:                                          # added (and P3 benched) while round 1 builds
+            s2 = c.spec()
+            s2["roster"].append({"label": "P4", "kind": "claude", "model": "sonnet", "joined": 2})
+            s2["roster"][2]["benched"] = True
+            (c.dir / "competition.yaml").write_text(yaml.safe_dump(s2))
+        timeouts[(who["label"], rnd)] = timeout
+        return inner(c, s, rnd, i, who, bb, timeout)
+    monkeypatch.setattr(cm, "build_entry", wrap)
+    cm.cmd_run(c)
+    st = json.loads((c.dir / "arena.json").read_text())
+    r1, r2 = st["rounds"]
+    assert all("P4" not in g["seats"] and "P3" in g["seats"] for g in r1["games"])
+    assert all("P4" in g["seats"] and "P3" not in g["seats"] for g in r2["games"])
+    # P4's first build in the review window after round 1: max(4, 1) minutes; P1 and P2 review for 1
+    assert timeouts[("P4", 2)] == 240 and timeouts[("P1", 2)] == 60 and ("P3", 2) not in timeouts
+    p = (c.dir / "rounds" / "2" / "P4" / "prompt.md").read_text()
+    assert "FIRST BUILD (4 minutes)" in p and "after round 1" in p and "standings after round 1" in p
+    assert st["competitors"]["P4"]["model"] == "sonnet" and st["competitors"]["P4"]["joined_round"] == 2
+    assert "new from round 2: P4" in _events(c)
+    # it started on 0 points, so the total-points winner is a bot that played both rounds; its score is an average
+    assert st["winner"] == "P1"
+    b = c.board()
+    assert {e["label"] for e in b["entries"]} == {"P1", "P2", "P3", "P4"}
+    assert "Sits out" in next(e for e in b["entries"] if e["label"] == "P3")["summary"]
+    assert sorted(seen) == [("P1", 1), ("P1", 2), ("P2", 1), ("P2", 2), ("P3", 1), ("P4", 2)]

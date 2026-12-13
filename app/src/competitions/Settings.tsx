@@ -237,7 +237,7 @@ export function CompetitorSettingsScreen({projectId, slug, label, onSaved}: {pro
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
         title={`${label} settings`}
-        subtitle={c ? `Changes apply from round ${c.round + 1}` : undefined}
+        subtitle={c ? `Changes apply from ${c.join?.from ?? `round ${c.round + 1}`}` : undefined}
         actions={<HeaderAction label={busy ? 'Saving…' : 'Save'} disabled={busy || !pick} onPress={save} />}
       />
       {!c || !opts ? (

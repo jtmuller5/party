@@ -821,6 +821,26 @@ test('add a competitor mid-competition, sit one out, and their chips', async () 
   await ReactTestRenderer.act(async () => r2.unmount());
 });
 
+test('a bracket says a newcomer joins next season, and an arena after the next round', async () => {
+  const join = {when: 'joins next season (season 4)', wait: "Season 3 is in progress, so it won't play until season 4.", season: 4, from: 'season 4'};
+  board = {...full, round: 2, format: 'bracket', join, live: [{...live[0], round: 2, joined_season: 4}, live[1]]};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  expect(texts(r)).toContain('from season 4');
+  await press(r, 'More');
+  expect(texts(r)).toContain('Joins next season (season 4)');
+  await press(r, 'Add a competitor');
+  await ReactTestRenderer.act(async () => { jest.advanceTimersByTime(250); });
+  await flush();
+  expect(texts(r)).toContain("Joins next season (season 4), on its own branch, with the brief, the rubric and the board. Season 3 is in progress, so it won't play until season 4.");
+  await ReactTestRenderer.act(async () => r.unmount());
+  const say = (kind: string, text: string) => eventSentence({kind, who: 'P9', text, round: 7}, {P9: 'sonnet'});
+  expect(say('joined', "claude:sonnet joins next season (season 4). Season 3 is in progress, so it won't play until season 4."))
+    .toBe('P9 (sonnet) joins next season (season 4)');
+  expect(say('joined', 'claude:sonnet joins after round 2. Round 2 is being played, so it won\'t play until round 3.'))
+    .toBe('P9 (sonnet) joins after round 2');
+  expect(say('benched', 'sits out from season 4')).toBe('P9 (sonnet) sits out from season 4');
+});
+
 test('joining and sitting out read as sentences', () => {
   const say = (kind: string, text: string) => eventSentence({kind, who: 'P5', text, round: 2}, {P5: 'local:qwen'});
   expect(say('joined', 'gateway:local:qwen joins from round 3')).toBe('P5 (local:qwen) joined the competition, from round 3');

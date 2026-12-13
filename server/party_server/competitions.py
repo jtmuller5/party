@@ -211,6 +211,8 @@ def _summary(slug: str, folder: str, spec: dict, board: Optional[dict]) -> dict:
         "bracket": _bracket_summary(folder, spec) if _format(spec) == "bracket" else None,
         # An arena competition (skills/compete/arena.py): every bot in every game, rounds of free-for-alls.
         "arena": _arena_summary(folder) if _format(spec) == "arena" else None,
+        # When a competitor added (or benched, or swapped) now takes effect: the Add a competitor sheet's line.
+        "join": join_note(folder, spec) if spec else None,
         # Ended by the owner (POST …/end): {at, reason, round}, while status is `ended`.
         "ended": _yaml_safe(spec["ended"]) if status == "ended" and isinstance(spec.get("ended"), dict) else None,
     }
@@ -333,8 +335,59 @@ def _roster(spec: dict) -> list[dict]:
     for r in roster if isinstance(roster, list) else []:
         if isinstance(r, dict) and r.get("label"):
             out.append({"label": str(r["label"]), "model": str(r.get("model") or ""), "kind": str(r.get("kind") or ""),
-                        "benched": bool(r.get("benched")), "joined": _int(r.get("joined")) or None})
+                        "benched": bool(r.get("benched")), "joined": _int(r.get("joined")) or None,
+                        "joined_season": _int(r.get("joined_season")) or None})
     return out
+
+
+def join_note(folder: str, spec: dict) -> dict:
+    """When a roster change made now takes effect, in words for the joined/benched/config events, the roster
+    endpoints' answers and the app's Add a competitor sheet.
+
+    - bracket (skills/compete/bracket.py): roster changes apply at the next season's start. `{"when": "joins next
+      season (season N)", "wait": ...}`, with `season` N; before the first season starts, season 1.
+    - arena (skills/compete/arena.py): at the next round boundary (the review window before round r). `{"when":
+      "joins after round N", ...}`, with `round` = the first round it plays.
+    - otherwise: the next round (the runner reads the roster when a round starts).
+    `wait` says plainly that it won't play until then when a season or round is already under way."""
+    fmt = _format(spec)
+    if fmt == "bracket":
+        b = _bracket(folder)
+        if not b:
+            return {"when": "joins from the start (season 1)", "wait": None, "season": 1, "round": None, "from": "season 1"}
+        cur = _int(b.get("season")) or 1
+        nxt = cur + 1
+        if not b.get("champion"):
+            wait = f"Season {cur} is in progress, so it won't play until season {nxt}."
+        elif (_int(spec.get("max_seasons")) or 1) <= cur:
+            wait = f"Season {cur} is over: season {nxt} starts when you Keep going."
+        else:
+            wait = None
+        return {"when": f"joins next season (season {nxt})", "wait": wait, "season": nxt, "round": None,
+                "from": f"season {nxt}"}
+    if fmt == "arena":
+        a = _arena(folder)
+        if not a:
+            return {"when": "joins from round 1", "wait": None, "season": None, "round": 1, "from": "round 1"}
+        if not a.get("built"):
+            after = 1
+            wait = "The first build is under way, so it won't play until round 2."
+        else:
+            phase, lvl = str(a.get("phase") or ""), _int(a.get("level"))
+            if phase == "reviewing":
+                # that review window is already building: the next boundary is after the next round
+                after = lvl + 1
+                wait = f"The review window after round {lvl} has started, so it won't play until round {after + 1}."
+            elif phase == "done":
+                after = lvl
+                wait = f"Round {lvl} was the last: round {lvl + 1} starts when you Keep going."
+            else:
+                after = max(1, lvl)
+                wait = f"Round {after} is being played, so it won't play until round {after + 1}."
+        return {"when": f"joins after round {after}", "wait": wait, "season": None, "round": after + 1,
+                "from": f"round {after + 1}"}
+    rnd = _int(spec.get("round")) + 1
+    return {"when": f"joins from round {rnd}", "wait": None, "season": None, "round": rnd, "from": f"round {rnd}"}
 
 
 def _state_of(events: list[dict], rnd: int, label: str) -> dict:
@@ -394,7 +447,7 @@ def _live(folder: str, spec: dict, events: list[dict]) -> list[dict]:
     joined_at = {}
     for e in events:
         if e.get("kind") == "joined":
-            m = re.search(r"round (\d+)", str(e.get("text") or ""))
+            m = re.search(r"from round (\d+)", str(e.get("text") or ""))
             if m:
                 joined_at[str(e.get("who", ""))] = int(m.group(1))
     rolling = bool(spec.get("rolling"))
