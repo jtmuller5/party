@@ -33,8 +33,10 @@ export type CompetitionSummary = {
   /** Ended by you (End competition): when, why, and the round it ended in. */
   ended?: {at?: string; reason?: string; round?: number} | null;
   /** `bracket`: agents write bots for a 1v1 game and the bots play a knockout bracket. */
-  format?: 'standard' | 'bracket';
+  format?: 'standard' | 'bracket' | 'arena';
   bracket?: BracketSummary | null;
+  /** An arena competition (format arena): its live state. */
+  arena?: ArenaSummary | null;
   /** Set on the list across projects (GET /competitions). */
   project_id?: string;
   project_name?: string;
@@ -97,6 +99,63 @@ export type BracketTree = {
   tree?: BracketLevel[];
   qualifier?: {games: BracketGame[]};
 };
+export type ArenaPhase = 'building' | 'playing' | 'reviewing' | 'done';
+export type ArenaSummary = {
+  phase: ArenaPhase;
+  round: number;
+  rounds: number | null;
+  game: string | null;
+  players: number | null;
+  games_per_round: number | null;
+  winner: string | null;
+};
+/** One free-for-all: who sat where (seats[i] is side A, B, C...), places, points, kills, its recording. */
+export type ArenaGame = {
+  round: number;
+  n: number;
+  seats: string[];
+  players: number;
+  winner: string | null;
+  reason: string;
+  ticks?: number;
+  places: Record<string, number>;
+  points: Record<string, number>;
+  kills: Record<string, number>;
+  stats?: Record<string, GameStats & {died?: number | null}>;
+  dir: string;
+  video?: boolean;
+  poster?: string | null;
+};
+export type ArenaState = {
+  phase: ArenaPhase;
+  level: number;
+  rounds_total?: number;
+  game: string;
+  players: number;
+  games_per_round: number;
+  winner?: string | null;
+  competitors: Record<string, {model: string; kind: string; status?: string; dq?: string; bot?: string}>;
+  rounds?: {round: number; done?: boolean; games: ArenaGame[]}[];
+  collusion?: Record<string, {pair: string[]}[]>;
+};
+
+/** "building bots", "playing round 2 of 4", "review window after round 1", "P3 wins": an arena in a line. */
+export function arenaLine(a: ArenaSummary | null | undefined, status: CompetitionStatus, winner?: string | null): string {
+  if (status === 'setup' || status === 'ready') return status === 'ready' ? 'arena · ready to start' : 'arena · setting up';
+  if (!a) return 'arena';
+  const tail = status === 'running' || status === 'judging' || status === 'done' ? null : status;
+  const of = a.rounds ? ` of ${a.rounds}` : '';
+  const what =
+    a.phase === 'done' || (status === 'done' && (a.winner || winner))
+      ? `${a.winner || winner} wins`
+      : a.phase === 'building'
+      ? 'building bots'
+      : a.phase === 'reviewing'
+      ? `review window after round ${a.round}`
+      : `playing round ${a.round}${of}`;
+  return [what, tail].filter(Boolean).join(' · ');
+}
+
 export type Game = {name: string; title: string; summary: string; max_players?: number};
 
 /** "building bots", "quarterfinals", "review window", "P5 is champion": a bracket's state in a line. */
@@ -164,10 +223,12 @@ export type NewCompetition = {
   /** The researcher, picked from the gateway's list like a competitor (default Claude Opus). */
   research_model?: string;
   research_kind?: ModelChoice['kind'];
-  format?: 'standard' | 'bracket';
+  format?: 'standard' | 'bracket' | 'arena';
   game?: string;
   best_of?: number;
   review_minutes?: number;
+  /** Arena: games a round, every bot in every game. */
+  games_per_round?: number;
 };
 
 export type Settings = {
@@ -451,6 +512,8 @@ export type ModelStats = {
   best_score: number;
   wins: number;
   competitions_won: number;
+  /** Arena rounds (free-for-alls): average place and points, and the share of games won. */
+  arena?: {rounds: number; games: number; avg_place: number; avg_points: number; win_rate: number} | null;
   dqs: number;
   dq_rate: number;
   improvement: number | null;
@@ -504,6 +567,7 @@ export type Competition = CompetitionSummary & {
   research?: Research | null;
   /** A bracket competition's whole tree, matches and games. */
   bracket_tree?: BracketTree | null;
+  arena_state?: ArenaState | null;
 };
 
 export type Research = {map: string; approaches: number; assignments: Record<string, {id: string; name: string}>};
@@ -672,10 +736,12 @@ export function statusLine(
     ended?: CompetitionSummary['ended'];
     format?: CompetitionSummary['format'];
     bracket?: CompetitionSummary['bracket'];
+    arena?: CompetitionSummary['arena'];
   },
 ): string {
   if (c.status === 'ended') return endedLine(c);
   if (c.format === 'bracket') return bracketLine(c.bracket, c.status, c.winner);
+  if (c.format === 'arena') return arenaLine(c.arena, c.status, c.winner);
   if (c.rolling && c.round > 0) {
     // Each competitor has its own round: say how far the slowest and the fastest are.
     const n = Object.values(c.judged ?? {});

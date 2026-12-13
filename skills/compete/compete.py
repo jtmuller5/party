@@ -36,6 +36,7 @@ import reuse  # noqa: E402
 import feed as feed_mod  # noqa: E402
 import human  # noqa: E402
 import bracket  # noqa: E402
+import arena  # noqa: E402
 
 CONTRIBUTION = "Contribution"
 
@@ -390,7 +391,7 @@ def feedback(c, to):
 
 PRIVATE = {"rounds", "notes", "shared", "board.jsonl", "credits.jsonl", "events.jsonl", "leaderboard.json",
            "feedback.jsonl", "competition.yaml", "runner.pid", "STOP", "ENDED", "research_assignments.json",
-           "measured.jsonl", "feed.jsonl", "inbox", "bracket", "bracket.json"}
+           "measured.jsonl", "feed.jsonl", "inbox", "bracket", "bracket.json", "ffa", "arena.json"}
 NOTES_MAX_LINES = 300
 
 
@@ -447,8 +448,10 @@ def rival_denies(c, s, label):
     paths = [f"{d}/rounds/batches/**", f"{d}/rounds/*/judge-*/**"]
     paths += [f"{d}/{n}" for n in ("board.jsonl", "credits.jsonl", "events.jsonl", "leaderboard.json",
                                    "feedback.jsonl", "competition.yaml", "research_assignments.json",
-                                   "measured.jsonl", "feed.jsonl", "bracket.json")]
-    paths += [f"{d}/bracket/**"]   # bracket competitions: every match's replays (a competitor gets its own copies)
+                                   "measured.jsonl", "feed.jsonl", "bracket.json", "arena.json")]
+    # bracket and arena competitions: every game's replays (a competitor gets its own copies). Rooted at the
+    # competition folder: the game project's own arena/ (match.py, gate.py) stays readable.
+    paths += [f"{d}/bracket/**", f"{d}/ffa/**"]
     for w in s.get("roster", []):
         other = w["label"]
         if other == label:
@@ -466,7 +469,7 @@ def peeks(c, s, label, log):
     base = _re.escape(f"competitions/{c.slug}/")
     alts = "|".join(_re.escape(x) for x in rivals)
     pat = _re.compile(base + rf"(?:rounds/(?:\d+|batches)/(?:{alts})\b|rounds/batches/|notes/(?:{alts})\.md|"
-                      rf"inbox/(?:{alts})\.jsonl|(?:board|credits|events|feedback|measured|feed)\.jsonl|leaderboard\.json|bracket/|bracket\.json)"
+                      rf"inbox/(?:{alts})\.jsonl|(?:board|credits|events|feedback|measured|feed)\.jsonl|leaderboard\.json|bracket/|bracket\.json|ffa/|arena\.json)"
                       + "|" + "|".join(_re.escape(str(c.worktree(x))) + r"\b" for x in rivals)
                       + "|" + "|".join(_re.escape(c.branch(x)) + r"\b" for x in rivals))
     hits = []
@@ -607,6 +610,8 @@ def harness_section(c, s, label, out, harness):
 
 
 def competitor_prompt(c, s, label, rnd, wt, out, who=None, bb=None):
+    if arena.is_arena(s):       # agents write bots for an N-player free-for-all (arena.py)
+        return arena.competitor_prompt(sys.modules.get(__name__) or types.SimpleNamespace(**globals()), c, s, label, rnd, wt, out, who)
     if bracket.is_bracket(s):   # agents write bots for a 1v1 game (bracket.py)
         return bracket.competitor_prompt(sys.modules.get(__name__) or types.SimpleNamespace(**globals()), c, s, label, rnd, wt, out, who)
     who = who or {}
@@ -1288,10 +1293,10 @@ def cmd_run(c):
         c.event(int(s.get("round") or 0), "error", "compete", str(e))
         raise
     c.save(status="running", started=s.get("started") or now())
-    if bracket.is_bracket(s):
-        # Agents write bots, the bots play a knockout bracket (bracket.py).
+    if bracket.is_bracket(s) or arena.is_arena(s):
+        # Agents write bots; the bots play a knockout bracket (bracket.py) or free-for-all rounds (arena.py).
         try:
-            bracket.run(sys.modules.get(__name__) or types.SimpleNamespace(**globals()), c)
+            (arena if arena.is_arena(s) else bracket).run(sys.modules.get(__name__) or types.SimpleNamespace(**globals()), c)
         except Exception as e:
             c.save(status="failed")
             c.event(c.spec().get("round", 0), "error", "compete", repr(e))
@@ -1451,7 +1456,8 @@ def main():
     else:
         s, b = c.spec(), c.board()
         print(f"{s['title']} — {s['status']}, round {s['round']}/{s['max_rounds']}, target {s.get('target')}"
-              + (f", bracket: {(bracket.Bracket(None, c).load() or {}).get('phase', 'building')}" if bracket.is_bracket(s) else ""))
+              + (f", bracket: {(bracket.Bracket(None, c).load() or {}).get('phase', 'building')}" if bracket.is_bracket(s) else "")
+              + (f", arena: {(arena.Arena(None, c).load() or {}).get('phase', 'building')}" if arena.is_arena(s) else ""))
         for i, e in enumerate(b.get("entries", []), 1):
             print(f"{i}. {e['label']} {e['model']:<10} {e['score']:5.2f}{'  DQ' if e['dq'] else ''}  {e['summary'][:80]}")
 

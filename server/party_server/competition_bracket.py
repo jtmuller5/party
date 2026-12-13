@@ -1,4 +1,6 @@
-"""Bracket competitions in Party (skills/compete/bracket.py writes them): the replay links.
+"""Bracket and arena competitions in Party (skills/compete/bracket.py and arena.py write them): the replay links.
+
+An arena's games are in `ffa/r<k>/g<n>/`, the same files, served the same way.
 
 The runner keeps the tree in `bracket.json` (Party returns it as `bracket_tree` on the competition)
 and every game in `bracket/<match>/g<n>/` (and the qualifier's in `bracket/qualifier/<x>/`): result.json,
@@ -69,8 +71,13 @@ def games(project_path: str) -> list[dict]:
                 info = yaml.safe_load(f) or {}
         except (OSError, ValueError):
             info = {}
+        players = info.get("players") or [2, 2]
+        try:
+            most = int(players[-1] if isinstance(players, list) else players)
+        except (TypeError, ValueError):
+            most = 2
         out.append({"name": name, "title": str(info.get("title") or name.capitalize()),
-                    "summary": str(info.get("summary") or "")})
+                    "summary": str(info.get("summary") or ""), "max_players": max(2, most)})
     return out
 
 
@@ -96,6 +103,52 @@ def spec_for(title: str, game: dict, roster: list[dict], base: str, minutes: int
     if auto_start:
         spec["auto_start"] = True
     return spec
+
+
+ARENA_GATE_CMD = "python3 arena/gate.py --game {game} --players {players} {{worktree}} {{out}}"
+ARENA_GITIGNORE = BRACKET_GITIGNORE + "ffa/\n"
+
+
+def arena_spec_for(title: str, game: dict, roster: list[dict], base: str, minutes: int, review: int, rounds: int,
+                   per_round: int, auto_start: bool) -> dict:
+    """An arena competition ready to run: every bot in every game, `rounds` rounds of `per_round` games."""
+    spec = {
+        "title": title[:200], "goal": f"Best {game['title']} bot: a free-for-all arena of {len(roster)}",
+        "status": "ready", "round": 0, "max_rounds": rounds, "base": base, "format": "arena",
+        "game": game["name"], "games_per_round": per_round, "kill_bonus": 0.5, "timeout_min": minutes,
+        "review_min": review,
+        "harness": ARENA_GATE_CMD.format(game=game["name"], players=max(3, min(4, len(roster)))), "harness_lock": False,
+        "measure_paths": ["bot"], "harness_paths": ["arena", "games"], "min_free_gb": 2,
+        "roster": roster, "judges": [], "started": None, "updated": None, "winner": None,
+    }
+    if auto_start:
+        spec["auto_start"] = True
+    return spec
+
+
+def write_arena_files(folder: str, title: str, game: dict, rounds: int, per_round: int, minutes: int, review: int,
+                      n: int) -> None:
+    with open(os.path.join(folder, "brief.md"), "w", encoding="utf-8") as f:
+        f.write(f"# {title}\n\nWrite a bot for **{game['title']}** ({game['summary'] or 'a game'}), to play a "
+                f"free-for-all: every game has all {n} bots in it, everyone against everyone. The rules and the bot "
+                f"API are `games/{game['name']}/rules.md` (its free-for-all section); the bot is `bot/bot.py` (and "
+                "helpers beside it) in your worktree.\n\n## Format\n\n"
+                f"- Build: {minutes} minutes. Then the gate: the bot loads, survives free-for-alls against the "
+                "baselines, deals damage and keeps to its time limit.\n"
+                f"- {rounds} rounds of {per_round} games, each on a secret map, with the starting spots rotating.\n"
+                f"- After every round but the last, every competitor gets a {review}-minute review window with its "
+                "games' replays. Nobody is eliminated.\n")
+    with open(os.path.join(folder, "rubric.md"), "w", encoding="utf-8") as f:
+        f.write("# How it is decided\n\nNo judge: the games decide.\n\n## Points, every game\n\n"
+                f"- By place: {n - 1} for first down to 0 for last (shared places share the points).\n"
+                "- 0.5 per kill.\n\nThe standings: total points, then wins, then kills. The board's score is "
+                f"10 x average points / {n - 1}.\n\n## Gates (fail = plays as the random bot)\n\n- Loads and answers.\n"
+                "- Lasts 300 ticks in each of 2 free-for-alls against the baselines, and deals damage.\n- Keeps to "
+                "time.\n- No sandbox violation.\n\n## Disqualification\n\n- Any sandbox violation in any game.\n- "
+                "Reading a rival's code, notebook or round folder.\n- Teaming: two bots that spare each other while "
+                "each is the other's nearest clear target (the arena counts it every round), or any signalling.\n")
+    with open(os.path.join(folder, ".gitignore"), "w", encoding="utf-8") as f:
+        f.write(ARENA_GITIGNORE)
 
 
 def write_files(folder: str, title: str, game: dict, best_of: int, minutes: int, review: int, n: int) -> None:

@@ -47,7 +47,10 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   const [picking, setPicking] = useState<number | 'judge' | 'research' | 'format' | 'game' | null>(null);
   // Bracket: the competitors write bots for one of the project's 1v1 games (games/<name>/), and
   // the bots play a knockout bracket, best of N, with a review window between levels. No judge.
-  const [format, setFormat] = useState<'standard' | 'bracket'>('standard');
+  // Arena: the same bots, but every game is a free-for-all of all of them: rounds of games, a review
+  // window for everyone between rounds (the game needs more than 2 players in its game.yaml).
+  const [format, setFormat] = useState<'standard' | 'bracket' | 'arena'>('standard');
+  const [perRound, setPerRound] = useState('4');
   const [game, setGame] = useState<Game | null>(null);
   const [bestOf, setBestOf] = useState('3');
   const [review, setReview] = useState('30');
@@ -82,11 +85,27 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
     })();
   }, [projectId]);
 
-  const bracket = format === 'bracket';
+  const arena = format === 'arena';
+  // Both bot formats: a game instead of a brief, no judge.
+  const bracket = format === 'bracket' || arena;
   const create = async () => {
     setBusy(true);
     try {
-      const got = await competitionsApi.create(projectId, bracket ? {
+      const got = await competitionsApi.create(projectId, arena ? {
+        title: title.trim(),
+        build: '',
+        judge_by: '',
+        competitors: roster.map(c => ({kind: c.kind, model: c.model})),
+        judge: 'fable',
+        rounds: parseInt(rounds, 10) || 3,
+        target: 10,
+        minutes: parseInt(minutes, 10) || 60,
+        format: 'arena',
+        game: game?.name ?? '',
+        games_per_round: parseInt(perRound, 10) || 4,
+        review_minutes: parseInt(review, 10) || 30,
+        auto_start: autoStart,
+      } : bracket ? {
         title: title.trim(),
         build: '',
         judge_by: '',
@@ -140,8 +159,10 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
       {!!hint && <Text style={{color: t.faint, fontSize: 12, marginTop: 2}}>{hint}</Text>}
     </View>
   );
-  const ready = !!title.trim() && roster.length >= 2 && (bracket ? !!game : !!build.trim());
+  const most = arena ? Math.min(MAX, game?.max_players ?? 8) : MAX;
+  const ready = !!title.trim() && roster.length >= (arena ? 3 : 2) && roster.length <= most && (bracket ? !!game : !!build.trim());
   const games = opts?.games ?? [];
+  const ffaGames = games.filter(g => (g.max_players ?? 2) > 2);
   const judgeName = opts?.judges.find(j => j.model === judge)?.label ?? judge;
   const shownResearcher = researcher ?? opts?.competitors.find(c => c.kind === 'claude' && c.model === 'opus') ?? opts?.competitors[0] ?? null;
   const researcherName = shownResearcher?.label ?? 'Claude Opus';
@@ -162,11 +183,11 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
           {label('Format')}
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`Format: ${bracket ? 'Bracket' : 'Standard'}`}
+            accessibilityLabel={`Format: ${arena ? 'Arena' : bracket ? 'Bracket' : 'Standard'}`}
             onPress={() => setPicking('format')}
             style={[field, {flexDirection: 'row', alignItems: 'center'}]}>
             <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 15}}>
-              {bracket ? 'Bracket: bots play a 1v1 game' : 'Standard: judged rounds'}
+              {arena ? 'Arena: everyone against everyone' : bracket ? 'Bracket: bots play a 1v1 game' : 'Standard: judged rounds'}
             </Text>
             <ChevronDown color={t.muted} size={18} />
           </Pressable>
@@ -211,7 +232,14 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
           />
           </>)}
 
-          {label('Competitors', bracket ? `2 to ${MAX}. Each writes its own bot; 8 fill a three-level bracket.` : `2 to ${MAX}. Each builds its own entry on its own branch.`)}
+          {label(
+            'Competitors',
+            arena
+              ? `3 to ${most}. Each writes its own bot; every bot plays in every game.`
+              : bracket
+              ? `2 to ${MAX}. Each writes its own bot; 8 fill a three-level bracket.`
+              : `2 to ${MAX}. Each builds its own entry on its own branch.`,
+          )}
           {roster.map((c, i) => (
             <View key={i} style={{flexDirection: 'row', alignItems: 'center', marginBottom: 8}}>
               <Text numberOfLines={1} style={{width: 30, color: t.muted, fontWeight: '700'}}>
@@ -242,7 +270,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
               )}
             </View>
           ))}
-          {roster.length < MAX && (
+          {roster.length < most && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Add a competitor"
@@ -259,11 +287,19 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
             <>
               {label('How long')}
               <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 10}}>
-                {[
-                  {k: 'Best of', v: bestOf, set: setBestOf},
-                  {k: 'Build minutes', v: minutes, set: setMinutes},
-                  {k: 'Review minutes', v: review, set: setReview},
-                ].map(f => (
+                {(arena
+                  ? [
+                      {k: 'Rounds', v: rounds, set: setRounds},
+                      {k: 'Games per round', v: perRound, set: setPerRound},
+                      {k: 'Build minutes', v: minutes, set: setMinutes},
+                      {k: 'Review minutes', v: review, set: setReview},
+                    ]
+                  : [
+                      {k: 'Best of', v: bestOf, set: setBestOf},
+                      {k: 'Build minutes', v: minutes, set: setMinutes},
+                      {k: 'Review minutes', v: review, set: setReview},
+                    ]
+                ).map(f => (
                   <View key={f.k} style={{flexGrow: 1, flexBasis: 90}}>
                     <Text numberOfLines={1} style={{color: t.muted, fontSize: 12, marginBottom: 4}}>
                       {f.k}
@@ -280,7 +316,9 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
                 <Switch accessibilityLabel="Start right away" value={autoStart} onValueChange={setAutoStart} />
               </View>
               <Text style={{color: t.faint, fontSize: 12, marginTop: 14}}>
-                No judge: every bot must pass the gate (beat the random bot), a qualifier seeds the bracket, and each match is best of {bestOf || '3'}. Winners get a review window with their replays before the next level.
+                {arena
+                  ? `No judge: every bot must pass the gate (survive free-for-alls against the baselines). Each game has every bot in it; points by place (last 0, one more per place) plus half a point a kill. Everyone gets a review window with their replays between rounds.`
+                  : `No judge: every bot must pass the gate (beat the random bot), a qualifier seeds the bracket, and each match is best of ${bestOf || '3'}. Winners get a review window with their replays before the next level.`}
               </Text>
             </>
           ) : (<>
@@ -392,9 +430,20 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
           <>
             <SheetRow label="Standard" detail="Agents build an entry; judges score each round." selected={!bracket} onPress={() => { setFormat('standard'); setPicking(null); }} />
             <SheetRow
+              label="Arena"
+              detail={ffaGames.length ? 'Agents write bots; every game is everyone against everyone, round after round.' : 'This project has no game for more than 2 players.'}
+              selected={arena}
+              disabled={!ffaGames.length}
+              onPress={() => {
+                setFormat('arena');
+                if (!game || (game.max_players ?? 2) < 3) setGame(ffaGames[0] ?? null);
+                setPicking(null);
+              }}
+            />
+            <SheetRow
               label="Bracket"
               detail={games.length ? 'Agents write bots for a 1v1 game; the bots play a knockout bracket.' : 'This project has no games/ folder with a game in it.'}
-              selected={bracket}
+              selected={bracket && !arena}
               disabled={!games.length}
               onPress={() => {
                 setFormat('bracket');
@@ -404,7 +453,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
             />
           </>
         ) : shownPick === 'game' ? (
-          games.map(g => (
+          (arena ? ffaGames : games).map(g => (
             <SheetRow key={g.name} label={g.title} detail={g.summary || g.name} selected={game?.name === g.name} onPress={() => { setGame(g); setPicking(null); }} />
           ))
         ) : shownPick === 'research'

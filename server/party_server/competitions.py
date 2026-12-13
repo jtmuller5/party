@@ -207,8 +207,10 @@ def _summary(slug: str, folder: str, spec: dict, board: Optional[dict]) -> dict:
         "human_judge": human_judged(spec),
         "awaiting": _awaiting(folder, spec),
         # A bracket competition (skills/compete/bracket.py): bots for a 1v1 game in a knockout bracket.
-        "format": "bracket" if str(spec.get("format") or "").lower() == "bracket" else "standard",
-        "bracket": _bracket_summary(folder) if str(spec.get("format") or "").lower() == "bracket" else None,
+        "format": _format(spec),
+        "bracket": _bracket_summary(folder) if _format(spec) == "bracket" else None,
+        # An arena competition (skills/compete/arena.py): every bot in every game, rounds of free-for-alls.
+        "arena": _arena_summary(folder) if _format(spec) == "arena" else None,
         # Ended by the owner (POST …/end): {at, reason, round}, while status is `ended`.
         "ended": _yaml_safe(spec["ended"]) if status == "ended" and isinstance(spec.get("ended"), dict) else None,
     }
@@ -244,6 +246,40 @@ def _bracket_tree(folder: str) -> Optional[dict]:
             mark_media(folder, m.get("games") or [])
     mark_media(folder, (b.get("qualifier") or {}).get("games") or [])
     return b
+
+
+def _format(spec: dict) -> str:
+    f = str(spec.get("format") or "").lower()
+    return f if f in ("bracket", "arena") else "standard"
+
+
+def _arena(folder: str) -> Optional[dict]:
+    try:
+        with open(os.path.join(folder, "arena.json"), encoding="utf-8") as f:
+            a = json.load(f)
+        return a if isinstance(a, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _arena_state(folder: str) -> Optional[dict]:
+    a = _arena(folder)
+    if not a:
+        return a
+    for r in a.get("rounds") or []:
+        games = r.get("games") if isinstance(r, dict) else None
+        for g in games or []:
+            g.pop("pairs", None)       # the collusion check's counts: big, and not for the page
+        mark_media(folder, games or [])
+    return a
+
+
+def _arena_summary(folder: str) -> dict:
+    """The arena's live state for a card: {phase, round, rounds, game, players, games_per_round, winner}."""
+    a = _arena(folder) or {}
+    return {"phase": str(a.get("phase") or "building"), "round": _int(a.get("level")), "rounds": _int(a.get("rounds_total")) or None,
+            "game": a.get("game"), "players": _int(a.get("players")) or None,
+            "games_per_round": _int(a.get("games_per_round")) or None, "winner": a.get("winner")}
 
 
 def _bracket_summary(folder: str) -> dict:
@@ -478,7 +514,9 @@ def read_competition(project_id: str, slug: str, app: Party = Depends(party)):
         "research": _research(folder),
         "unweighted_axes": _unweighted(board),
         # The full tree for a bracket competition: every match, its games, and each game's replay folder.
-        "bracket_tree": _bracket_tree(folder) if str(spec.get("format") or "").lower() == "bracket" else None,
+        "bracket_tree": _bracket_tree(folder) if _format(spec) == "bracket" else None,
+        # The full arena: competitors, every round's games with seats, places, points and recordings.
+        "arena_state": _arena_state(folder) if _format(spec) == "arena" else None,
     }
 
 

@@ -212,6 +212,7 @@ export function ModelRow({model: m, rank, onPress}: {model: ModelStats; rank: nu
             `${m.wins} ${m.wins === 1 ? 'win' : 'wins'}`,
             `avg ${fmtScore(m.avg_score)}`,
             `DQ ${pct(m.dq_rate)}`,
+            m.arena ? `arena: place ${m.arena.avg_place}, ${m.arena.avg_points} pts, ${pct(m.arena.win_rate)} wins` : null,
             m.tokens_per_round.prompt != null ? `${fmtTokens(m.tokens_per_round.prompt)} tokens a round` : null,
           ]
             .filter(Boolean)
@@ -256,6 +257,7 @@ export function ModelScreen({model: m, all, view}: {model: ModelStats; all: Mode
             `average ${fmtScore(m.avg_score)} (best ${fmtScore(m.best_score)})`,
             `${m.dqs} ${m.dqs === 1 ? 'DQ' : 'DQs'}`,
             m.improvement != null ? `improved on itself in ${pct(m.improvement)} of rounds` : null,
+            m.arena ? `in arenas: place ${m.arena.avg_place} on average, ${m.arena.avg_points} points a game, won ${pct(m.arena.win_rate)} of ${m.arena.games} games` : null,
           ]
             .filter(Boolean)
             .join(' · ')}

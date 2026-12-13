@@ -1,6 +1,6 @@
 ---
 name: compete
-description: Run a Kaggle-style competition on any task in a project. 2–4 agents (Claude through the claude CLI, or any model behind an Anthropic-compatible gateway, such as a local model) each build a solution in their own git worktree, a shared harness renders or measures every entry, blind judges score it against hard disqualification gates and a weighted 10-point rubric and send nudges, and rounds repeat until an entry reaches the target score. Results show as a leaderboard on the project's Competitions board in Party. Use when the user says "competition", "compete", "bake-off", "have N agents race", "kaggle-style", "pit a local model against Claude", or types /compete. Not for trivial fixes or tasks with one obvious answer.
+description: Run a Kaggle-style competition on any task in a project. 2–4 agents (Claude through the claude CLI, or any model behind an Anthropic-compatible gateway, such as a local model) each build a solution in their own git worktree, a shared harness renders or measures every entry, blind judges score it against hard disqualification gates and a weighted 10-point rubric and send nudges, and rounds repeat until an entry reaches the target score. Or agents write game bots that play a knockout bracket (1v1) or an arena (everyone against everyone), every game recorded as a video. Results show as a leaderboard on the project's Competitions board in Party. Use when the user says "competition", "compete", "bake-off", "have N agents race", "kaggle-style", "pit a local model against Claude", "bracket", "arena", "free-for-all", "bots play each other", or types /compete. Not for trivial fixes or tasks with one obvious answer.
 ---
 
 # compete
@@ -107,6 +107,7 @@ title: Most accurate human model
 goal: one line for the card
 status: setup            # setup | ready | running | judging | awaiting_judge | done | stopped | failed
 format: standard         # or bracket: bots for a 1v1 game play a knockout bracket (see Bracket competitions)
+                         # or arena: every bot in every game, rounds of free-for-alls (see Arena competitions)
 round: 0                 # current round, 0 before the first
 max_rounds: 3
 target: 9.0
@@ -429,6 +430,107 @@ a `replay.js` beside it (no fetch: the preview CSP has `connect-src 'none'`); `r
 `outcome(replay)`), which `arena/record.py` turns into the MP4; `bots/random` and
 stronger baselines; `game.yaml` (`title`, `summary`, `baselines` weakest first); `rules.md` (the
 competitors read it whole). The arena (`arena/match.py`, `gate.py`, the sandbox) is shared.
+
+## Arena competitions
+
+Everyone against everyone: the competitors write BOTS, and every game has ALL the bots in it, a
+free-for-all, round after round. No judge and no elimination. `arena.py` holds it (it reuses the
+bracket's builds, snapshots, fence and recordings); Party's form calls it Format: Arena and lists only
+the games that support more than two players.
+
+```yaml
+format: arena
+game: tanks                      # <project>/games/tanks/, whose game.yaml says players: [2, 8]
+games_per_round: 4               # K games a round, every bot in each
+max_rounds: 3                    # R rounds
+kill_bonus: 0.5                  # points per kill, on top of the points by place
+collusion: repeat                # repeat (default) | dq | flag: what a suspected pact costs (below)
+timeout_min: 60                  # the first build
+review_min: 30                   # each review window
+harness: "python3 arena/gate.py --game tanks --players 4 {worktree} {out}"   # the arena gate
+harness_lock: false
+measure_paths: [bot]
+harness_paths: [arena, games]
+match: "python3 arena/match.py --game {game} {bots} --seed {seed} --out {out} --names {names}"   # optional, the default
+```
+
+**Phases** (`arena.json` `phase`; status stays `running` until `done`):
+
+1. **building** (round 1): every competitor writes `bot/bot.py`, with the bracket's prompt machinery
+   (notebook, self-check, bail, traces, the read fence) and an arena prompt (the game's rules with its
+   free-for-all section, the scoring, how to play test free-for-alls). The harness is the **arena gate**:
+   two free-for-alls of 3-4 seats (the bot and the baselines), the bot on a different spawn each; it must
+   load, last 300 ticks in each without forfeiting, deal some damage (an idle bot fails), keep to time
+   (1% of ticks late at most) and cause no sandbox violation. A passing bot is copied from its commit to
+   `rounds/1/<label>/bot/`. A competitor that fails plays with the random bot under its label.
+2. **playing round r**: K games in parallel, each with every bot that is not disqualified, each on a fresh
+   secret seed. **Seats rotate** by one every game (a count kept across rounds), so over N games every bot
+   starts from every spawn: seat i is side A, B, C... and side i starts on spawn i.
+3. **reviewing** after every round but the last: EVERY competitor builds again for `review_min`, with the
+   standings and its round's games (`result.json`, `replay.js`, viewer) copied to
+   `rounds/<r+1>/<label>/games/r<r>/g<n>/` and summarised in the prompt (place, points, kills, damage,
+   when it went out, who won). A bot that fails the gate after a review keeps its last bot that passed.
+4. **done** after round R: the most points wins (then wins, then kills).
+
+**Scoring:** per game, points by place, N-1 for first down to 0 for last (places can be shared: two
+tanks with equal keys both get the better place's points), plus `kill_bonus` per kill. The standings
+are total points. The leaderboard: one entry per competitor with `placement` (its rank), `points`,
+`games`, `wins` (games won outright), `kills`, `damage`, `avg_points`, `avg_place`, `win_rate`, and a
+score of 10 x average points / (N-1), at most 10 (DQ 0); one `history` row per competitor per round,
+`judge: "arena"`, score 10 x that round's average points / (N-1), with the round's `avg_place`,
+`avg_points` and `win_rate`. The Models view adds, per model, its arena games' average place, points a
+game and win rate. **No TrueSkill-style rating:** with every bot in every game and seats rotating, total
+points already compare everyone on the same games; a rating would only matter if games mixed subsets of
+the field.
+
+**What a game must support for N players** (the game project's README has the detail): `make_game(seed,
+players, rotation)` in `engine.py` (the duel for 2, a free-for-all for 3+, `rotation` shifting the
+spawns); `sides`, `alive(side)`, `alive_sides()`; an `observe(side)` that makes sense with several
+enemies (for tanks: `enemies`, one per other side, visible ones in full, hidden ones with `last_seen`,
+fog behind walls as in the duel; `enemy` is the nearest visible one, so a duel bot still runs);
+`end_by_forfeit` that takes one side out while the rest play on; a `result()` with `mode: "ffa"`,
+`placement` (ties shared), per-side `stats` with `kills`, and `pairs` for the collusion check; a
+`frame()` of N tank rows then bullets and pickups, and a viewer and `render.py` that draw N; fair spawns
+(tanks: a square arena that grows with N, walls and health packs that repeat under a quarter turn,
+spawns evenly spaced on a circle facing the centre: symmetric outright for 4 and 8, and fair for any N
+once seats rotate); `players: [2, 8]` in `game.yaml`; and `arena/gate.py --players N` and
+`arena/match.py` with N bots. The duel must not change: duel-arena pins two duel replays by hash.
+
+**Anti-gaming**, on top of the bracket's (the sandbox, the read fence, now also over `ffa/` and
+`arena.json`, secret seeds, only `bot/` plays):
+
+- **Bots cannot talk.** Each is its own sandboxed process (no files, network, threads or processes);
+  sides are letters that change every game; nothing in the observation names a bot. The only channel
+  left is play itself, and agreeing a protocol would need the competitors to talk, which the fence stops.
+- **Collusion check** (`suspects()`): the engine counts, for every pair a, b, the ticks b was a's nearest
+  clear target (visible, within 450 units, a able to fire) and how many of those a's turret pointed at b.
+  An honest bot's turret tracks its nearest target. After each round, a pair that each had the other in
+  its sights for 150+ ticks yet aimed at it under 20% of that time and under 40% of its own share at the
+  others is suspected (event `suspect`, arena.json `collusion`). It is statistical, and weak on its own:
+  measured on the tanks engine (24 honest 4-game rounds of dodgers, chasers and random; 8 rounds with a
+  red-team pair that recognises its partner by a turret signal, duel-arena `tests/redteam/colluder`),
+  honest pairs mostly aim at each other 25-70% of the time, but one pair of dodgers was flagged once (16%
+  and 18%), and the red team was caught in only 1 of its 8 rounds (in most it rarely had its partner in
+  its sights for long, or its signal failed and it fired anyway). So by default (`collusion: repeat`) a
+  pair is **disqualified, both bots, when it is flagged in a second round**; `dq` disqualifies at once,
+  `flag` never. The real defence is the one above: no channel, and no way to agree a protocol.
+  **Identical bots** (byte for byte) are reported as a `note`, not disqualified (two agents can copy the
+  same baseline).
+- A sandbox violation in any game disqualifies, as in a bracket; a disqualified bot leaves the next games
+  (the arena shrinks).
+
+**Files:** `arena.json` (competitors with bot, gate and dq; `rounds`, each with its games: seats, places,
+points, kills, stats, violations, pairs and `dir`; `seat`; `collusion`), `ffa/r<k>/g<n>/` (`result.json`,
+`replay.js`, `index.html`, `game.mp4`, `poster.jpg`). Restart-safe like the bracket.
+
+**Party:** the arena's page shows Highlights (the newest round's games first), the standings (points,
+games, wins, kills; each competitor's colour from the validated categorical palette, by roster order),
+points over the rounds (a line per competitor), and a row per round that opens its games: each with its
+poster, the places and kills, Watch (the MP4) and Replay, through the same `POST …/bracket/replay`
+(it accepts `ffa/r<k>/g<n>`). A pane 720+ wide puts the standings and the chart side by side. The
+subtitle: building bots, playing round 2 of 4, review window after round 1, P3 wins. The form: Format
+Arena, a game with a free-for-all, Rounds, Games per round, Build and Review minutes, 3 to the game's
+most players.
 
 ## Bail
 

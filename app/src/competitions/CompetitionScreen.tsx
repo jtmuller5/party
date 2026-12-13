@@ -38,6 +38,7 @@ import {FeedbackSheet, NotesList, useFeedback} from './Feedback';
 import {BoardViewSheet, PostList, Sort, filterPosts, sortPosts, useBoard} from './Board';
 import {JudgingPanel} from './Judging';
 import {BracketView} from './Bracket';
+import {ArenaView} from './Arena';
 import {AddCompetitorSheet} from './Roster';
 import {CompetitionSettingsSheet, CompetitorSettingsScreen} from './Settings';
 import {confirmBail, confirmEnd, confirmStartFrom, downloadTraces, setBenched} from './actions';
@@ -237,6 +238,9 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
       (c.format === 'bracket'
         ? // a bracket builds only in its build and review windows; the tree shows the matches
           isLive(c.status) && (c.bracket?.phase === 'building' || c.bracket?.phase === 'reviewing')
+        : c.format === 'arena'
+        ? // an arena too: its builds are the build and the review windows; the games show the rest
+          isLive(c.status) && (c.arena?.phase === 'building' || c.arena?.phase === 'reviewing')
         : rolling
         ? c.round > 0 && isLive(c.status)
         : c.round > 0 && (!c.leaderboard || boardRound < c.round)));
@@ -486,6 +490,11 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                 />
               ))}
             </>
+          )}
+          {c.format === 'arena' && !!c.arena_state && (
+            <View style={{marginTop: inProgress ? 10 : 0}}>
+              <ArenaView projectId={projectId} slug={slug} state={c.arena_state} />
+            </View>
           )}
           {c.format === 'bracket' && !!c.bracket_tree && (
             <View style={{marginTop: inProgress ? 10 : 0}}>

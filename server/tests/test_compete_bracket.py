@@ -262,7 +262,7 @@ def test_create_a_bracket_from_the_form(client, project, env, monkeypatch):
     _game(env)
     pid = project["id"]
     assert client.get(f"/projects/{pid}/competitions-options").json()["games"] == [
-        {"name": "tanks", "title": "Tanks", "summary": "A tank duel"}]
+        {"name": "tanks", "title": "Tanks", "summary": "A tank duel", "max_players": 2}]
     body = {"title": "Tank duel", "competitors": [{"kind": "gateway", "model": "local:qwen"}] * 8,
             "format": "bracket", "game": "tanks", "best_of": 3, "minutes": 60, "review_minutes": 30}
     assert client.post(f"/projects/{pid}/competitions", json=dict(body, game="chess")).status_code == 400

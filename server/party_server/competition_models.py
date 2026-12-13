@@ -131,6 +131,9 @@ def entries(app: Party, project: str = "", slug: str = "", since: float = 0.0) -
                     "ended": ended or None, "minutes": minutes,
                     "tokens": tokens,
                     "rolling": bool(spec.get("rolling")),
+                    # An arena round (skills/compete/arena.py): its average place and points, and its win rate.
+                    "arena": ({k: h.get(k) for k in ("avg_place", "avg_points", "win_rate", "games", "wins")}
+                              if h.get("judge") == "arena" else None),
                     # Scored by a person's slider (skills/compete/human.py) or by a model.
                     "judge": "human" if (h.get("judge") or (row or {}).get("judge")) == "human" else "llm", "ts": comp._iso_seconds(str(h.get("ts") or "")) or None,
                     "won_competition": str(spec.get("status")) == "done" and str(spec.get("winner") or "") == label
@@ -215,12 +218,20 @@ def summarise(rows: list[dict], labels: dict[str, dict]) -> list[dict]:
             c["won"] = c["won"] or r["won_competition"]
             c["rounds"].append({"round": r["round"], "label": r["label"], "score": r["score"], "dq": r["dq"],
                                 "rank": r["rank"], "entries": r["entries"], "beat": r["beat"], "ended": r["ended"],
-                                "tokens": r["tokens"], "minutes": r["minutes"], "judge": r.get("judge", "llm")})
+                                "tokens": r["tokens"], "minutes": r["minutes"], "judge": r.get("judge", "llm"),
+                                "arena": r.get("arena")})
         info = labels.get(key, {})
+        ar = [r["arena"] for r in rs if r.get("arena") and r["arena"].get("games")]
+        ar_games = sum(int(a["games"]) for a in ar)
         out.append({
             "key": key, "kind": kind, "model": model, "label": info.get("label") or model,
             "group": info.get("group") or GROUPS.get(kind, ""),
             "rounds": len(rs), "competitions": len(comps),
+            # Arena rounds (free-for-alls): place, points and win rate over their games.
+            "arena": {"rounds": len(ar), "games": ar_games,
+                      "avg_place": round(sum((a["avg_place"] or 0) * a["games"] for a in ar) / ar_games, 2),
+                      "avg_points": round(sum((a["avg_points"] or 0) * a["games"] for a in ar) / ar_games, 2),
+                      "win_rate": round(sum(int(a.get("wins") or 0) for a in ar) / ar_games, 3)} if ar_games else None,
             "beat": round(sum(beats) / len(beats), 4) if beats else None,
             "avg_rank": round(sum(r["rank"] for r in rs) / len(rs), 2),
             # Over the rounds it was not disqualified in; with DQs as 0 beside it.

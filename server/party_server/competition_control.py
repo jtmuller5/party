@@ -113,7 +113,8 @@ def options(gateway: str) -> dict:
 def read_options(project_id: str, app: Party = Depends(party)):
     from . import competition_bracket as cb
     path = comp._project_path(app, project_id)
-    # `games`: the project's 1v1 games (games/<name>/), for a bracket competition.
+    # `games`: the project's games (games/<name>/), for a bracket or arena competition; `max_players`
+    # above 2 means it has a free-for-all (an arena).
     return {**options(app.config.gateway), "games": cb.games(path)}
 
 
@@ -144,10 +145,13 @@ class CompetitionIn(BaseModel):
     research_kind: str = "claude"
     # `bracket`: the competitors write bots for a 1v1 game in the project's games/<game>/, and the bots
     # play a knockout bracket (competition_bracket.py, the compete skill's bracket.py). No judge.
+    # `arena`: the same bots, but every game is a free-for-all of all of them, `games_per_round` games a
+    # round for `rounds` rounds, a review window for everyone between rounds (the skill's arena.py).
     format: str = "standard"
     game: str = ""
     best_of: int = 3
     review_minutes: int = 30
+    games_per_round: int = 4
 
 
 def slugify(title: str) -> str:
@@ -253,8 +257,10 @@ def create_competition(project_id: str, body: CompetitionIn, app: Party = Depend
         roster.append({"label": label, "kind": c.kind, "model": c.model})
     if body.format == "bracket":
         return _create_bracket(project_path, title, body, roster)
+    if body.format == "arena":
+        return _create_arena(project_path, title, body, roster)
     if body.format not in ("standard", ""):
-        raise HTTPException(400, "format must be standard or bracket")
+        raise HTTPException(400, "format must be standard, bracket or arena")
     human = body.judge == HUMAN
     if not human and body.judge not in CLAUDE_ALIASES:
         raise HTTPException(400, "the judge must be a Claude model, or human")
@@ -1040,6 +1046,9 @@ def settings(project_id: str, slug: str, body: SettingsPatch, app: Party = Depen
                 spec.pop("best_ball", None)
         if body.rolling and comp.human_judged(spec):
             raise HTTPException(400, "a human judge needs synchronous rounds: rolling rounds stay off")
+        if body.rolling and str(spec.get("format") or "").lower() in ("bracket", "arena"):
+            raise HTTPException(400, f"a{'n' if str(spec.get('format')).lower() == 'arena' else ''} "
+                                     f"{str(spec.get('format')).lower()} runs its own rounds: rolling rounds stay off")
         if body.rolling is not None and bool(spec.get("rolling")) != body.rolling:
             # The runner picks its loop when it starts, so a running one would mix the two.
             if str(spec.get("status")) in ("running", "judging", "awaiting_judge"):
@@ -1301,3 +1310,34 @@ class AutoStarter:
 
     def shutdown(self) -> None:
         self._stop.set()
+
+
+def _create_arena(project_path: str, title: str, body: CompetitionIn, roster: list[dict]) -> dict:
+    from . import competition_bracket as cb
+    game = next((g for g in cb.games(project_path) if g["name"] == body.game), None)
+    if not game:
+        raise HTTPException(400, f"no game {body.game!r} in this project's games/ folder")
+    if game.get("max_players", 2) < 3:
+        raise HTTPException(400, f"{game['title']} has no free-for-all (its game.yaml lists at most 2 players)")
+    if body.rolling:
+        raise HTTPException(400, "an arena runs its own rounds: turn rolling rounds off")
+    if not 3 <= len(roster) <= game["max_players"]:
+        raise HTTPException(400, f"an arena of {game['title']} takes 3 to {game['max_players']} competitors")
+    per = int(body.games_per_round)
+    if not 1 <= per <= 20:
+        raise HTTPException(400, "games per round: 1 to 20")
+    rounds = max(1, min(10, int(body.rounds)))
+    minutes = max(5, min(600, int(body.minutes)))
+    review = max(5, min(240, int(body.review_minutes)))
+    root = comp._root(project_path)
+    os.makedirs(root, exist_ok=True)
+    base = slugify(title)
+    slug, n = base, 2
+    while os.path.exists(os.path.join(root, slug)):
+        slug, n = f"{base}-{n}", n + 1
+    folder = os.path.join(root, slug)
+    os.makedirs(folder)
+    _write_yaml(folder, cb.arena_spec_for(title, game, roster, _git_branch(project_path), minutes, review, rounds, per,
+                                          body.auto_start))
+    cb.write_arena_files(folder, title, game, rounds, per, minutes, review, len(roster))
+    return {"slug": slug, "setup_chat": None}
