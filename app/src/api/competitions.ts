@@ -64,6 +64,12 @@ export type BracketGame = {
   violations?: Record<string, string[]>;
   /** The game's folder (bracket/<match>/g<n>): its replay is index.html there. */
   dir: string;
+  /** It has a recording (game.mp4), and its poster (relative to the competition's folder). */
+  video?: boolean;
+  poster?: string | null;
+  /** Qualifier games: whose game it was and the baseline it played. */
+  label?: string;
+  baseline?: string;
 };
 export type BracketMatch = {
   id: string;
@@ -89,8 +95,9 @@ export type BracketTree = {
   champion?: string | null;
   competitors: Record<string, {model: string; kind: string; seed?: number; status?: string; dq?: string; bot?: string}>;
   tree?: BracketLevel[];
+  qualifier?: {games: BracketGame[]};
 };
-export type Game = {name: string; title: string; summary: string};
+export type Game = {name: string; title: string; summary: string; max_players?: number};
 
 /** "building bots", "quarterfinals", "review window", "P5 is champion": a bracket's state in a line. */
 export function bracketLine(b: BracketSummary | null | undefined, status: CompetitionStatus, winner?: string | null): string {
@@ -615,7 +622,11 @@ export type PreviewLink = {url: string | null; videos: string[]; expires_in: num
 export const bracketApi = {
   /** A short-lived link to one game's replay (the game's own viewer, sandboxed like a live preview). */
   replay: (projectId: string, slug: string, dir: string) =>
-    call<{url: string; expires_in: number}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/bracket/replay`, {dir}),
+    call<{url: string | null; video?: string | null; poster?: string | null; expires_in: number}>(
+      'POST',
+      `/projects/${enc(projectId)}/competitions/${enc(slug)}/bracket/replay`,
+      {dir},
+    ),
 };
 
 export const humanApi = {

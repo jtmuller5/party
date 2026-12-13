@@ -117,8 +117,12 @@ class Comp:
                               capture_output=True).returncode == 0
         cmd = ["git", "-C", self.project, "worktree", "add", str(wt)]
         cmd += [br] if have else ["-b", br, base]
-        subprocess.run(cmd, check=True, capture_output=True)
+        with WORKTREE_LOCK:     # parallel builds: concurrent `worktree add`s race on git's config.lock
+            subprocess.run(cmd, check=True, capture_output=True)
         return wt
+
+
+WORKTREE_LOCK = threading.Lock()
 
 
 def git(wt, *args):

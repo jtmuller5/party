@@ -1,26 +1,28 @@
 import React, {useState} from 'react';
-import {Linking, Pressable, Text, View} from 'react-native';
-import {ChevronRight, Crown, Play} from 'lucide-react-native';
+import {Pressable, Text, View} from 'react-native';
+import {ChevronRight, Crown, ListVideo} from 'lucide-react-native';
 
-import {errorText, useConnection} from '../api/client';
-import {BracketGame, BracketMatch, BracketTree, bracketApi} from '../api/competitions';
-import {Sheet, SheetRow} from '../components/Sheet';
-import {toast} from '../components/Toast';
+import {BracketGame, BracketLevel, BracketMatch, BracketTree} from '../api/competitions';
+import {SheetRow} from '../components/Sheet';
+import {useNav} from '../nav';
 import {useTheme} from '../theme';
+import {GamesScreen, Highlights, PlayedGame} from './Games';
 import {Section} from './parts';
 
 /**
- * A BRACKET COMPETITION'S TREE (skills/compete/bracket.py): one section per level, first round
- * first, a compact card per match (each side's label and model, the games won, the winner in
- * bold). A phone is too narrow for a drawn tree, so the levels stack. Tap a match for its games;
- * tap a game to watch its replay in the browser (the game's own viewer, served sandboxed by
- * Party's preview route, POST …/bracket/replay).
+ * A BRACKET COMPETITION'S TREE (skills/compete/bracket.py): Highlights first (the final's games,
+ * then the semifinals'...), then one section per level, a compact card per match (each side's
+ * label and model, the games won, the winner in bold). A phone is too narrow for a drawn tree, so
+ * the levels stack; a wide pane (600+ dp of it, the Fold open, the Mac) puts them side by side.
+ * Tap a match for its page of games: each with its poster, Watch (the MP4) and Replay (the
+ * game's own viewer), both through Party's preview route (POST …/bracket/replay).
  */
 export function BracketView({projectId, slug, tree}: {projectId: string; slug: string; tree: BracketTree}) {
   const t = useTheme();
-  const [open, setOpen] = useState<BracketMatch | null>(null);
-  const [shown, setShown] = useState<BracketMatch | null>(null);
+  const nav = useNav();
+  const [width, setWidth] = useState(0);
   const levels = tree.tree ?? [];
+  const qualifier = tree.qualifier?.games ?? [];
   if (!levels.length) {
     return (
       <Text style={{color: t.faint, fontSize: 13, paddingHorizontal: 4, paddingBottom: 8}}>
@@ -29,35 +31,93 @@ export function BracketView({projectId, slug, tree}: {projectId: string; slug: s
     );
   }
   const model = (label: string | null) => (label ? tree.competitors[label]?.model ?? '' : '');
+  const openMatch = (lvl: BracketLevel, m: BracketMatch) =>
+    nav.push(`match-${slug}-${m.id}`, () => (
+      <GamesScreen
+        projectId={projectId}
+        slug={slug}
+        title={matchTitle(m)}
+        subtitle={[lvl.name, m.done ? (m.winner ? `${m.winner} won` : null) : 'in play', m.how && m.how !== 'games' ? m.how : null]
+          .filter(Boolean)
+          .join(' · ')}
+        groups={[{games: m.games.map(g => matchGame(g))}]}
+      />
+    ));
+  const openQualifier = () =>
+    nav.push(`qualifier-${slug}`, () => (
+      <GamesScreen
+        projectId={projectId}
+        slug={slug}
+        title="Qualifier"
+        subtitle={`${qualifier.length} games against the baselines`}
+        groups={Object.entries(groupBy(qualifier, g => g.label ?? '')).map(([label, games]) => ({
+          name: `${label}${model(label) ? ` · ${model(label)}` : ''}`,
+          games: games.map(g => ({...matchGame(g), title: `vs ${g.baseline ?? '?'} · game ${g.n}`})),
+        }))}
+      />
+    ));
+  // Wide (the Fold open, the Mac): the levels side by side, as a drawn bracket reads. Narrow: stacked.
+  const columns = width >= 640 && levels.length > 1;
+  const card = (lvl: BracketLevel, m: BracketMatch) => (
+    <MatchCard
+      key={m.id}
+      m={m}
+      model={model}
+      seedOf={label => (label ? tree.competitors[label]?.seed : undefined)}
+      dq={label => !!(label && tree.competitors[label]?.dq)}
+      onPress={m.games.length ? () => openMatch(lvl, m) : undefined}
+    />
+  );
   return (
-    <View style={{paddingHorizontal: 4}}>
-      {levels.map(lvl => (
-        <View key={lvl.level}>
-          <Section text={lvl.name} />
-          {lvl.matches.map(m => (
-            <MatchCard
-              key={m.id}
-              m={m}
-              model={model}
-              seedOf={label => (label ? tree.competitors[label]?.seed : undefined)}
-              dq={label => !!(label && tree.competitors[label]?.dq)}
-              onPress={
-                m.games.length
-                  ? () => {
-                      setOpen(m);
-                      setShown(m);
-                    }
-                  : undefined
-              }
-            />
+    <View style={{paddingHorizontal: 4}} onLayout={e => setWidth(e.nativeEvent.layout.width)}>
+      <Highlights projectId={projectId} slug={slug} games={bracketHighlights(tree)} />
+      {columns ? (
+        <View style={{flexDirection: 'row'}}>
+          {levels.map((lvl, i) => (
+            <View key={lvl.level} style={{flex: 1, minWidth: 0, marginRight: i < levels.length - 1 ? 8 : 0}}>
+              <Section text={lvl.name} />
+              <View style={{flex: 1, justifyContent: 'space-around'}}>{lvl.matches.map(m => card(lvl, m))}</View>
+            </View>
           ))}
         </View>
-      ))}
-      <Sheet open={!!open} onClose={() => setOpen(null)} title={shown ? matchTitle(shown) : ''}>
-        {shown && <MatchGames projectId={projectId} slug={slug} m={shown} />}
-      </Sheet>
+      ) : (
+        levels.map(lvl => (
+          <View key={lvl.level}>
+            <Section text={lvl.name} />
+            {lvl.matches.map(m => card(lvl, m))}
+          </View>
+        ))
+      )}
+      {qualifier.length > 0 && (
+        <SheetRow icon={ListVideo} label="Qualifier games" detail={`${qualifier.length} games against the baselines`} onPress={openQualifier} />
+      )}
     </View>
   );
+}
+
+function groupBy<T>(xs: T[], key: (x: T) => string): Record<string, T[]> {
+  const out: Record<string, T[]> = {};
+  for (const x of xs) (out[key(x)] ??= []).push(x);
+  return out;
+}
+
+/** A bracket game as the games list shows it. */
+export function matchGame(g: BracketGame): PlayedGame {
+  return {dir: g.dir, title: `Game ${g.n}`, line: gameLine(g), detail: gameDetail(g), poster: g.poster, video: !!g.video};
+}
+
+/** The final's games first, then the semifinals', and so on: every played match game, newest level first. */
+export function bracketHighlights(tree: BracketTree): PlayedGame[] {
+  const out: PlayedGame[] = [];
+  for (const lvl of [...(tree.tree ?? [])].reverse()) {
+    for (const m of lvl.matches) {
+      if (m.bye || !m.games.length) continue;
+      const a = m.a ?? '?';
+      const b = m.b ?? '?';
+      for (const g of m.games) out.push({...matchGame(g), title: `${lvl.name} · game ${g.n}`, line: `${a} v ${b} · ${gameLine(g)}`});
+    }
+  }
+  return out.slice(0, 12);
 }
 
 function matchTitle(m: BracketMatch): string {
@@ -142,31 +202,11 @@ export function gameLine(g: BracketGame): string {
   return [g.winner ? `${g.winner} won` : 'Draw', g.reason, g.ticks ? `${g.ticks} ticks` : null].filter(Boolean).join(' · ');
 }
 
-function gameDetail(g: BracketGame): string {
+export function gameDetail(g: BracketGame): string {
   const s = (label: string) => {
     const x = g.stats?.[label];
     if (!x) return null;
     return `${label} ${x.hits ?? 0}/${x.shots ?? 0} hits, ${x.damage_dealt ?? 0} dmg${x.faults ? `, ${x.faults} faults` : ''}`;
   };
   return [`${g.A} as A`, s(g.A), s(g.B)].filter(Boolean).join(' · ');
-}
-
-function MatchGames({projectId, slug, m}: {projectId: string; slug: string; m: BracketMatch}) {
-  const conn = useConnection();
-  const watch = async (g: BracketGame) => {
-    try {
-      const link = await bracketApi.replay(projectId, slug, g.dir);
-      if (!conn) return toast('Not connected');
-      await Linking.openURL(`${conn.url}${link.url}`);
-    } catch (e) {
-      toast(`Could not open the replay: ${errorText(e)}`);
-    }
-  };
-  return (
-    <>
-      {m.games.map(g => (
-        <SheetRow key={g.n} icon={Play} label={`Game ${g.n}: ${gameLine(g)}`} detail={gameDetail(g)} onPress={() => watch(g)} />
-      ))}
-    </>
-  );
 }

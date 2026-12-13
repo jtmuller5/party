@@ -2,7 +2,7 @@
 
 The runner keeps the tree in `bracket.json` (Party returns it as `bracket_tree` on the competition)
 and every game in `bracket/<match>/g<n>/` (and the qualifier's in `bracket/qualifier/<x>/`): result.json,
-replay.js and the game's own viewer, index.html. `POST …/bracket/replay {dir}` answers a token-free link
+replay.js and the game's own viewer, index.html, and its recording, game.mp4 + poster.jpg. `POST …/bracket/replay {dir}` answers a token-free link
 to that folder through the human-judge preview route (`/previews/<token>/`), so a replay plays in the
 phone's browser under the same sandbox: PREVIEW_CSP (no fetch, no framing), confined to that one folder,
 good for PREVIEW_MINUTES. The viewer reads its replay from replay.js (a script, which the CSP allows).
@@ -32,10 +32,17 @@ def replay_link(project_id: str, slug: str, body: ReplayIn, app: Party = Depends
     d = body.dir.strip().strip("/")
     if not ch.REPLAY_DIR.match(d) or ".." in d.split("/"):
         raise HTTPException(400, "not a game folder")
-    if not os.path.isfile(os.path.join(folder, d, "index.html")):
+    has = {f: os.path.isfile(os.path.join(folder, d, f)) for f in ("index.html", "game.mp4", "poster.jpg")}
+    if not has["index.html"] and not has["game.mp4"]:
         raise HTTPException(404, "that game has no replay")
     token = ch.make_token(app.config.token, project_id, slug, ch.REPLAY_ROUND, d)
-    return {"url": f"/previews/{token}/index.html", "expires_in": ch.PREVIEW_MINUTES * 60}
+    base = f"/previews/{token}/"
+    # `url` is the interactive viewer; `video` the MP4 recording (arena/record.py in the game project), which
+    # a phone's browser plays at once (+faststart, Range requests); `poster` its last frame.
+    return {"url": base + "index.html" if has["index.html"] else None,
+            "video": base + "game.mp4" if has["game.mp4"] else None,
+            "poster": base + "poster.jpg" if has["poster.jpg"] else None,
+            "expires_in": ch.PREVIEW_MINUTES * 60}
 
 
 # --- Creating one ------------------------------------------------------------------------------

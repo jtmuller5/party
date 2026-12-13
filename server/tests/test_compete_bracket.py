@@ -41,6 +41,18 @@ with open(pathlib.Path(__file__).parent / "calls.log", "a") as f:
     f.write(x.out + "\n")
 '''
 
+# The game project's recorder: writes game.mp4 + poster.jpg beside each replay (the real one draws frames).
+RECORD_STUB = r'''
+import pathlib, sys
+args = sys.argv[1:]
+dirs = [a for i, a in enumerate(args) if not a.startswith("--") and (i == 0 or args[i - 1] not in ("--game", "--speed"))]
+for d in dirs:
+    (pathlib.Path(d) / "game.mp4").write_bytes(b"mp4")
+    (pathlib.Path(d) / "poster.jpg").write_bytes(b"jpg")
+    with open(pathlib.Path(__file__).parent / "records.log", "a") as f:
+        f.write(d + "\n")
+'''
+
 
 def _load(name):
     sys.path.insert(0, str(SKILL))
@@ -62,6 +74,7 @@ def repo(tmp_path, monkeypatch):
     p = tmp_path / "proj"
     (p / "arena").mkdir(parents=True)
     (p / "arena" / "match.py").write_text(MATCH_STUB)
+    (p / "arena" / "record.py").write_text(RECORD_STUB)
     g = p / "games" / "duel"
     for b, n in (("random", 0), ("chaser", 1)):
         (g / "bots" / b).mkdir(parents=True)
@@ -156,6 +169,28 @@ def test_a_full_bracket_of_eight(repo, monkeypatch):
     assert {h["round"] for h in b["history"]} == {1, 2, 3} and all(h["model"] == "local:qwen" for h in b["history"])
     kinds = [json.loads(x)["kind"] for x in (c.dir / "events.jsonl").read_text().splitlines()]
     assert "winner" in kinds and "note" in kinds     # notes.txt outside bot/ is noted, not used
+    # every game played (qualifier and matches) was recorded as it finished, once
+    played = sorted({p.parent for p in (c.dir / "bracket").rglob("result.json")})
+    assert played and all((d / "game.mp4").exists() and (d / "poster.jpg").exists() for d in played)
+    rec = (repo / "arena" / "records.log").read_text().split()
+    assert len(rec) == len(set(rec)) == len(played)
+
+
+def test_the_backfill_records_only_what_is_missing(repo, monkeypatch):
+    br = _load("bracket")
+    folder = repo / ".party" / "competitions" / "old"
+    for d in ("bracket/L1M1/g1", "bracket/L1M1/g2", "bracket/qualifier/P1-random-1"):
+        (folder / d).mkdir(parents=True)
+        (folder / d / "replay.js").write_text("window.REPLAY = {};")
+    (folder / "bracket/L1M1/g2/game.mp4").write_bytes(b"old")
+    total, done = br.record_all(repo, folder, {"game": "duel"})
+    assert (total, done) == (3, 3)
+    assert (folder / "bracket/L1M1/g2/game.mp4").read_bytes() == b"old"
+    assert len((repo / "arena" / "records.log").read_text().split()) == 2
+    # a project without a recorder: nothing to do, nothing fails
+    (repo / "arena" / "record.py").unlink()
+    (folder / "bracket/L1M1/g1/game.mp4").unlink()
+    assert br.record_all(repo, folder, {"game": "duel"}) == (3, 2)
 
 
 def test_draws_replay_violations_disqualify_and_byes(repo, monkeypatch):
@@ -276,6 +311,16 @@ def test_the_board_shows_the_tree_and_replays_play_sandboxed(client, project, en
     assert anon.get(f"/previews/{tok}/replay.js").status_code == 200
     for bad in ("../../../rounds/1/P2/secret.py", "../g2/index.html", "%2e%2e/%2e%2e/%2e%2e/competition.yaml"):
         assert anon.get(f"/previews/{tok}/{bad}").status_code in (401, 404), bad
+    assert link["video"] is None and link["poster"] is None
+    # once recorded: the MP4 plays from the same link, seekable (a Range request answers 206)
+    (g / "game.mp4").write_bytes(bytes(range(256)) * 40)
+    (g / "poster.jpg").write_bytes(b"\xff\xd8poster")
+    link = client.post(f"/projects/{pid}/competitions/duel/bracket/replay", json={"dir": "bracket/L1M1/g1"}).json()
+    assert link["video"].endswith("/game.mp4") and link["poster"].endswith("/poster.jpg")
+    v = anon.get(link["video"], headers={"Range": "bytes=0-99"})
+    assert v.status_code == 206 and v.headers["content-type"] == "video/mp4" and len(v.content) == 100
+    row = client.get(f"/projects/{pid}/competitions/duel").json()["bracket_tree"]["tree"][0]["matches"][0]["games"][0]
+    assert row["video"] is True and row["poster"] == "bracket/L1M1/g1/poster.jpg"
     # a token for a folder outside bracket/ is refused even when signed
     from party_server import competition_human as ch
     forged = ch.make_token(env.config().token, pid, "duel", ch.REPLAY_ROUND, "rounds/1/P2")

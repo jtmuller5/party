@@ -378,11 +378,26 @@ with its games: sides, winner, reason, stats, violations and `dir`), `bracket/<m
 `judge: "bracket"`. Round k's history is the bot built in round k, so the Models view's tokens
 and minutes line up.
 
-**Party:** the board shows the tree (levels stacked for a phone; each match its sides, models and
-games won); tap a match for its games and a game to watch the replay in the browser:
-`POST …/bracket/replay {dir}` answers a link on the human judge's preview route
-(`/previews/<token>/index.html`, the same signed token with round -1 and the game folder as its
-label, confined to that folder, under `PREVIEW_CSP`). The subtitle says the phase: building bots,
+**Recordings:** every game is also an MP4, recorded as soon as it is played (and a
+`python3 bracket.py record <project> <slug>` backfills a finished competition; it skips games that have
+one). The game project draws it from the replay, headlessly: `arena/record.py --game <g> <dirs>` calls
+`games/<g>/render.py` (Pillow) for each frame and pipes them to ffmpeg, so `game.mp4` (H.264, 960 x 720,
+the whole game at `record_speed`, default 2x, then the result held for 1.5 s; +faststart) and
+`poster.jpg` (that last frame) sit beside `replay.js`. `record:` in competition.yaml overrides the command
+(`""` turns it off); a project without `arena/record.py` is not recorded. A recording never stops a
+competition: a failure is a `note` event. tank-duel's 69 games (21 match, 48 qualifier) took 87 s on
+chonky, about 13 s of CPU each.
+
+**Party:** the board shows Highlights (a row of posters: the final's games first, then the
+semifinals'...), then the tree (levels stacked for a phone, side by side in a pane 640+ wide; each
+match its sides, models and games won) and a Qualifier games row. A match opens its own page: every
+game with its poster, who won, the stats, **Watch** (the MP4) and **Replay** (the game's own
+scrubbable viewer). Both open in the browser: `POST …/bracket/replay {dir}` answers `url` (the viewer),
+`video` and `poster` on the human judge's preview route (`/previews/<token>/…`, the same signed token
+with round -1 and the game folder as its label, confined to that folder, under `PREVIEW_CSP`; Range
+requests work, so a phone seeks the MP4). The app has no video player of its own (no native video
+dependency), and a phone's browser plays an H.264 MP4 inline. The tree marks each game `video` and
+`poster` (a path for the evidence route's thumbnails). The subtitle says the phase: building bots,
 qualifying, playing quarterfinals, review window after quarterfinals, P5 is champion.
 
 **Anti-gaming** (on top of the read fence: `bracket/` and `bracket.json` are denied and audited):
@@ -409,7 +424,9 @@ qualifying, playing quarterfinals, review window after quarterfinals, P5 is cham
 **Adding a game** (in the game project, `README.md` there has the detail): `games/<name>/engine.py`
 with a deterministic `Game(seed)` (`static`, `observe(side)`, `step(actions)`, `done`, `tick`,
 `frame`, `events`, `result`, `end_by_forfeit`); `viewer/index.html` that plays `window.REPLAY` from
-a `replay.js` beside it (no fetch: the preview CSP has `connect-src 'none'`); `bots/random` and
+a `replay.js` beside it (no fetch: the preview CSP has `connect-src 'none'`); `render.py` (a
+`Renderer(replay)` with `size` and `draw(i, banner=None)` returning a Pillow image, and
+`outcome(replay)`), which `arena/record.py` turns into the MP4; `bots/random` and
 stronger baselines; `game.yaml` (`title`, `summary`, `baselines` weakest first); `rules.md` (the
 competitors read it whole). The arena (`arena/match.py`, `gate.py`, the sandbox) is shared.
 

@@ -17,6 +17,7 @@ const LONG_MODEL = 'some-provider/a-model-with-an-exceptionally-long-identifier-
 const game = (n: number, a: string, b: string, winner: string | null) => ({
   n, A: a, B: b, winner, reason: winner ? 'kill' : 'time: draw', ticks: 640, dir: `bracket/L1M1/g${n}`,
   stats: {[a]: {hits: 4, shots: 9, damage_dealt: 80, faults: 0}, [b]: {hits: 5, shots: 7, damage_dealt: 100, faults: 2}},
+  video: n !== 2, poster: n !== 2 ? `bracket/L1M1/g${n}/poster.jpg` : null,
 });
 const competitors = Object.fromEntries(
   ['P1', 'P2', 'P3', 'P4-with-a-very-long-label'].map((l, i) => [l, {model: i === 3 ? LONG_MODEL : 'local:qwen', kind: 'gateway', seed: i + 1}]),
@@ -48,7 +49,8 @@ beforeEach(async () => {
     const method = init?.method ?? 'GET';
     if (method !== 'GET') posts.push({path, body: init?.body ? JSON.parse(init.body) : undefined});
     const body =
-      path === '/projects/p1/competitions/tank-duel/bracket/replay' ? {url: '/previews/tok.sig/index.html', expires_in: 7200}
+      path === '/projects/p1/competitions/tank-duel/bracket/replay'
+        ? {url: '/previews/tok.sig/index.html', video: '/previews/tok.sig/game.mp4', poster: '/previews/tok.sig/poster.jpg', expires_in: 7200}
       : path === '/projects/p1/competitions/tank-duel' ? full
       : path === '/projects/p1/competitions-options' ? options
       : path === '/projects/p1/competitions' && method === 'POST' ? {slug: 'tank-duel', setup_chat: null}
@@ -66,8 +68,8 @@ afterEach(() => {
 });
 
 type R = ReactTestRenderer.ReactTestRenderer;
-const texts = (r: R) =>
-  r.root.findAll(n => (n.type as unknown) === 'Text').map(n => n.children.filter(c => typeof c === 'string').join('')).join('|');
+const texts = (r: R | ReactTestRenderer.ReactTestInstance) =>
+  ('root' in r ? r.root : r).findAll(n => (n.type as unknown) === 'Text').map(n => n.children.filter(c => typeof c === 'string').join('')).join('|');
 const flush = async () => {
   for (let i = 0; i < 5; i++) await ReactTestRenderer.act(async () => { await Promise.resolve(); });
 };
@@ -109,14 +111,38 @@ test('the tree, a match, its games and a replay, at 340 px with large text', asy
   expect(all).toContain('|Semifinals|');
   expect(all).toContain('|Final|');
   expect(all).toContain('in play · game 2');
+  // Highlights: the latest level's games first (here the semifinals: the final has not started)
+  expect(all).toContain('|Highlights|Semifinals · game 1|');
   await layout(r, 340);
   expect(unboundedRowTexts(r)).toEqual([]);
+  // narrow: the levels stack
+  expect(r.root.findAll(n => n.props.style?.flexDirection === 'row' && texts(n).split('|').includes('Semifinals') && texts(n).split('|').includes('Final')).length).toBe(0);
   await press(r, /^P1 2–0 P4-with-a-very-long-label, P1 won/);
-  expect(texts(r)).toContain('Game 2: Draw · time: draw · 640 ticks');
+  // the match's page: every game with its poster, who won, Watch (when recorded) and Replay
+  const page = texts(r);
+  expect(page).toContain('Game 2|Draw · time: draw · 640 ticks');
+  expect(page).toContain('Semifinals · P1 won');
   expect(unboundedRowTexts(r)).toEqual([]);
-  await press(r, /^Game 3: P1 won/);
+  expect(r.root.findAll(n => /^Watch game 2:/.test(n.props.accessibilityLabel ?? '') && n.props.onPress).length).toBe(0);
+  await press(r, /^Watch game 3: P1 won/);
   expect(posts.at(-1)).toEqual({path: '/projects/p1/competitions/tank-duel/bracket/replay', body: {dir: 'bracket/L1M1/g3'}});
-  expect(open).toHaveBeenCalledWith('http://srv:8140/previews/tok.sig/index.html');
+  expect(open).toHaveBeenLastCalledWith('http://srv:8140/previews/tok.sig/game.mp4');
+  await press(r, 'Open the interactive replay of game 3');
+  expect(open).toHaveBeenLastCalledWith('http://srv:8140/previews/tok.sig/index.html');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('wide: the levels side by side, and a highlight plays its recording', async () => {
+  jest.spyOn(Dimensions, 'get').mockReturnValue({width: 900, height: 760, scale: 2, fontScale: 1.3});
+  jest.spyOn(PixelRatio, 'getFontScale').mockReturnValue(1.3);
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true as any);
+  const r = await mount(<CompetitionScreen projectId="p1" slug="tank-duel" title="Tank duel" />);
+  await layout(r, 900);
+  const rows = r.root.findAll(n => typeof n.type === 'string' && n.props.style?.flexDirection === 'row' && texts(n).split('|').includes('Semifinals') && texts(n).split('|').includes('Final'));
+  expect(rows.length).toBeGreaterThan(0);
+  expect(unboundedRowTexts(r)).toEqual([]);
+  await press(r, /^Watch semifinals · game 1:/);
+  expect(open).toHaveBeenLastCalledWith('http://srv:8140/previews/tok.sig/game.mp4');
   await ReactTestRenderer.act(async () => r.unmount());
 });
 

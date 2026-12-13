@@ -223,6 +223,29 @@ def _bracket(folder: str) -> Optional[dict]:
         return None
 
 
+def mark_media(folder: str, games: list) -> None:
+    """Each game row gains `video` (its game.mp4 exists) and `poster` (poster.jpg, relative to the folder,
+    for the evidence route's thumbnails): the recordings arena/record.py draws from each replay."""
+    for g in games:
+        if not isinstance(g, dict) or not isinstance(g.get("dir"), str):
+            continue
+        d = os.path.join(folder, g["dir"])
+        g["video"] = os.path.isfile(os.path.join(d, "game.mp4"))
+        g["poster"] = g["dir"] + "/poster.jpg" if os.path.isfile(os.path.join(d, "poster.jpg")) else None
+
+
+def _bracket_tree(folder: str) -> Optional[dict]:
+    """The full bracket for the page: every match and game, each game with its recording, if any."""
+    b = _bracket(folder)
+    if not b:
+        return b
+    for lvl in b.get("tree") or []:
+        for m in (lvl.get("matches") if isinstance(lvl, dict) else None) or []:
+            mark_media(folder, m.get("games") or [])
+    mark_media(folder, (b.get("qualifier") or {}).get("games") or [])
+    return b
+
+
 def _bracket_summary(folder: str) -> dict:
     """The bracket's live state for a card: {phase, level, levels, level_name, game, champion}."""
     b = _bracket(folder) or {}
@@ -455,7 +478,7 @@ def read_competition(project_id: str, slug: str, app: Party = Depends(party)):
         "research": _research(folder),
         "unweighted_axes": _unweighted(board),
         # The full tree for a bracket competition: every match, its games, and each game's replay folder.
-        "bracket_tree": _bracket(folder) if str(spec.get("format") or "").lower() == "bracket" else None,
+        "bracket_tree": _bracket_tree(folder) if str(spec.get("format") or "").lower() == "bracket" else None,
     }
 
 

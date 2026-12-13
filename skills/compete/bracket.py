@@ -46,10 +46,52 @@ import time
 import yaml
 
 MATCH_CMD = "python3 arena/match.py --game {game} {a} {b} --seed {seed} --out {out} --names {names}"
+# A played game's MP4 (game.mp4 + poster.jpg beside its replay), drawn headlessly from the replay by the game
+# project. Default only when the project has arena/record.py; `record:` in competition.yaml overrides it.
+RECORD_CMD = "python3 arena/record.py --game {game} --speed {speed} {dirs}"
+RECORD_SPEED = 2
 GATE_CMD = "python3 arena/gate.py --game {game} {{worktree}} {{out}}"
 EXTRA_GAMES = 3          # replays allowed for drawn games in one match
 LEVEL_NAMES = {1: "Final", 2: "Semifinals", 3: "Quarterfinals", 4: "Round of 16", 5: "Round of 32"}
 WORKERS = max(2, min(8, (os.cpu_count() or 4) // 4))
+
+
+def record_cmd(project, s):
+    """The command that records games as MP4s, or None (the project cannot)."""
+    if s.get("record") is not None:
+        return s.get("record") or None
+    return RECORD_CMD if (pathlib.Path(project) / "arena" / "record.py").exists() else None
+
+
+def record(project, s, dirs, event=None):
+    """Record games (folders with replay.js) as game.mp4 + poster.jpg. Best effort: a recording never stops
+    a competition, and a folder that has game.mp4 is skipped by the recorder."""
+    cmd = record_cmd(project, s)
+    dirs = [d for d in dirs if (pathlib.Path(d) / "replay.js").exists() and not (pathlib.Path(d) / "game.mp4").exists()]
+    if not cmd or not dirs:
+        return
+    full = cmd.format(game=s.get("game", ""), speed=s.get("record_speed", RECORD_SPEED),
+                      dirs=" ".join(shlex.quote(str(d)) for d in dirs))
+    try:
+        h = subprocess.run(full, shell=True, cwd=project, capture_output=True, text=True, timeout=600 + 60 * len(dirs))
+        bad = [x for x in (h.stdout or "").splitlines() if "failed" in x or "missing" in x]
+        if (h.returncode != 0 or bad) and event:
+            event(f"recording: {(bad[0] if bad else (h.stderr or h.stdout))[-200:]}")
+    except Exception as e:  # noqa: BLE001
+        if event:
+            event(f"recording failed: {e!r}")
+
+
+def record_all(project, folder, s, workers=None):
+    """Record every game of a finished or running competition that has no game.mp4 yet (the backfill)."""
+    folder = pathlib.Path(folder)
+    dirs = sorted({p.parent for sub in ("bracket", "ffa") for p in (folder / sub).glob("**/replay.js")})
+    todo = [d for d in dirs if not (d / "game.mp4").exists()]
+    n = max(1, workers or WORKERS)
+    chunks = [todo[i::n] for i in range(n)]
+    with cf.ThreadPoolExecutor(n) as ex:
+        list(ex.map(lambda ch: record(project, s, ch, event=print), [c for c in chunks if c]))
+    return len(dirs), sum(1 for d in dirs if (d / "game.mp4").exists())
 
 
 def is_bracket(s):
@@ -134,6 +176,7 @@ class Bracket:
         for attempt in range(2):
             h = subprocess.run(cmd, shell=True, cwd=self.c.project, capture_output=True, text=True, timeout=900)
             if h.returncode == 0 and res_file.exists():
+                record(self.c.project, s, [out], event=lambda t: self.c.event(self.c.spec().get("round", 0), "note", "compete", t))
                 return json.loads(res_file.read_text())
             time.sleep(2)
         (out / "match.log").write_text(f"$ {cmd}\nexit {h.returncode}\n{h.stdout}\n{h.stderr}")
@@ -627,3 +670,22 @@ def run(cm, c):
     c.save(status="done", winner=final["winner"])
     c.event(st.get("round", 0), "winner", final["winner"],
             f"champion of {st['levels']} levels ({st['competitors'][final['winner']]['model']})")
+
+
+def main(argv):
+    """python3 bracket.py record <project> <slug>: record every game that has no game.mp4 (the backfill)."""
+    if len(argv) != 3 or argv[0] != "record":
+        print("usage: bracket.py record <project> <slug>")
+        return 2
+    project = pathlib.Path(argv[1]).resolve()
+    folder = project / ".party" / "competitions" / argv[2]
+    s = yaml.safe_load((folder / "competition.yaml").read_text()) or {}
+    t0 = time.time()
+    total, done = record_all(project, folder, s)
+    print(f"{done} of {total} games recorded ({time.time() - t0:.0f} s)")
+    return 0 if done == total else 1
+
+
+if __name__ == "__main__":
+    import sys
+    raise SystemExit(main(sys.argv[1:]))
