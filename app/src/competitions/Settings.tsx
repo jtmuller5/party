@@ -50,7 +50,11 @@ export function CompetitionSettingsSheet({
     rolling?: boolean;
     board_mode?: BoardMode;
     selfchecks_per_build?: number;
+    max_seasons?: number;
+    season?: number;
   };
+  // A bracket's rounds are its levels: it has SEASONS instead (skills/compete/bracket.py).
+  const bracket = c?.format === 'bracket';
   const [minutes, setMinutes] = useState('60');
   const [target, setTarget] = useState('9.0');
   const [rounds, setRounds] = useState('3');
@@ -63,7 +67,7 @@ export function CompetitionSettingsSheet({
     if (!open || !c) return;
     setMinutes(String(spec.timeout_min ?? 60));
     setTarget((c.target ?? 9).toFixed(1));
-    setRounds(String(c.max_rounds ?? 3));
+    setRounds(String(bracket ? spec.max_seasons ?? 1 : c.max_rounds ?? 3));
     setBestBall(!!spec.best_ball);
     setRolling(!!spec.rolling);
     setBoardMode(spec.board_mode ?? 'categories');
@@ -77,7 +81,7 @@ export function CompetitionSettingsSheet({
       const got = await competitionsApi.settings(projectId, slug, {
         timeout_min: num(minutes),
         target: num(target),
-        max_rounds: num(rounds),
+        ...(bracket ? {max_seasons: num(rounds)} : {max_rounds: num(rounds)}),
         best_ball: bestBall,
         ...(rolling !== !!spec.rolling ? {rolling} : {}),
         board_mode: boardMode,
@@ -100,7 +104,9 @@ export function CompetitionSettingsSheet({
           {[
             {k: 'Minutes a round', v: minutes, set: setMinutes, hint: '10 to 240'},
             {k: 'Target score', v: target, set: setTarget, hint: '1 to 10'},
-            {k: 'Rounds', v: rounds, set: setRounds, hint: `${Math.max(1, c?.round ?? 0)} or more`},
+            bracket
+              ? {k: 'Seasons', v: rounds, set: setRounds, hint: `${Math.max(1, spec.season ?? 1)} or more`}
+              : {k: 'Rounds', v: rounds, set: setRounds, hint: `${Math.max(1, c?.round ?? 0)} or more`},
             {k: 'Self-checks a build', v: selfchecks, set: setSelfchecks, hint: '0: unlimited'},
           ].map(f => (
             <View key={f.k} style={{flexGrow: 1, flexBasis: 96}}>

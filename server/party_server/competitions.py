@@ -208,7 +208,7 @@ def _summary(slug: str, folder: str, spec: dict, board: Optional[dict]) -> dict:
         "awaiting": _awaiting(folder, spec),
         # A bracket competition (skills/compete/bracket.py): bots for a 1v1 game in a knockout bracket.
         "format": _format(spec),
-        "bracket": _bracket_summary(folder) if _format(spec) == "bracket" else None,
+        "bracket": _bracket_summary(folder, spec) if _format(spec) == "bracket" else None,
         # An arena competition (skills/compete/arena.py): every bot in every game, rounds of free-for-alls.
         "arena": _arena_summary(folder) if _format(spec) == "arena" else None,
         # Ended by the owner (POST …/end): {at, reason, round}, while status is `ended`.
@@ -241,10 +241,12 @@ def _bracket_tree(folder: str) -> Optional[dict]:
     b = _bracket(folder)
     if not b:
         return b
-    for lvl in b.get("tree") or []:
-        for m in (lvl.get("matches") if isinstance(lvl, dict) else None) or []:
-            mark_media(folder, m.get("games") or [])
-    mark_media(folder, (b.get("qualifier") or {}).get("games") or [])
+    # Seasons (skills/compete/bracket.py): the top level is the current one, `seasons` the finished ones.
+    for sv in [b] + [x for x in (b.get("seasons") or []) if isinstance(x, dict)]:
+        for lvl in sv.get("tree") or []:
+            for m in (lvl.get("matches") if isinstance(lvl, dict) else None) or []:
+                mark_media(folder, m.get("games") or [])
+        mark_media(folder, (sv.get("qualifier") or {}).get("games") or [])
     return b
 
 
@@ -282,14 +284,16 @@ def _arena_summary(folder: str) -> dict:
             "games_per_round": _int(a.get("games_per_round")) or None, "winner": a.get("winner")}
 
 
-def _bracket_summary(folder: str) -> dict:
+def _bracket_summary(folder: str, spec: Optional[dict] = None) -> dict:
     """The bracket's live state for a card: {phase, level, levels, level_name, game, champion}."""
     b = _bracket(folder) or {}
     tree = b.get("tree") or []
     lvl = _int(b.get("level"))
     name = next((t.get("name") for t in tree if _int(t.get("level")) == lvl), None) if lvl else None
     return {"phase": str(b.get("phase") or "building"), "level": lvl, "levels": _int(b.get("levels")) or None,
-            "level_name": name, "game": b.get("game"), "champion": b.get("champion")}
+            "level_name": name, "game": b.get("game"), "champion": b.get("champion"),
+            # Seasons: the current one and how many are wanted (competition.yaml `max_seasons`).
+            "season": _int(b.get("season")) or 1, "max_seasons": _int(spec.get("max_seasons")) or 1 if spec else 1}
 
 
 def human_judged(spec: dict) -> bool:

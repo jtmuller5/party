@@ -454,6 +454,20 @@ def run(cm, c):
               "started": cm.now()}
         ar.save(st)
     labels = list(st["competitors"])
+    played = sum(1 for r in st.get("rounds") or [] if r.get("done"))
+    if st.get("phase") == "done" and played >= rounds:
+        # Nothing left to play (a restart, a second Start): no phase or winner event again, and the status Party
+        # set to running on the way in is put back.
+        c.save(status="done", winner=st.get("winner"))
+        print(f"all {rounds} rounds are played (winner {st.get('winner')}): nothing to do", flush=True)
+        return
+    if st.get("phase") == "done":
+        # Keep going raised max_rounds: the standings stay open until the new last round.
+        if st.get("winner") and st["competitors"].get(st["winner"], {}).get("status") == "winner":
+            st["competitors"][st["winner"]]["status"] = "in"
+        st.pop("winner", None)
+    st["rounds_total"] = rounds
+    ar.save(st)
 
     def stopped():
         if c.stopped():

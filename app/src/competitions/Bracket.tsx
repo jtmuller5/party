@@ -19,6 +19,48 @@ import {Section} from './parts';
  */
 export function BracketView({projectId, slug, tree}: {projectId: string; slug: string; tree: BracketTree}) {
   const t = useTheme();
+  const current = tree.season ?? 1;
+  const [pick, setPick] = useState<number | null>(null);
+  const shown = pick ?? current;
+  const past = (tree.seasons ?? []).filter(s => s.season !== current);
+  // Seasons (skills/compete/bracket.py): a switcher once there is more than one, each with its own Highlights.
+  const view: BracketTree =
+    shown === current
+      ? tree
+      : (() => {
+          const s = past.find(x => x.season === shown);
+          return s
+            ? {...tree, phase: 'champion', level: s.levels ?? 0, levels: s.levels, champion: s.champion ?? null, tree: s.tree ?? [],
+               qualifier: s.qualifier ?? undefined, competitors: {...tree.competitors, ...(s.competitors ?? {})}}
+            : tree;
+        })();
+  const numbers = [...past.map(s => s.season), current].sort((a, b) => a - b);
+  return (
+    <View>
+      {numbers.length > 1 && (
+        <View accessibilityRole="tablist" style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 4, paddingBottom: 8}}>
+          {numbers.map(n => (
+            <Pressable
+              key={n}
+              accessibilityRole="tab"
+              accessibilityState={{selected: n === shown}}
+              accessibilityLabel={`Season ${n}`}
+              onPress={() => setPick(n)}
+              style={{paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, backgroundColor: n === shown ? t.accent : t.surfaceHigh}}>
+              <Text numberOfLines={1} style={{color: n === shown ? t.onAccent : t.text, fontSize: 14, fontWeight: '600'}}>
+                {`Season ${n}`}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
+      <OneSeason key={shown} projectId={projectId} slug={slug} tree={view} season={shown} />
+    </View>
+  );
+}
+
+function OneSeason({projectId, slug, tree, season}: {projectId: string; slug: string; tree: BracketTree; season: number}) {
+  const t = useTheme();
   const nav = useNav();
   const [width, setWidth] = useState(0);
   const levels = tree.tree ?? [];
@@ -32,7 +74,7 @@ export function BracketView({projectId, slug, tree}: {projectId: string; slug: s
   }
   const model = (label: string | null) => (label ? tree.competitors[label]?.model ?? '' : '');
   const openMatch = (lvl: BracketLevel, m: BracketMatch) =>
-    nav.push(`match-${slug}-${m.id}`, () => (
+    nav.push(`match-${slug}-s${season}-${m.id}`, () => (
       <GamesScreen
         projectId={projectId}
         slug={slug}
@@ -44,7 +86,7 @@ export function BracketView({projectId, slug, tree}: {projectId: string; slug: s
       />
     ));
   const openQualifier = () =>
-    nav.push(`qualifier-${slug}`, () => (
+    nav.push(`qualifier-${slug}-s${season}`, () => (
       <GamesScreen
         projectId={projectId}
         slug={slug}

@@ -28,6 +28,24 @@ gets one entry per competitor (placement, wins, losses, game win rate; score 4 +
 levels, so for 8: champion 10, final 8, semis 6, quarters 4) and one history row per level played
 (score 10 x the share of that match's decided games it won), which the Models view reads like rounds.
 Restart-safe: a finished game (its result.json) is never replayed, builds reuse their harness.log.
+
+Seasons (2026-12-13): a finished bracket continues into season 2, 3, ... while `season` < `max_seasons`
+in competition.yaml (Party's Keep going raises `max_seasons`; `max_rounds` means nothing to a bracket).
+A new season:
+  1. a SEASON REVIEW for every competitor not disqualified, eliminated ones too, for `season_review_min`
+     (default 2 x review_min): its own games, replays and recordings from the last season, its placement
+     and its notebook. A disqualification (a sandbox violation, a rival's code read) lasts for good.
+  2. re-seeding from the last season's placement: the champion seed 1, the finalist 2, then each band
+     (semifinals, quarterfinals, ...) by matches won, game win rate and last season's seed. The bots that
+     have to beat the champion are the bar; there is no new qualifier.
+  3. a whole new bracket, as above, with review windows for the survivors between levels.
+Season 1 keeps its files where they are (bracket/<match>/...); season k >= 2 plays in bracket/s<k>/.
+bracket.json's top level is always the CURRENT season (`season`, `dir`, `round_base`, tree, phase,
+champion); `seasons` holds every finished season ({season, dir, round_base, levels, tree, qualifier,
+champion, placements, competitors}). Rounds keep counting across seasons (rounds/<n>/, notebooks): the bot
+that plays season k's level j was built in round round_base + j. `all_time` (and the board's) counts titles,
+finals, matches and games per competitor and per model over every season.
+A restart with nothing left to do exits quietly: no event, the status put back to done.
 """
 from __future__ import annotations
 
@@ -143,7 +161,10 @@ class Bracket:
 
     # -- state ------------------------------------------------------------------------------------
     def load(self):
-        return json.loads(self.path.read_text()) if self.path.exists() else None
+        st = json.loads(self.path.read_text()) if self.path.exists() else None
+        if st is not None and type(self) is Bracket:     # an arena (a subclass) has no seasons
+            migrate(st)
+        return st
 
     def save(self, st):
         st["updated"] = self.cm.now()
@@ -286,7 +307,7 @@ class Bracket:
                 for n in (1, 2):
                     mine = self.bot_for(st, label, s) / "bot.py"
                     a, b, names = (mine, bp, (label, base)) if n == 1 else (bp, mine, (base, label))
-                    rel = f"bracket/qualifier/{label}-{base}-{n}"
+                    rel = f"{st.get('dir') or 'bracket'}/qualifier/{label}-{base}-{n}"
                     jobs.append((label, base, n, a, b, names, rel))
 
         def one(j):
@@ -387,7 +408,7 @@ class Bracket:
         while n < cap:
             n += 1
             first, second = (hi, lo) if n % 2 == 1 else (lo, hi)
-            rel = f"bracket/{m['id']}/g{n}"
+            rel = f"{st.get('dir') or 'bracket'}/{m['id']}/g{n}"
             res = self.play(s, self.c.dir / rel, self.bot_for(st, first, s) / "bot.py",
                             self.bot_for(st, second, s) / "bot.py", (first, second))
             row = self.game_row(res, n, first, second, rel)
@@ -427,7 +448,8 @@ class Bracket:
 
     def play_level(self, s, st, k):
         lvl = st["tree"][k - 1]
-        self.phase(st, "playing", k, f"playing {lvl['name'].lower()} (level {k} of {st['levels']})")
+        season = f"season {st['season']}: " if (st.get("season") or 1) > 1 else ""
+        self.phase(st, "playing", k, f"{season}playing {lvl['name'].lower()} (level {k} of {st['levels']})")
         with cf.ThreadPoolExecutor(max(1, min(WORKERS, len(lvl["matches"])))) as ex:
             done = list(ex.map(lambda m: self.play_match(s, st, m, k), lvl["matches"]))
         if any(m is None for m in done):
@@ -435,12 +457,114 @@ class Bracket:
         self.save(st)
         return True
 
+    # -- a season ---------------------------------------------------------------------------------
+    def play_season(self, s, st, stopped):
+        """Build (season 1) or review (every later season), then the levels. True once the final is decided."""
+        cm, c = self.cm, self.c
+        labels = list(st["competitors"])
+        base = st.get("round_base") or 0
+        season = st.get("season") or 1
+        if season == 1:
+            if not st.get("built"):
+                self.phase(st, "building", 0, f"building: {len(labels)} bots, {s.get('timeout_min', 60)} min")
+                self.build(s, st, 1, labels, s.get("timeout_min", 60))
+                if stopped():
+                    return False
+                st["built"] = True
+                self.save(st)
+            if not st.get("tree"):
+                self.phase(st, "qualifying", 0, "qualifying: every bot against the baselines")
+                order = self.qualify(s, st)
+                self.draw(st, order)
+                self.leaderboard(s, st)
+        elif not st.get("season_reviewed"):
+            # Everyone improves between seasons, the eliminated bots too.
+            who = [x for x in labels if not st["competitors"][x].get("dq")]
+            minutes = season_review_min(s)
+            self.phase(st, "reviewing", 0, f"season {season} review window: {', '.join(who)} improve their bots "
+                                           f"({minutes} min)")
+            self.build(s, st, base + 1, who, minutes)
+            if stopped():
+                return False
+            st["season_reviewed"] = True
+            self.save(st)
+        while True:
+            k = next((lvl["level"] for lvl in st["tree"] if not all(m.get("done") for m in lvl["matches"])), None)
+            if k is None:
+                return True
+            if k > 1 and not st.get(f"reviewed_{k - 1}"):
+                alive = [x for x in labels if st["competitors"][x].get("status") != "out"]
+                self.phase(st, "reviewing", k - 1, f"review window: {', '.join(alive)} improve their bots "
+                                                   f"({s.get('review_min', 30)} min)")
+                self.build(s, st, base + k, alive, s.get("review_min", 30))   # the bot that plays level k
+                if stopped():
+                    return False
+                st[f"reviewed_{k - 1}"] = True
+                self.save(st)
+            if not self.play_level(s, st, k) and stopped():
+                return False
+            if stopped():
+                return False
+            self.advance(st, k)
+            self.leaderboard(s, st)
+            self.archive(base + k)
+
+    def crown(self, s, st):
+        final = st["tree"][-1]["matches"][0]
+        win = final["winner"]
+        season = st.get("season") or 1
+        st["champion"] = win
+        st["season_ended"] = self.cm.now()
+        st["competitors"][win]["status"] = "champion"
+        self.phase(st, "champion", st["levels"], (f"season {season} " if season > 1 else "") + f"champion: {win}")
+        self.archive_season(st)
+        self.leaderboard(s, st, final=True)
+        self.c.save(winner=win, season=season)
+        self.c.event(st.get("round", 0), "winner", win,
+                     (f"season {season} " if season > 1 else "") + f"champion of {st['levels']} levels "
+                     f"({st['competitors'][win]['model']})")
+
+    def archive_season(self, st):
+        """The finished current season into `seasons` (once)."""
+        season = st.get("season") or 1
+        if not st.get("champion") or any(x.get("season") == season for x in st.get("seasons") or []):
+            return
+        v = current_view(st)
+        v["ended"] = v.get("ended") or self.cm.now()
+        st.setdefault("seasons", []).append(v)
+        self.save(st)
+
+    def new_season(self, s, st):
+        """Season k+1: re-seeded from season k's placement, its bracket drawn (so the review knows the first
+        opponent), every competitor back in except the disqualified."""
+        prev = next(x for x in st["seasons"] if x.get("season") == (st.get("season") or 1))
+        order = reseed(st, prev)
+        k = (st.get("season") or 1) + 1
+        for key in [x for x in st if x.startswith("reviewed_")]:
+            st.pop(key)
+        st.update(season=k, dir=f"bracket/s{k}", champion=None, tree=[], qualifier=None, level=0, levels=None,
+                  round_base=max(int(st.get("round") or 0), int(prev.get("round_base") or 0) + int(prev.get("levels") or 0)),
+                  season_reviewed=False, season_started=self.cm.now(), season_ended=None, phase="reviewing")
+        for lab, comp in st["competitors"].items():
+            comp.pop("out_level", None)
+            comp.pop("seed", None)
+            comp["status"] = "out" if comp.get("dq") else "in"
+        for i, lab in enumerate(order, 1):
+            st["competitors"][lab]["seed"] = i
+        self.draw(st, order)
+        self.c.save(status="running", season=k)
+        self.c.event(st.get("round", 0), "season", "compete",
+                     f"season {k}: seeded by season {k - 1}'s placement: " + ", ".join(f"{i}. {x}" for i, x in enumerate(order, 1)))
+        self.leaderboard(s, st)
+
     # -- review material --------------------------------------------------------------------------
-    def stage_matches(self, st, label, rnd):
-        """Copy the competitor's own games (results and replays, never a bot) into its round folder."""
+    def stage_matches(self, st, label, rnd, season=None):
+        """Copy the competitor's own games (results, replays and recordings, never a bot) into its round
+        folder: this season's so far, or (`season`, an archived one) the whole of the last season."""
+        src_st = season or st
         dst = self.c.dir / "rounds" / str(rnd) / label / "matches"
         lines = []
-        for lvl in st.get("tree", []):
+        for lvl in src_st.get("tree") or []:
             for m in lvl["matches"]:
                 if label not in (m.get("a"), m.get("b")) or m.get("bye") or not m.get("done"):
                     continue
@@ -450,10 +574,10 @@ class Bracket:
                 for g in m["games"]:
                     src = self.c.dir / g["dir"]
                     to = dst / m["id"] / f"g{g['n']}"
-                    if src.exists() and not to.exists():
+                    if src.exists():
                         to.mkdir(parents=True, exist_ok=True)
-                        for f in ("result.json", "replay.js", "index.html"):
-                            if (src / f).exists():
+                        for f in ("result.json", "replay.js", "index.html", "game.mp4", "poster.jpg"):
+                            if (src / f).exists() and not (to / f).exists():
                                 shutil.copyfile(src / f, to / f)
                     me, en = g["stats"].get(label) or {}, g["stats"].get(other) or {}
                     side = "A" if g["A"] == label else "B"
@@ -462,7 +586,7 @@ class Bracket:
                                  f"{me.get('shots')} hits, {me.get('damage_dealt')} dealt, {me.get('damage_taken')} taken, "
                                  f"{me.get('pickups')} pickups, {me.get('faults')} faults, avg {me.get('avg_ms')} ms. "
                                  f"Them: {en.get('hits')}/{en.get('shots')} hits. Replay: {to}/replay.js")
-        q = [g for g in (st.get("qualifier") or {}).get("games", []) if g.get("label") == label]
+        q = [g for g in (src_st.get("qualifier") or {}).get("games", []) if g.get("label") == label]
         if q:
             lines.append("\n### Qualifier (against the baselines)")
             for g in q:
@@ -472,32 +596,19 @@ class Bracket:
 
     # -- leaderboard ------------------------------------------------------------------------------
     def leaderboard(self, s, st, final=False):
+        """The board: this season's bracket (one entry per competitor), every season's levels as history rows
+        (round = round_base + level, the round its bot was built in), and the all-time table."""
         levels = st.get("levels") or 1
-        rows, hist = [], []
+        cur = current_view(st)
+        tally = season_tally(cur)
+        places = placements(cur)
+        rows = []
         for label, comp in st["competitors"].items():
-            mw = ml = gw = gl = 0
-            for lvl in st.get("tree", []):
-                for m in lvl["matches"]:
-                    if label not in (m.get("a"), m.get("b")) or not m.get("done") or m.get("bye"):
-                        continue
-                    other = m["b"] if m["a"] == label else m["a"]
-                    w, l_ = m["wins"].get(label, 0), m["wins"].get(other, 0)
-                    gw, gl = gw + w, gl + l_
-                    won = m["winner"] == label
-                    mw, ml = mw + won, ml + (not won)
-                    hist.append({"round": lvl["level"], "label": label, "score": round(10.0 * w / max(1, w + l_), 2),
-                                 "dq": bool(comp.get("dq")), "model": comp["model"], "kind": comp["kind"], "judge": "bracket",
-                                 "match": m["id"], "won": won})
-            advanced = sum(1 for lvl in st.get("tree", []) for m in lvl["matches"] if m.get("winner") == label and m.get("done"))
-            score = 0.0 if comp.get("dq") else round(4 + 6.0 * advanced / levels, 2)
+            t = tally.get(label) or {}
+            mw, ml, gw, gl = t.get("mw", 0), t.get("ml", 0), t.get("gw", 0), t.get("gl", 0)
+            score = 0.0 if comp.get("dq") else round(4 + 6.0 * t.get("advanced", 0) / levels, 2)
             out = comp.get("out_level")
-            if st.get("champion") == label:
-                place = "1"
-            elif out:
-                lo, hi = 2 ** (levels - out) + 1, 2 ** (levels - out + 1)
-                place = str(lo) if lo == hi else f"{lo}-{hi}"
-            else:
-                place = None
+            place = places.get(label)
             status = ("Champion" if st.get("champion") == label else f"DQ: {comp['dq']}" if comp.get("dq")
                       else f"Out in the {level_name(out, levels).lower()}" if out else "Still in")
             rows.append({"label": label, "model": comp["model"], "kind": comp["kind"], "score": score,
@@ -505,18 +616,181 @@ class Bracket:
                          "axes": {}, "summary": f"{status} · matches {mw}-{ml} · games {gw}-{gl}"
                          + ("" if comp.get("bot") else " · no bot of its own (random)"),
                          "nudges": [], "branch": self.c.branch(label), "sha": comp.get("sha"), "evidence": [],
-                         "placement": place, "seed": comp.get("seed"), "wins": mw, "losses": ml,
+                         "placement": place, "seed": comp.get("seed"),
+                         "wins": mw, "losses": ml,
                          "games_won": gw, "games_lost": gl, "win_rate": round(gw / (gw + gl), 3) if gw + gl else None,
                          "gate": bool(comp.get("bot")), "status": "champion" if st.get("champion") == label else comp.get("status", "in")})
         rows.sort(key=lambda r: (-r["score"], -(r["win_rate"] or 0), r["seed"] or 99))
-        self.c.write_board({"round": st.get("level") or 0, "updated": self.cm.now(), "target": s.get("target"),
-                            "format": "bracket", "entries": rows, "history": hist})
+        hist = []
+        for sv in season_views(st):
+            for h in season_tally(sv, history=True).get("_history", []):
+                comp = st["competitors"].get(h["label"]) or {}
+                h.update(dq=bool((sv.get("competitors") or {}).get(h["label"], {}).get("dq")),
+                         model=comp.get("model"), kind=comp.get("kind"))
+                hist.append(h)
+        self.c.write_board({"round": (st.get("round_base") or 0) + (st.get("level") or 0), "updated": self.cm.now(),
+                            "target": s.get("target"), "format": "bracket", "season": st.get("season") or 1,
+                            "seasons": len(season_views(st)), "entries": rows, "history": hist,
+                            "all_time": all_time(st)})
 
     def archive(self, k):
         try:
             self.cm.traces.archive(self.c, self.c.spec(), self.c.board(), rounds=[k])
         except Exception as e:  # noqa: BLE001 -- archiving never stops a competition
             self.c.event(k, "error", "compete", f"archiving level {k} failed: {e!r}")
+
+
+# -- seasons -----------------------------------------------------------------------------------------
+SNAP_KEYS = ("model", "kind", "seed", "status", "out_level", "dq", "bot", "bot_round", "sha")
+
+
+def migrate(st):
+    """A bracket.json from before seasons is season 1, its games where they always were (bracket/...)."""
+    st.setdefault("season", 1)
+    st.setdefault("seasons", [])
+    st.setdefault("dir", "bracket")
+    st.setdefault("round_base", 0)
+    return st
+
+
+def snapshot_competitors(st):
+    return {lab: {k: comp.get(k) for k in SNAP_KEYS if comp.get(k) is not None}
+            for lab, comp in (st.get("competitors") or {}).items()}
+
+
+def current_view(st):
+    """The current season as an archived season looks: {season, dir, round_base, levels, tree, ...}."""
+    v = {"season": st.get("season") or 1, "dir": st.get("dir") or "bracket", "round_base": st.get("round_base") or 0,
+         "levels": st.get("levels"), "tree": st.get("tree") or [], "qualifier": st.get("qualifier"),
+         "champion": st.get("champion"), "competitors": snapshot_competitors(st),
+         "started": st.get("season_started") or st.get("started"), "ended": st.get("season_ended")}
+    v["placements"] = placements(v)
+    return v
+
+
+def season_views(st):
+    """Every season, oldest first: the finished ones from `seasons`, the current one fresh from the top level."""
+    cur = st.get("season") or 1
+    return [x for x in (st.get("seasons") or []) if x.get("season") != cur] + [current_view(st)]
+
+
+def placements(sv):
+    """{label: "1" | "2" | "3-4" | "5-8" | None} for one season (None: still in, or did not play)."""
+    levels = sv.get("levels") or 1
+    out = {}
+    for lab, comp in (sv.get("competitors") or {}).items():
+        lv = comp.get("out_level")
+        if sv.get("champion") == lab:
+            out[lab] = "1"
+        elif lv:
+            lo, hi = 2 ** (levels - lv) + 1, 2 ** (levels - lv + 1)
+            out[lab] = str(lo) if lo == hi else f"{lo}-{hi}"
+        else:
+            out[lab] = None
+    return out
+
+
+def season_tally(sv, history=False):
+    """{label: {mw, ml, gw, gl, advanced}} over one season's matches (byes advance but are not wins); with
+    `history`, also `_history`: one row per match played (the Models view reads these like rounds)."""
+    out, hist = {}, []
+    base = sv.get("round_base") or 0
+    for lvl in sv.get("tree") or []:
+        for m in lvl.get("matches") or []:
+            if not m.get("done"):
+                continue
+            if m.get("winner"):
+                out.setdefault(m["winner"], {"mw": 0, "ml": 0, "gw": 0, "gl": 0, "advanced": 0})["advanced"] += 1
+            if m.get("bye"):
+                continue
+            for lab in (m.get("a"), m.get("b")):
+                if not lab:
+                    continue
+                other = m["b"] if m["a"] == lab else m["a"]
+                t = out.setdefault(lab, {"mw": 0, "ml": 0, "gw": 0, "gl": 0, "advanced": 0})
+                w, l_ = (m.get("wins") or {}).get(lab, 0), (m.get("wins") or {}).get(other, 0)
+                won = m.get("winner") == lab
+                t["gw"] += w
+                t["gl"] += l_
+                t["mw" if won else "ml"] += 1
+                if history:
+                    hist.append({"round": base + lvl["level"], "season": sv.get("season") or 1, "level": lvl["level"],
+                                 "label": lab, "score": round(10.0 * w / max(1, w + l_), 2), "judge": "bracket",
+                                 "match": m["id"], "won": won})
+    if history:
+        out["_history"] = hist
+    return out
+
+
+def _place_rank(p):
+    """'1' -> 1, '3-4' -> 3, None -> 99: lower is better."""
+    try:
+        return int(str(p).split("-")[0])
+    except (TypeError, ValueError):
+        return 99
+
+
+def all_time(st):
+    """Titles, finals, matches, games and win rate over every season, per competitor and per model."""
+    who, models = {}, {}
+    for sv in season_views(st):
+        tally, pl = season_tally(sv), placements(sv)
+        for lab, snap in (sv.get("competitors") or {}).items():
+            t = tally.get(lab)
+            if not t and not pl.get(lab):
+                continue          # did not play this season (disqualified before it)
+            t = t or {"mw": 0, "ml": 0, "gw": 0, "gl": 0}
+            live = (st.get("competitors") or {}).get(lab) or {}
+            model, kind = snap.get("model") or live.get("model"), snap.get("kind") or live.get("kind")
+            a = who.setdefault(lab, {"label": lab, "model": model, "kind": kind, "seasons": 0, "titles": 0, "finals": 0,
+                                     "wins": 0, "losses": 0, "games_won": 0, "games_lost": 0, "best": None, "last": None})
+            a["model"], a["kind"] = model, kind
+            m = models.setdefault(f"{kind}/{model}", {"model": model, "kind": kind, "competitors": set(), "seasons": 0,
+                                                      "titles": 0, "finals": 0, "wins": 0, "losses": 0,
+                                                      "games_won": 0, "games_lost": 0})
+            m["competitors"].add(lab)
+            place = pl.get(lab)
+            for x in (a, m):
+                x["seasons"] += 1
+                x["titles"] += place == "1"
+                x["finals"] += place in ("1", "2")
+                x["wins"] += t["mw"]
+                x["losses"] += t["ml"]
+                x["games_won"] += t["gw"]
+                x["games_lost"] += t["gl"]
+            if place and _place_rank(place) < _place_rank(a["best"]):
+                a["best"] = place
+            a["last"] = place
+    for x in list(who.values()) + list(models.values()):
+        g = x["games_won"] + x["games_lost"]
+        x["win_rate"] = round(x["games_won"] / g, 3) if g else None
+    for m in models.values():
+        m["competitors"] = len(m["competitors"])
+    key = lambda x: (-x["titles"], -x["finals"], -(x["win_rate"] or 0), -x["wins"])  # noqa: E731
+    return {"seasons": len(season_views(st)), "competitors": sorted(who.values(), key=key),
+            "models": sorted(models.values(), key=key)}
+
+
+def reseed(st, prev):
+    """The new season's order from the last season's placement: the champion first, then the finalist, the
+    semifinalists, ... and within a band by matches won, game win rate, then last season's seed. Disqualified
+    competitors are left out (a disqualification is for good)."""
+    tally, pl = season_tally(prev), placements(prev)
+    old = prev.get("competitors") or {}
+
+    def key(lab):
+        t = tally.get(lab) or {}
+        g = t.get("gw", 0) + t.get("gl", 0)
+        return (_place_rank(pl.get(lab)), -t.get("mw", 0), -(t.get("gw", 0) / g if g else 0),
+                (old.get(lab) or {}).get("seed") or 99, lab)
+    return sorted([lab for lab, c in st["competitors"].items() if not c.get("dq")], key=key)
+
+
+def seasons_wanted(s):
+    try:
+        return max(1, int(s.get("max_seasons") or 1))
+    except (TypeError, ValueError):
+        return 1
 
 
 def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
@@ -527,14 +801,19 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
     rules_path = c.project / "games" / s["game"] / info["rules"]
     rules = rules_path.read_text() if rules_path.exists() else ""
     n = len(s.get("roster") or [])
-    review = rnd > 1
-    minutes = s.get("review_min", 30) if review else s.get("timeout_min", 60)
+    season = int(st.get("season") or 1)
+    base = int(st.get("round_base") or 0)
+    between = season > 1 and rnd == base + 1      # the review between seasons: everyone, eliminated or not
+    review = rnd > 1 and not between
+    minutes = (season_review_min(s) if between else s.get("review_min", 30) if review else s.get("timeout_min", 60))
     harness = f"cd {c.project} && " + s["harness"].format(worktree=wt, out=out / "selfcheck", port=0)
     parts = [
         f"You are competitor {label} in a knockout bracket of {n} bots playing {info['title']}, a 1v1 game. "
         f"You write the bot; the bots play the matches (best of {s.get('best_of', 3)}, sides alternating, "
-        "fresh secret maps). A loss in a match and you are out.",
-        (f"This is a REVIEW WINDOW ({minutes} minutes): you won your last match. Study your games below, then improve "
+        "fresh secret maps). A loss in a match and you are out for the season"
+        + (f" (this is season {season}; every season is a whole new bracket)." if season > 1 else "."),
+        (season_intro(st, label, season, minutes) if between else
+         f"This is a REVIEW WINDOW ({minutes} minutes): you won your last match. Study your games below, then improve "
          "your bot for the next match." if review else
          f"This is the BUILD ({minutes} minutes). Write the best bot you can."),
         f"Your git worktree is {wt} (branch {c.branch(label)}); work only there. ONLY {info['bot']} and the files "
@@ -546,9 +825,11 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
         "\n## How you are scored\n"
         f"1. The gate (after this build): your bot must load, beat the random bot in at least 2 of 3 games and keep to "
         "its time limit. Fail it and you play with the random bot instead" + (" (after a review: your last bot that "
-        "passed plays instead)." if review else "."),
-        "2. The qualifier: your bot plays each baseline bot twice; the points seed the bracket (seed 1 meets the "
-        "weakest first).",
+        "passed plays instead)." if rnd > 1 else "."),
+        ("2. Seeding: last season's placement (the champion seed 1, the finalist 2, and so on); seed 1 meets the "
+         "weakest first." if season > 1 else
+         "2. The qualifier: your bot plays each baseline bot twice; the points seed the bracket (seed 1 meets the "
+         "weakest first)."),
         f"3. The bracket: best of {s.get('best_of', 3)} per match. A drawn game is replayed. Winners get a "
         f"{s.get('review_min', 30)}-minute review window with their games' replays before the next match.",
         "\n## Rules and the bot API\n" + rules,
@@ -574,6 +855,15 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
     prev_round, prev = cm.last_submission(c, label, rnd)
     if prev.strip():
         parts.append(f"\n## Your round {prev_round} submission\n" + prev[:4000])
+    if between:
+        prev = next((x for x in st.get("seasons") or [] if x.get("season") == season - 1), None)
+        if prev:
+            parts.append(f"\n## Your season {season - 1} games\nYour games' results, replays (replay.js) and recordings "
+                         f"(game.mp4) are in {out / 'matches'} (the opponents' bots are never shown; their play in the "
+                         "replays is fair game)." + Bracket(cm, c).stage_matches(st, label, rnd, season=prev))
+        nxt = next_opponent(st, label)
+        if nxt:
+            parts.append(f"\nSeason {season} opens with: {nxt}.")
     if review:
         parts.append("\n## Your games so far\nYour games' results and replays are in "
                      f"{out / 'matches'} (the opponents' bots are never shown; their play in the replays is fair game)."
@@ -593,6 +883,24 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
     return "\n".join(parts)
 
 
+def season_intro(st, label, season, minutes):
+    """The between-seasons review's opening: the competitor's last placement, its seed now, its notebook."""
+    prev = next((x for x in st.get("seasons") or [] if x.get("season") == season - 1), None) or {}
+    levels = prev.get("levels") or 1
+    place = placements(prev).get(label) if prev else None
+    snap = (prev.get("competitors") or {}).get(label) or {}
+    how = ("you were the CHAMPION: everyone has studied how you play and is coming for you" if place == "1" else
+           "you lost in the final" if place == "2" else
+           f"you went out in the {level_name(snap['out_level'], levels).lower()} (placed {place})" if snap.get("out_level")
+           else "you did not place")
+    seed = (st.get("competitors") or {}).get(label, {}).get("seed")
+    return (f"This is SEASON {season}'s REVIEW WINDOW ({minutes} minutes), before a whole new bracket. Last season "
+            f"{how}. You are seed {seed} this season. READ YOUR LAB NOTEBOOK FIRST: it has what you tried and learned "
+            "in every earlier round. Then study your games below, find why you lost (or how you could lose), and "
+            "improve your bot. Every competitor is doing the same, the champion too, so the bar is higher than last "
+            "season's.")
+
+
 def next_opponent(st, label):
     for lvl in st.get("tree", []):
         for m in lvl["matches"]:
@@ -609,18 +917,25 @@ def check(s):
         raise RuntimeError("a bracket competition runs its own phases: turn rolling off")
 
 
+def season_review_min(s):
+    """Minutes for the review between seasons: `season_review_min`, else twice the review window."""
+    try:
+        return int(s.get("season_review_min") or 0) or 2 * int(s.get("review_min", 30))
+    except (TypeError, ValueError):
+        return 60
+
+
 def run(cm, c):
-    """The whole bracket, restart-safe: each phase picks up where bracket.json says it was."""
+    """The whole bracket, season after season, restart-safe: each phase picks up where bracket.json says it was."""
     s = c.spec()
     check(s)
     br = Bracket(cm, c)
     st = br.load()
     if st is None:
-        st = {"game": s["game"], "best_of": int(s.get("best_of", 3)), "phase": "building", "level": 0, "round": 1,
-              "competitors": {w["label"]: {"model": w["model"], "kind": w["kind"], "status": "in"} for w in s["roster"]},
-              "started": cm.now()}
+        st = migrate({"game": s["game"], "best_of": int(s.get("best_of", 3)), "phase": "building", "level": 0, "round": 1,
+                      "competitors": {w["label"]: {"model": w["model"], "kind": w["kind"], "status": "in"} for w in s["roster"]},
+                      "started": cm.now()})
         br.save(st)
-    labels = list(st["competitors"])
 
     def stopped():
         if c.stopped():
@@ -629,47 +944,24 @@ def run(cm, c):
             return True
         return False
 
-    if not st.get("built"):
-        br.phase(st, "building", 0, f"building: {len(labels)} bots, {s.get('timeout_min', 60)} min")
-        br.build(s, st, 1, labels, s.get("timeout_min", 60))
-        if stopped():
-            return
-        st["built"] = True
-        br.save(st)
-    if not st.get("tree"):
-        br.phase(st, "qualifying", 0, "qualifying: every bot against the baselines")
-        order = br.qualify(s, st)
-        br.draw(st, order)
-        br.leaderboard(s, st)
+    if st.get("champion") and (st.get("season") or 1) >= seasons_wanted(s):
+        # Nothing left to play (a restart, a second Start): no phase or winner event again, and the status
+        # Party set to running on the way in is put back.
+        br.archive_season(st)
+        c.save(status="done", winner=st["champion"], season=st.get("season") or 1)
+        print(f"season {st.get('season') or 1} is finished (champion {st['champion']}) and no more seasons are "
+              "wanted: nothing to do", flush=True)
+        return
     while True:
-        k = next((lvl["level"] for lvl in st["tree"] if not all(m.get("done") for m in lvl["matches"])), None)
-        if k is None:
-            break
-        review_round = k            # the bot that plays level k was built in round k (or kept from before)
-        if k > 1 and not st.get(f"reviewed_{k - 1}"):
-            alive = [x for x in labels if st["competitors"][x].get("status") != "out"]
-            br.phase(st, "reviewing", k - 1, f"review window: {', '.join(alive)} improve their bots "
-                                             f"({s.get('review_min', 30)} min)")
-            br.build(s, st, review_round, alive, s.get("review_min", 30))
-            if stopped():
-                return
-            st[f"reviewed_{k - 1}"] = True
-            br.save(st)
-        if not br.play_level(s, st, k) and stopped():
+        if st.get("champion"):
+            br.archive_season(st)
+            if (st.get("season") or 1) >= seasons_wanted(c.spec()):    # re-read: Keep going may add seasons
+                break
+            br.new_season(c.spec(), st)
+        if not br.play_season(c.spec(), st, stopped):
             return
-        if stopped():
-            return
-        br.advance(st, k)
-        br.leaderboard(s, st)
-        br.archive(k)
-    final = st["tree"][-1]["matches"][0]
-    st["champion"] = final["winner"]
-    st["competitors"][final["winner"]]["status"] = "champion"
-    br.phase(st, "champion", st["levels"], f"champion: {final['winner']}")
-    br.leaderboard(s, st, final=True)
-    c.save(status="done", winner=final["winner"])
-    c.event(st.get("round", 0), "winner", final["winner"],
-            f"champion of {st['levels']} levels ({st['competitors'][final['winner']]['model']})")
+        br.crown(c.spec(), st)
+    c.save(status="done", winner=st["champion"], season=st.get("season") or 1)
 
 
 def main(argv):

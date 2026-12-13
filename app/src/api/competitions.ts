@@ -53,6 +53,9 @@ export type BracketSummary = {
   level_name: string | null;
   game: string | null;
   champion: string | null;
+  /** Seasons (2026-12-13): the current one, and how many are wanted (Keep going adds one). */
+  season?: number;
+  max_seasons?: number;
 };
 export type GameStats = {hp?: number; shots?: number; hits?: number; damage_dealt?: number; damage_taken?: number; pickups?: number; faults?: number; timeouts?: number; avg_ms?: number};
 export type BracketGame = {
@@ -98,7 +101,38 @@ export type BracketTree = {
   competitors: Record<string, {model: string; kind: string; seed?: number; status?: string; dq?: string; bot?: string}>;
   tree?: BracketLevel[];
   qualifier?: {games: BracketGame[]};
+  /** The current season (the top level is always it) and every finished one, oldest first. */
+  season?: number;
+  seasons?: BracketSeason[];
 };
+/** A finished season of a bracket, as bracket.json keeps it. */
+export type BracketSeason = {
+  season: number;
+  levels?: number;
+  champion?: string | null;
+  tree?: BracketLevel[];
+  qualifier?: {games: BracketGame[]} | null;
+  placements?: Record<string, string | null>;
+  competitors?: BracketTree['competitors'];
+};
+/** One row of a bracket's all-time table (every season): a competitor or a model. */
+export type AllTimeRow = {
+  label?: string;
+  model: string;
+  kind: string;
+  seasons: number;
+  titles: number;
+  finals: number;
+  wins: number;
+  losses: number;
+  games_won: number;
+  games_lost: number;
+  win_rate: number | null;
+  best?: string | null;
+  last?: string | null;
+  competitors?: number;
+};
+export type AllTime = {seasons: number; competitors: AllTimeRow[]; models: AllTimeRow[]};
 export type ArenaPhase = 'building' | 'playing' | 'reviewing' | 'done';
 export type ArenaSummary = {
   phase: ArenaPhase;
@@ -162,6 +196,7 @@ export type Game = {name: string; title: string; summary: string; max_players?: 
 export function bracketLine(b: BracketSummary | null | undefined, status: CompetitionStatus, winner?: string | null): string {
   if (status === 'setup' || status === 'ready') return status === 'ready' ? 'bracket · ready to start' : 'bracket · setting up';
   if (!b) return 'bracket';
+  const season = (b.season ?? 1) > 1 || (b.max_seasons ?? 1) > 1 ? `Season ${b.season ?? 1}` : null;
   const tail = status === 'running' || status === 'judging' ? null : status === 'done' ? null : status;
   const what =
     b.phase === 'champion' || (status === 'done' && (b.champion || winner))
@@ -171,9 +206,13 @@ export function bracketLine(b: BracketSummary | null | undefined, status: Compet
       : b.phase === 'qualifying'
       ? 'qualifying'
       : b.phase === 'reviewing'
-      ? `review window after ${(b.level_name || `level ${b.level}`).toLowerCase()}`
+      ? b.level
+        ? `review window after ${(b.level_name || `level ${b.level}`).toLowerCase()}`
+        : 'review window'
+      : season
+      ? (b.level_name || `level ${b.level}`).toLowerCase()
       : `playing ${(b.level_name || `level ${b.level}`).toLowerCase()}`;
-  return [what, tail].filter(Boolean).join(' · ');
+  return [season, what, tail].filter(Boolean).join(' · ');
 }
 
 export type ModelChoice = {
@@ -235,6 +274,9 @@ export type Settings = {
   timeout_min?: number;
   target?: number;
   max_rounds?: number;
+  /** A bracket: how many seasons, and the review between them. */
+  max_seasons?: number;
+  season_review_min?: number;
   best_ball?: boolean;
   rolling?: boolean;
   board_mode?: 'categories' | 'feed' | 'broadcast';
@@ -558,7 +600,7 @@ export type Competition = CompetitionSummary & {
   live?: Live[];
   runner?: Runner;
   spec: Record<string, unknown>;
-  leaderboard: {round?: number; updated?: string; target?: number; entries: Entry[]; history: HistoryPoint[]} | null;
+  leaderboard: {round?: number; updated?: string; target?: number; entries: Entry[]; history: HistoryPoint[]; season?: number; all_time?: AllTime} | null;
   brief: string;
   rubric: string;
   events: CompetitionEvent[];
@@ -618,8 +660,13 @@ export const competitionsApi = {
     call<{start_from: null; competition?: Competition}>('DELETE', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start-from`),
   bail: (projectId: string, slug: string, round: number, label: string) =>
     call<{bailing: string; round: number; builds: number[]}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/rounds/${round}/${enc(label)}/bail`),
-  keepGoing: (projectId: string, slug: string, rounds: number) =>
-    call<{started: boolean; pid: number; max_rounds: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/keep-going`, {rounds}),
+  /** More rounds; for a bracket, more SEASONS (`rounds` of them), with `reviewMin` for the review between seasons. */
+  keepGoing: (projectId: string, slug: string, rounds: number, reviewMin?: number) =>
+    call<{started: boolean; pid: number; max_rounds: number; max_seasons?: number; competition?: Competition}>(
+      'POST',
+      `/projects/${enc(projectId)}/competitions/${enc(slug)}/keep-going`,
+      reviewMin ? {rounds, review_min: reviewMin} : {rounds},
+    ),
   shipWinner: (projectId: string, slug: string) =>
     call<{chat_id: string; branch: string; label: string; shipping?: Shipping; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/ship-winner`),
   addRound: (projectId: string, slug: string) =>

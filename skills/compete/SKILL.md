@@ -366,7 +366,8 @@ match: "python3 arena/match.py --game {game} {a} {b} --seed {seed} --out {out} -
    `review_min`, with their own games' `result.json`, `replay.js` and viewer copied to
    `rounds/<k+1>/<label>/matches/<match>/g<n>/` and summarised in the prompt. Never the opponent's
    bot; its play in the replays is fair game. A bot that fails the gate after a review keeps its
-   last bot that passed. Eliminated competitors are done (no losers' bracket).
+   last bot that passed. Eliminated competitors are done for the season (no losers' bracket; they
+   review again before the next season, see Seasons).
 5. **champion**: the final's winner; `status: done`, `winner`.
 
 **Files:** `bracket.json` (competitors with seed, bot, status, dq; `tree`: levels of matches, each
@@ -375,9 +376,28 @@ with its games: sides, winner, reason, stats, violations and `dir`), `bracket/<m
 **Leaderboard:** one entry per competitor with `placement` ("1", "2", "3-4", "5-8"), `wins` and
 `losses` (matches), `games_won`/`games_lost`, `win_rate` (games), `seed`, and a score of
 4 + 6 x matches advanced / levels (8 bots: champion 10, final 8, semis 6, quarters 4; DQ 0); one
-`history` row per match played, `round` = its level, score 10 x its share of the decided games,
-`judge: "bracket"`. Round k's history is the bot built in round k, so the Models view's tokens
-and minutes line up.
+`history` row per match played, `round` = round_base + its level (the round its bot was built in, so
+the Models view's tokens and minutes line up, and seasons never collide), `season`, score 10 x its
+share of the decided games, `judge: "bracket"`. History covers every season; `all_time` adds titles,
+finals, matches, games and win rate per competitor and per model.
+
+**Seasons** (a bracket's Keep going): a finished bracket continues into season 2, 3, ... while
+`season` < `max_seasons` in competition.yaml. `max_rounds` means nothing to a bracket (it is its
+levels); Party's Keep going and Add a round raise `max_seasons` for a bracket and `max_rounds` for
+the others. A new season:
+1. **Season review** (round round_base + 1): EVERY competitor not disqualified builds again, the
+   eliminated ones too, for `season_review_min` (Keep going's review-minutes field; default 2 x
+   `review_min`), with its last season's games (results, replays, recordings) staged in
+   `rounds/<n>/<label>/matches/`, its placement and seed in the prompt, and its notebook.
+2. **Re-seeding by placement**, no new qualifier: the champion seed 1, the finalist 2, then each
+   band by matches won, game win rate and last seed. Beating last season's champion (who also
+   improved) is the bar. A disqualification lasts for good: that competitor sits out.
+3. **A whole new bracket** in `bracket/s<k>/` (season 1 stays in `bracket/`), with review windows
+   for the survivors between levels, recordings, a champion.
+`bracket.json`'s top level is always the current season (`season`, `dir`, `round_base`, tree,
+phase, champion); `seasons` holds every finished one with its tree, champion and placements. A
+bracket.json from before seasons reads as season 1. **A restart with nothing left to do exits
+quietly**: no phase or winner event, the status put back to done.
 
 **Recordings:** every game is also an MP4, recorded as soon as it is played (and a
 `python3 bracket.py record <project> <slug>` backfills a finished competition; it skips games that have

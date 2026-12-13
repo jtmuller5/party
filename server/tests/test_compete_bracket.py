@@ -299,7 +299,7 @@ def test_the_board_shows_the_tree_and_replays_play_sandboxed(client, project, en
     (d / "bracket.json").write_text(json.dumps(tree))
     got = client.get(f"/projects/{pid}/competitions/duel").json()
     assert got["bracket"] == {"phase": "playing", "level": 1, "levels": 2, "level_name": "Semifinals", "game": "tanks",
-                              "champion": None}
+                              "champion": None, "season": 1, "max_seasons": 1}
     assert got["bracket_tree"]["tree"][0]["matches"][0]["games"][0]["dir"] == "bracket/L1M1/g1"
     for bad in ("rounds/1/P2", "bracket/../rounds/1", "bracket/L1M1/../../rounds", "/etc", "bracket/L1M1/g9"):
         assert client.post(f"/projects/{pid}/competitions/duel/bracket/replay", json={"dir": bad}).status_code in (400, 404), bad

@@ -94,7 +94,8 @@ def spec_for(title: str, game: dict, roster: list[dict], base: str, minutes: int
     levels = levels_for(len(roster))
     spec = {
         "title": title[:200], "goal": f"Best {game['title']} bot: a knockout bracket, best of {best_of}",
-        "status": "ready", "round": 0, "max_rounds": levels, "base": base, "format": "bracket",
+        "status": "ready", "round": 0, "max_rounds": levels, "season": 1, "max_seasons": 1, "base": base,
+        "format": "bracket",
         "game": game["name"], "best_of": best_of, "timeout_min": minutes, "review_min": review,
         "harness": GATE_CMD.format(game=game["name"]), "harness_lock": False,
         "measure_paths": ["bot"], "harness_paths": ["arena", "games"], "min_free_gb": 2,

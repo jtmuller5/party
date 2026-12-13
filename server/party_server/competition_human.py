@@ -52,7 +52,8 @@ PREVIEW_CSP = ("default-src 'self' data: blob:; script-src 'self' 'unsafe-inline
 # A bracket game's replay (competition_bracket.py) is served by the same signed route: its token
 # carries this round and the game's folder (bracket/<match>/g<n>) as the label.
 REPLAY_ROUND = -1
-REPLAY_DIR = re.compile(r"^(?:bracket|ffa)/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$")   # an arena's games are ffa/r<k>/g<n>
+# an arena's games are ffa/r<k>/g<n>; a bracket's season k >= 2 plays in bracket/s<k>/<match>/g<n>
+REPLAY_DIR = re.compile(r"^(?:bracket(?:/s\d+)?|ffa)/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+$")
 PREVIEW_HEADERS = {"Content-Security-Policy": PREVIEW_CSP, "X-Content-Type-Options": "nosniff",
                    "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
 

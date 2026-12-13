@@ -364,3 +364,31 @@ def test_the_arena_page_and_its_recordings(client, project, env):
     assert v.status_code == 206 and v.headers["content-type"] == "video/mp4"
     for bad in ("ffa/../rounds", "ffa/r1/../../arena.json", "rounds/1/P1"):
         assert client.post(f"/projects/{pid}/competitions/brawl/bracket/replay", json={"dir": bad}).status_code in (400, 404)
+
+
+def _set(c, **kw):
+    s = c.spec()
+    s.update(kw)
+    (c.dir / "competition.yaml").write_text(yaml.safe_dump(s))
+
+
+def _events(c):
+    return (c.dir / "events.jsonl").read_text()
+
+
+def test_an_arena_keeps_going_with_a_review_for_everyone(repo, monkeypatch):
+    cm = _load("compete")
+    plan = {"P1": [S(5)], "P2": [S(3), S(9)], "P3": [S(4)]}
+    c = _comp(cm, repo, 3, rounds=1, per=3)
+    seen = fake_builds(cm, monkeypatch, plan)
+    cm.cmd_run(c)
+    before = _events(c)
+    _set(c, status="running")
+    cm.cmd_run(c)                    # nothing to do: quiet
+    assert _events(c) == before and c.spec()["status"] == "done"
+    _set(c, max_rounds=2, status="running")
+    cm.cmd_run(c)
+    st = json.loads((c.dir / "arena.json").read_text())
+    assert sorted(seen) == [(x, r) for x in ("P1", "P2", "P3") for r in (1, 2)]
+    assert len(st["rounds"]) == 2 and st["rounds_total"] == 2 and st["winner"]
+    assert [json.loads(x)["kind"] for x in _events(c).splitlines()].count("winner") == 2

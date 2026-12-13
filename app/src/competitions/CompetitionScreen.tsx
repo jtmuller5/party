@@ -39,6 +39,7 @@ import {BoardViewSheet, PostList, Sort, filterPosts, sortPosts, useBoard} from '
 import {JudgingPanel} from './Judging';
 import {BracketView} from './Bracket';
 import {ArenaView} from './Arena';
+import {AllTimeTable, StartSeasonCard, seasonStarting} from './Seasons';
 import {AddCompetitorSheet} from './Roster';
 import {CompetitionSettingsSheet, CompetitorSettingsScreen} from './Settings';
 import {confirmBail, confirmEnd, confirmStartFrom, downloadTraces, setBenched} from './actions';
@@ -194,6 +195,9 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
       },
       winner ? {shipping: {label: winner.label, sha: winner.sha ?? null, branch: winner.branch ?? null, chat: null}} : undefined,
     );
+  // A finished bracket keeps going by SEASONS (Seasons.tsx): a review for everyone, then a new bracket.
+  const isBracket = c?.format === 'bracket';
+  const startSeason = (reviewMin: number) => c && act(() => competitionsApi.keepGoing(projectId, slug, 1, reviewMin), seasonStarting(c));
   const keepGoing = (n: number) =>
     act(
       () => competitionsApi.keepGoing(projectId, slug, n),
@@ -385,7 +389,8 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
               )}
             </View>
           )}
-          {done && !runner?.alive && handled && (
+          {isBracket && done && !runner?.alive && <StartSeasonCard c={c} acting={acting} compact={handled} onStart={startSeason} />}
+          {!isBracket && done && !runner?.alive && handled && (
             <View style={{flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginHorizontal: 4, marginBottom: 8}}>
               <Text numberOfLines={1} style={{color: t.text, fontSize: 14, fontWeight: '600'}}>
                 Keep going:
@@ -411,7 +416,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
               </Pressable>
             </View>
           )}
-          {((done && !handled) || isEnded) && !runner?.alive && (
+          {((!isBracket && done && !handled) || isEnded) && !runner?.alive && (
             <View style={{backgroundColor: t.surfaceHigh, borderRadius: 12, padding: 12, marginHorizontal: 4, marginBottom: 10}}>
               {isEnded && (
                 <Text style={{color: t.text, fontSize: 15, fontWeight: '700', lineHeight: 21, marginBottom: 4}}>
@@ -499,6 +504,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
           {c.format === 'bracket' && !!c.bracket_tree && (
             <View style={{marginTop: inProgress ? 10 : 0}}>
               <BracketView projectId={projectId} slug={slug} tree={c.bracket_tree} />
+              <AllTimeTable allTime={c.leaderboard?.all_time} />
             </View>
           )}
           {!(inProgress && entries.length === 0) && (
@@ -685,7 +691,15 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                 onPress={() => afterMenu(() => confirmEnd(projectId, slug, () => act(() => competitionsApi.end(projectId, slug), {status: 'ended', ended: {round: c.round}})))}
               />
             )}
-            {c?.status !== 'setup' && (
+            {isBracket && c?.status !== 'setup' && !finished && (
+              <SheetRow
+                icon={CirclePlus}
+                label="Add a season"
+                detail={`${c?.bracket?.max_seasons ?? 1} now; another whole bracket after this one`}
+                onPress={() => act(() => competitionsApi.addRound(projectId, slug))}
+              />
+            )}
+            {!isBracket && c?.status !== 'setup' && (
               <SheetRow
                 icon={CirclePlus}
                 label={finished ? 'Add a round and go on' : 'Add a round'}

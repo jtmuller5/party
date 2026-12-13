@@ -12,7 +12,8 @@ repository) fully detached (its own session, output appended to `rounds/run.log`
 keeps its pid in `runner.pid`. A runner is alive while that pid is a live compete.py for
 this competition; one started by hand is found by its command line. STOP touches `STOP`,
 which the runner reads after each round. ADD A ROUND raises `max_rounds`, which the runner
-reads again every round.
+reads again every round. A BRACKET's rounds are its levels: for it, Keep going and Add a round
+raise `max_seasons` instead (a new season: everyone reviews, then a new bracket; bracket.py).
 """
 from __future__ import annotations
 
@@ -443,7 +444,10 @@ def start_runner(app: Party, project_id: str, slug: str) -> dict:
         raise HTTPException(409, "it is still being set up: start it once its status is ready")
     if ended(folder) is not None or status == "ended":
         raise HTTPException(409, "it was ended: keep going to start it again")
-    if status == "done" and comp._int(spec.get("round")) >= comp._int(spec.get("max_rounds")):
+    if status == "done" and comp._format(spec) == "bracket":
+        if comp._int(spec.get("season"), 1) >= comp._int(spec.get("max_seasons"), 1):
+            raise HTTPException(409, "it is done: add a season first (or keep going)")
+    elif status == "done" and comp._int(spec.get("round")) >= comp._int(spec.get("max_rounds")):
         raise HTTPException(409, "it is done: add a round first (or keep going)")
     if runner_pid(project_path, folder, slug):
         raise HTTPException(409, "a runner is already running for this competition")
@@ -729,11 +733,17 @@ def end(project_id: str, slug: str, body: Optional[EndIn] = None, app: Party = D
 
 @router.post("/projects/{project_id}/competitions/{slug}/add-round")
 def add_round(project_id: str, slug: str, app: Party = Depends(party)):
-    """One more round: `max_rounds` + 1 (the runner reads it again every round)."""
+    """One more round: `max_rounds` + 1 (the runner reads it again every round). A bracket's rounds are its
+    levels, so for a bracket this adds a SEASON: `max_seasons` + 1 (skills/compete/bracket.py)."""
     folder = comp._folder(app, project_id, slug)
     spec = comp._spec(folder)
     if not spec:
         raise HTTPException(409, "its competition.yaml does not read: fix it first")
+    if comp._format(spec) == "bracket":
+        spec["max_seasons"] = max(comp._int(spec.get("max_seasons"), 1), comp._int(spec.get("season"), 1)) + 1
+        _write_yaml(folder, spec)
+        return {"max_seasons": spec["max_seasons"], "max_rounds": spec.get("max_rounds"),
+                "competition": fresh(app, project_id, slug)}
     spec["max_rounds"] = comp._int(spec.get("max_rounds")) + 1
     _write_yaml(folder, spec)
     return {"max_rounds": spec["max_rounds"], "competition": fresh(app, project_id, slug)}
@@ -745,7 +755,8 @@ def runner_state(app: Party, project_path: str, folder: str, slug: str) -> dict:
 
 
 class KeepGoingIn(BaseModel):
-    rounds: int = 1
+    rounds: int = 1                       # a bracket: seasons
+    review_min: Optional[int] = None      # a bracket: the review between seasons (`season_review_min`)
 
 
 @router.post("/projects/{project_id}/competitions/{slug}/keep-going")
@@ -769,6 +780,22 @@ def keep_going(project_id: str, slug: str, body: KeepGoingIn, app: Party = Depen
     spec.pop("ended", None)
     if str(spec.get("status")) == "ended":
         spec["status"] = "stopped"
+    if comp._format(spec) == "bracket":
+        # A bracket ends with its champion: more of it is more SEASONS (a whole new bracket each, everyone
+        # reviewing first). Its rounds are its levels, so max_rounds goes back to that.
+        if body.review_min is not None:
+            if not 5 <= body.review_min <= 240:
+                raise HTTPException(400, "the review between seasons must be between 5 and 240 minutes")
+            spec["season_review_min"] = int(body.review_min)
+        b = comp._bracket(folder) or {}
+        if comp._int(b.get("levels")):
+            spec["max_rounds"] = comp._int(b.get("levels"))
+        # Stopped or ended mid-season: carry on with it. Finished (a champion): n more seasons.
+        more = n if b.get("champion") or not b else 0
+        spec["max_seasons"] = max(comp._int(spec.get("max_seasons"), 1), comp._int(spec.get("season"), 1)) + more
+        _write_yaml(folder, spec)
+        got = start(project_id, slug, app)
+        return {**got, "max_seasons": spec["max_seasons"], "max_rounds": spec.get("max_rounds")}
     spec["max_rounds"] = max(comp._int(spec.get("max_rounds")), comp._int(spec.get("round"))) + n
     _write_yaml(folder, spec)
     got = start(project_id, slug, app)
@@ -1005,6 +1032,8 @@ class SettingsPatch(BaseModel):
     timeout_min: Optional[int] = None
     target: Optional[float] = None
     max_rounds: Optional[int] = None
+    max_seasons: Optional[int] = None           # a bracket: how many seasons (skills/compete/bracket.py)
+    season_review_min: Optional[int] = None     # a bracket: the review between seasons
     board_mode: Optional[str] = None             # categories | feed | broadcast (skills/compete/feed.py)
     selfchecks_per_build: Optional[int] = None   # 0: unlimited
 
@@ -1031,6 +1060,26 @@ def settings(project_id: str, slug: str, body: SettingsPatch, app: Party = Depen
             if body.target != comp._num(spec.get("target")):
                 changes.append(f"target {comp._num(spec.get('target'))} → {body.target:g}")
                 spec["target"] = float(body.target)
+        bracket = comp._format(spec) == "bracket"
+        if body.max_rounds is not None and bracket and body.max_rounds != comp._int(spec.get("max_rounds")):
+            raise HTTPException(400, "a bracket's rounds are its levels: set its seasons instead")
+        if body.max_seasons is not None:
+            if not bracket:
+                raise HTTPException(400, "only a bracket has seasons")
+            low = max(1, comp._int(spec.get("season"), 1))
+            if not low <= body.max_seasons <= 50:
+                raise HTTPException(400, f"seasons must be between {low} (played so far) and 50")
+            if body.max_seasons != comp._int(spec.get("max_seasons"), 1):
+                changes.append(f"seasons {comp._int(spec.get('max_seasons'), 1)} → {body.max_seasons}")
+                spec["max_seasons"] = body.max_seasons
+        if body.season_review_min is not None:
+            if not bracket:
+                raise HTTPException(400, "only a bracket has seasons")
+            if not 5 <= body.season_review_min <= 240:
+                raise HTTPException(400, "the review between seasons must be between 5 and 240 minutes")
+            if body.season_review_min != comp._int(spec.get("season_review_min")):
+                changes.append(f"review between seasons → {body.season_review_min} min")
+                spec["season_review_min"] = body.season_review_min
         if body.max_rounds is not None:
             low = max(1, comp._int(spec.get("round")))
             if not low <= body.max_rounds <= 50:
@@ -1084,7 +1133,7 @@ def settings(project_id: str, slug: str, body: SettingsPatch, app: Party = Depen
             _event(folder, comp._int(spec.get("round")), "settings", "you", f"{'; '.join(changes)} from round {next_round(spec)}")
     return {"competition": fresh(app, project_id, slug), "changes": changes, "best_ball": bool(spec.get("best_ball")),
             "rolling": bool(spec.get("rolling")), "timeout_min": spec.get("timeout_min"),
-            "target": spec.get("target"), "max_rounds": spec.get("max_rounds"),
+            "target": spec.get("target"), "max_rounds": spec.get("max_rounds"), "max_seasons": spec.get("max_seasons"),
             "board_mode": spec.get("board_mode") or "categories", "selfchecks_per_build": spec.get("selfchecks_per_build")}
 
 
