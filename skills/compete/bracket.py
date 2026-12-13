@@ -511,10 +511,10 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
         "\n## Rules and the bot API\n" + rules,
         "\n## Testing\nThe arena and the baselines are in your worktree too. Play any game you like, with any seeds "
         "(real matches use secret ones), and read the replays:\n\n"
-        f"    cd {wt} && python3 games/{s['game']}/match.py bot/bot.py games/{s['game']}/bots/dodger/bot.py "
+        f"    cd {wt} && python3 games/{s['game']}/match.py bot/bot.py games/{s['game']}/bots/{info['baselines'][-1]}/bot.py "
         f"--seed 7 --out {out}/tests/m7\n\n"
         f"result.json has the winner and stats; replay.js is `window.REPLAY = <json>;` with every tick's frame "
-        "(strip the prefix and the trailing `;` to parse it). Beat the dodger reliably, on many seeds and both sides, "
+        f"(strip the prefix and the trailing `;` to parse it). Beat the strongest baseline ({info['baselines'][-1]}) reliably, on many seeds and both sides, "
         "before you finish: the other competitors will.",
         cm.harness_section(c, s, label, out, harness).replace("The judges see exactly what the harness produces",
                                                               "The gate is exactly this command"),

@@ -1446,7 +1446,8 @@ def main():
         print("will stop after the current step")
     else:
         s, b = c.spec(), c.board()
-        print(f"{s['title']} — {s['status']}, round {s['round']}/{s['max_rounds']}, target {s['target']}")
+        print(f"{s['title']} — {s['status']}, round {s['round']}/{s['max_rounds']}, target {s.get('target')}"
+              + (f", bracket: {(bracket.Bracket(None, c).load() or {}).get('phase', 'building')}" if bracket.is_bracket(s) else ""))
         for i, e in enumerate(b.get("entries", []), 1):
             print(f"{i}. {e['label']} {e['model']:<10} {e['score']:5.2f}{'  DQ' if e['dq'] else ''}  {e['summary'][:80]}")
 
