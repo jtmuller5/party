@@ -7,6 +7,7 @@ import {api, errorText} from '../api/client';
 import type {Chat, Project} from '../api/types';
 import {NewProjectSheet} from '../components/NewProjectSheet';
 import {Sheet, SheetRow} from '../components/Sheet';
+import {SplitPane} from '../components/SplitPane';
 import {toast} from '../components/Toast';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {useDeepLinks} from '../deepLinks';
@@ -53,8 +54,8 @@ const LIST = 340;
  *     newest, else a new one.
  *
  * Competitions lists those still going in every project instead (it replaced Chats on
- * 2026-12-06). The chat's header folds the list
- * away and back. Folded, the phone shows the one-page layout.
+ * 2026-12-06). The handle between the list and the page, or the button in the page's
+ * header, folds the list away and back. With the phone itself folded: the one-page layout.
  */
 export default function WideShell() {
   const t = useTheme();
@@ -151,6 +152,48 @@ export default function WideShell() {
       <Loading />
     );
 
+  const listPane = !list ? null : dest === 'projects' && projectId ? (
+    <ProjectScreen
+      key={projectId}
+      projectId={projectId}
+      onOpenChat={openChat}
+      onOpenLoop={l => setSel({kind: 'loop', id: l.id, name: l.name})}
+      onOpenCompetition={c => setSel({kind: 'competition', id: c.slug, projectId, name: c.title})}
+      selectedChat={sel?.kind === 'chat' ? sel.id : undefined}
+      onBack={() => go('projects')}
+    />
+  ) : dest === 'foryou' ? (
+    <View style={{flex: 1, paddingBottom: insets.bottom}}>
+      <Header
+        title="For you"
+        actions={
+          <IconAction
+            icon={SlidersHorizontal}
+            label="Sort and group"
+            badge={viewActive(forYou.view)}
+            onPress={() => forYou.setSorting(true)}
+          />
+        }
+      />
+      <ForYou
+        data={forYou}
+        active
+        onOpenChat={openChat}
+        onOpenProject={openProject}
+        onOpenLoop={(id, name) => setSel({kind: 'loop', id, name})}
+      />
+    </View>
+  ) : (
+    <View style={{flex: 1, paddingBottom: insets.bottom}}>
+      <Header title="Competitions" subtitle={activeLine(competitions.list)} />
+      <ActiveCompetitions
+        data={competitions}
+        onOpen={c => c.project_id && setSel({kind: 'competition', id: c.slug, projectId: c.project_id, name: c.title})}
+        onOpenModel={(m, all, view) => setSel({kind: 'model', id: m.key, model: m, all, view})}
+      />
+    </View>
+  );
+
   return (
     <View style={{flex: 1, flexDirection: 'row', backgroundColor: t.bg}}>
       <View style={{width: RAIL, alignItems: 'center', paddingTop: insets.top + 10, paddingBottom: 12 + insets.bottom, backgroundColor: t.bg}}>
@@ -172,59 +215,12 @@ export default function WideShell() {
           <ProjectsGrid onOpen={openProject} onNewChat={p => (setProjectId(p.id), openChat(p))} />
         </View>
       ) : (
-        <>
-          {list && (listOpen || !sel) && (
-            <View style={{width: LIST, borderLeftWidth: 1, borderRightWidth: 1, borderColor: t.line, backgroundColor: t.surface}}>
-              {dest === 'projects' && projectId ? (
-                <ProjectScreen
-                  key={projectId}
-                  projectId={projectId}
-                  onOpenChat={openChat}
-                  onOpenLoop={l => setSel({kind: 'loop', id: l.id, name: l.name})}
-                  onOpenCompetition={c => setSel({kind: 'competition', id: c.slug, projectId, name: c.title})}
-                  selectedChat={sel?.kind === 'chat' ? sel.id : undefined}
-                  onBack={() => go('projects')}
-                />
-              ) : dest === 'foryou' ? (
-                <View style={{flex: 1, paddingBottom: insets.bottom}}>
-                  <Header
-                    title="For you"
-                    actions={
-                      <IconAction
-                        icon={SlidersHorizontal}
-                        label="Sort and group"
-                        badge={viewActive(forYou.view)}
-                        onPress={() => forYou.setSorting(true)}
-                      />
-                    }
-                  />
-                  <ForYou
-                    data={forYou}
-                    active
-                    onOpenChat={openChat}
-                    onOpenProject={openProject}
-                    onOpenLoop={(id, name) => setSel({kind: 'loop', id, name})}
-                  />
-                </View>
-              ) : (
-                <View style={{flex: 1, paddingBottom: insets.bottom}}>
-                  <Header title="Competitions" subtitle={activeLine(competitions.list)} />
-                  <ActiveCompetitions
-                    data={competitions}
-                    onOpen={c => c.project_id && setSel({kind: 'competition', id: c.slug, projectId: c.project_id, name: c.title})}
-                    onOpenModel={(m, all, view) => setSel({kind: 'model', id: m.key, model: m, all, view})}
-                  />
-                </View>
-              )}
-            </View>
-          )}
-          <View style={{flex: 1}}>
-            <PaneContext.Provider value={list ? {listOpen, toggleList: () => setListOpen(!listOpen)} : null}>
-              {/* Its own stack, so a page opened from the chat comes back to it. */}
-              <Navigator key={selKey} root={page} />
-            </PaneContext.Provider>
-          </View>
-        </>
+        <SplitPane list={listPane} listWidth={LIST} open={listOpen} locked={!sel} onOpenChange={setListOpen}>
+          <PaneContext.Provider value={list ? {listOpen, toggleList: () => setListOpen(!listOpen)} : null}>
+            {/* Its own stack, so a page opened from the chat comes back to it. */}
+            <Navigator key={selKey} root={page} />
+          </PaneContext.Provider>
+        </SplitPane>
       )}
       <Sheet open={newChat} onClose={() => setNewChat(false)} title="New chat in…">
         {d.projects.map(p => (

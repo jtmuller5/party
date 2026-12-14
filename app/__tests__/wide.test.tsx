@@ -1,6 +1,9 @@
 import ReactTestRenderer from 'react-test-renderer';
 
+import {StyleSheet} from 'react-native';
+
 import {mockDb} from '../src/api/mock';
+import {restsOpen} from '../src/components/SplitPane';
 import {press, settle, startApp, texts} from './helpers';
 
 jest.useFakeTimers();
@@ -10,12 +13,51 @@ afterAll(() => delete g.__windowWidth);
 
 const has = (r: ReactTestRenderer.ReactTestRenderer, label: string) => r.root.findAll(n => n.props.accessibilityLabel === label).length > 0;
 
+const handle = (r: ReactTestRenderer.ReactTestRenderer) =>
+  r.root.findAll(n => (n.type as unknown) === 'View' && n.props.accessibilityLabel === 'Resize the list')[0];
+
+/** How wide the list is drawn: the clipped view around it. */
+const listWidth = (r: ReactTestRenderer.ReactTestRenderer) => {
+  const pane = r.root.findAll(n => typeof n.type === 'string' && 'accessibilityElementsHidden' in n.props && StyleSheet.flatten(n.props.style)?.overflow === 'hidden')[0];
+  return StyleSheet.flatten(pane.props.style).width;
+};
+
+/** A finger on the handle, through [to] (each measured from where it went down), and up. */
+async function drag(r: ReactTestRenderer.ReactTestRenderer, to: number[], held?: () => void, step = 500) {
+  let now = 1000;
+  const ev = (x: number, before: number, down: number) => {
+    const touch = {touchActive: true, startPageX: 500, startPageY: 400, startTimeStamp: 1000, currentPageX: 500 + x, currentPageY: 400, currentTimeStamp: now, previousPageX: 500 + before, previousPageY: 400, previousTimeStamp: now - step};
+    return {nativeEvent: {touches: down ? [touch] : []}, touchHistory: {touchBank: [touch], numberActiveTouches: down, indexOfSingleActiveTouch: 0, mostRecentTimeStamp: now}};
+  };
+  await ReactTestRenderer.act(async () => {
+    handle(r).props.onStartShouldSetResponder(ev(0, 0, 1));
+    handle(r).props.onResponderGrant(ev(0, 0, 1));
+  });
+  let at = 0;
+  for (const x of to) {
+    now += step;
+    await ReactTestRenderer.act(async () => handle(r).props.onResponderMove(ev(x, at, 1)));
+    at = x;
+  }
+  held?.();
+  await ReactTestRenderer.act(async () => handle(r).props.onResponderRelease(ev(at, at, 0)));
+  await settle();
+}
+
+test('let go, the list rests where it is nearer, carried on by a flick', () => {
+  expect(restsOpen(200, 0, 340)).toBe(true);
+  expect(restsOpen(140, 0, 340)).toBe(false);
+  expect(restsOpen(300, -1.5, 340)).toBe(false);
+  expect(restsOpen(40, 1.5, 340)).toBe(true);
+});
+
 test("the Fold open: the grid, then a project's sessions beside its newest chat", async () => {
   const r = await startApp();
   for (const l of ['New chat', 'Projects', 'Competitions', 'For you', 'Settings', 'New project']) expect(has(r, l)).toBe(true);
   // The grid the whole width, and no list beside it.
   expect(has(r, 'Level 31 Ledger API')).toBe(true);
   expect(has(r, 'Hide the list')).toBe(false);
+  expect(has(r, 'Resize the list')).toBe(false);
 
   // A project: its page as the list, its newest chat on the right.
   await press(r, 'Level 14 Party');
@@ -36,10 +78,33 @@ test("the Fold open: the grid, then a project's sessions beside its newest chat"
   expect(texts(r)).toContain('Release settings');
 
   // The list folds away and back; the back arrow goes to the grid.
+  expect(listWidth(r)).toBe(340);
   await press(r, 'Hide the list');
-  expect(texts(r)).not.toContain('Release settings');
+  expect(listWidth(r)).toBe(0);
   await press(r, 'Show the list');
-  expect(texts(r)).toContain('Release settings');
+  expect(listWidth(r)).toBe(340);
+
+  // The handle between them: dragged it follows the finger, let go it rests open or folded.
+  await drag(r, [-100], () => expect(listWidth(r)).toBe(240));
+  expect(listWidth(r)).toBe(340);
+  await drag(r, [-150, -300], () => expect(listWidth(r)).toBe(40));
+  expect(listWidth(r)).toBe(0);
+  expect(has(r, 'Show the list')).toBe(true);
+  await drag(r, [200, 900], () => expect(listWidth(r)).toBe(340));
+  expect(listWidth(r)).toBe(340);
+  expect(has(r, 'Hide the list')).toBe(true);
+  // Moved fast, then held still before letting go: no flick, it rests where it is nearer.
+  await drag(r, [-150], () => jest.advanceTimersByTime(2000), 20);
+  expect(listWidth(r)).toBe(340);
+  await drag(r, [-150], undefined, 20);
+  expect(listWidth(r)).toBe(0);
+  // A tap does the other one.
+  await drag(r, []);
+  expect(listWidth(r)).toBe(340);
+  await drag(r, []);
+  expect(listWidth(r)).toBe(0);
+  await drag(r, []);
+  expect(listWidth(r)).toBe(340);
   const back = r.root.findAll(n => n.props.accessibilityLabel === 'Back' && typeof n.props.onPress === 'function')[0];
   await ReactTestRenderer.act(async () => back.props.onPress());
   await settle();
