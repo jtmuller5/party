@@ -25,8 +25,8 @@ test('first run asks for a server, and Try the demo opens the party', async () =
   expect(s).not.toContain('Lv.31 Ledger'); // not in the name's slot
   expect(s).toContain('Ledger API');
   expect(s).toContain('2 requests for you');
-  // Three tabs in the bottom bar (2026-12-06): Projects, Competitions, For you.
-  expect(r.root.findAll(n => n.props.accessibilityRole === 'tab' && typeof n.type === 'string').map(n => n.props.accessibilityLabel)).toEqual(['Projects', 'Competitions', 'For you']);
+  // Three tabs in the bottom bar (2026-12-06): Projects, Competitions, Chats (in place of For you since 2026-12-13).
+  expect(r.root.findAll(n => n.props.accessibilityRole === 'tab' && typeof n.type === 'string').map(n => n.props.accessibilityLabel)).toEqual(['Projects', 'Competitions', 'Chats']);
   await ReactTestRenderer.act(async () => r.unmount());
 });
 

@@ -67,7 +67,7 @@ to wrap up: write down what it learned and a hand-off, which the next session st
 
 Each run writes an **update**: a short summary for you to read on a phone, written on a
 fork of the run's session so the session itself is untouched. Updates show on the loop's
-page, and a loop can also send its update as a notification (the app's For you tab) or an
+page, and a loop can also send its update as a notification (For you in the app, behind the bell on Chats) or an
 email.
 
 ## Todos

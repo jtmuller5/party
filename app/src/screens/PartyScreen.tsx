@@ -1,11 +1,13 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
-import {FolderPlus, Inbox, LayoutGrid, Settings as Gear, SlidersHorizontal, Trophy} from 'lucide-react-native';
+import {Bell, FolderPlus, LayoutGrid, MessagesSquare, Settings as Gear, SlidersHorizontal, Trophy} from 'lucide-react-native';
 
 import {api, currentConnection, errorText} from '../api/client';
 import type {Project} from '../api/types';
 import {TabBar} from '../components/TabBar';
-import {ForYou, useForYou, viewActive} from '../foryou/ForYou';
+import {Chats, chatsLine, useChats} from '../chats/Chats';
+import {useForYou} from '../foryou/ForYou';
+import ForYouScreen from '../foryou/ForYouScreen';
 import {toast} from '../components/Toast';
 import {useDeepLinks} from '../deepLinks';
 import {NewProjectSheet} from '../components/NewProjectSheet';
@@ -27,13 +29,12 @@ import CompetitionScreen from '../competitions/CompetitionScreen';
 import type {CompetitionSummary} from '../api/competitions';
 import SettingsScreen from './SettingsScreen';
 
-type HomeTab = 'grid' | 'competitions' | 'foryou';
+type HomeTab = 'grid' | 'competitions' | 'chats';
 
 /**
  * THE PHONE'S HOME, three tabs in a bottom bar (2026-12-06): the projects as a grid,
- * the competitions still going across projects (it replaced a Chats tab the same day:
- * chats are reached from their project), and For you (open todos and what the loops
- * reported).
+ * the competitions still going across projects, and every project's chats (2026-12-13, in
+ * place of For you, which its bell now opens: open todos and what the loops reported).
  * The tab and the grid's filter are remembered on the device.
  */
 export default function PartyScreen() {
@@ -42,9 +43,10 @@ export default function PartyScreen() {
   const d = usePartyData();
   const seen = useSeen();
   const [storedTab, setTab] = usePref<HomeTab>('party.tab', 'grid');
-  // A phone that last showed the old Chats tab opens on the grid.
-  const tab: HomeTab = storedTab === 'competitions' || storedTab === 'foryou' ? storedTab : 'grid';
+  // A phone that last showed For you, when it was a tab, opens on the grid.
+  const tab: HomeTab = storedTab === 'competitions' || storedTab === 'chats' ? storedTab : 'grid';
   const competitions = useActiveCompetitions();
+  const chats = useChats(tab === 'chats');
   const forYou = useForYou();
   const [storedFilter, setFilter] = usePref<UnitFilter>('party.unitFilter', DEFAULT_FILTER);
   const filter = cleanFilter(storedFilter as UnitFilter & Record<string, unknown>);
@@ -55,7 +57,7 @@ export default function PartyScreen() {
 
   const shown = useMemo(() => applyFilter(filter, d.projects), [filter, d.projects]);
   // Which tabs have been shown: each mounts on first sight and then stays.
-  const [shownTabs, setShownTabs] = useState<Record<HomeTab, boolean>>({grid: false, competitions: false, foryou: false});
+  const [shownTabs, setShownTabs] = useState<Record<HomeTab, boolean>>({grid: false, competitions: false, chats: false});
   useEffect(() => {
     setShownTabs(v => (v[tab] ? v : {...v, [tab]: true}));
   }, [tab]);
@@ -68,6 +70,20 @@ export default function PartyScreen() {
   }, [d.loaded, d.projects, seen]);
 
   const openProject = (p: Project) => nav.push(`project-${p.id}`, () => <ProjectScreen projectId={p.id} />);
+  const openForYou = () => {
+    forYou.notes.markSeen();
+    nav.push('foryou', () => (
+      <ForYouScreen
+        onLeave={() => {
+          forYou.todos.load();
+          forYou.notes.load();
+        }}
+        onOpenChat={(p, chat) => openChat(nav, p, chat)}
+        onOpenProject={openProject}
+        onOpenLoop={(id, name) => nav.push('loop', () => <LoopScreen id={id} name={name} />)}
+      />
+    ));
+  };
   const openCompetition = (c: CompetitionSummary) =>
     c.project_id &&
     nav.push(`competition-${c.slug}`, () => <CompetitionScreen projectId={c.project_id!} slug={c.slug} title={c.title} />);
@@ -96,18 +112,11 @@ export default function PartyScreen() {
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
-        title={tab === 'competitions' ? 'Competitions' : tab === 'foryou' ? 'For you' : 'Party'}
-        subtitle={tab === 'foryou' ? forYouLine(forYou) : tab === 'competitions' ? activeLine(competitions.list) : tab === 'grid' && filterActive(filter) ? `${subtitle} · ${shown.length} shown` : subtitle}
+        title={tab === 'competitions' ? 'Competitions' : tab === 'chats' ? 'Chats' : 'Party'}
+        subtitle={tab === 'chats' ? chatsLine(chats) : tab === 'competitions' ? activeLine(competitions.list) : tab === 'grid' && filterActive(filter) ? `${subtitle} · ${shown.length} shown` : subtitle}
         actions={
           <>
-            {tab === 'foryou' && (
-              <IconAction
-                icon={SlidersHorizontal}
-                label="Sort and group"
-                badge={viewActive(forYou.view)}
-                onPress={() => forYou.setSorting(true)}
-              />
-            )}
+            {tab === 'chats' && <IconAction icon={Bell} label="For you" badge={forYou.count} onPress={openForYou} />}
             {tab === 'grid' && (
               <IconAction icon={SlidersHorizontal} label="Filter and sort" badge={filterActive(filter)} onPress={() => setFiltering(true)} />
             )}
@@ -163,15 +172,9 @@ export default function PartyScreen() {
               <ActiveCompetitions data={competitions} onOpen={openCompetition} />
             </View>
           )}
-          {(tab === 'foryou' || shownTabs.foryou) && (
-            <View style={{flex: 1, display: tab === 'foryou' ? 'flex' : 'none'}}>
-              <ForYou
-                data={forYou}
-                active={tab === 'foryou'}
-                onOpenChat={(p, chat) => openChat(nav, p, chat)}
-                onOpenProject={openProject}
-                onOpenLoop={(id, name) => nav.push('loop', () => <LoopScreen id={id} name={name} />)}
-              />
+          {(tab === 'chats' || shownTabs.chats) && (
+            <View style={{flex: 1, display: tab === 'chats' ? 'flex' : 'none'}}>
+              <Chats data={chats} onOpen={(p, chat) => openChat(nav, p, chat)} />
             </View>
           )}
         </>
@@ -187,7 +190,7 @@ export default function PartyScreen() {
         tabs={[
           {key: 'grid', label: 'Projects', icon: LayoutGrid, badge: needsYou},
           {key: 'competitions', label: 'Competitions', icon: Trophy, badge: competitions.list?.length ?? 0},
-          {key: 'foryou', label: 'For you', icon: Inbox, badge: forYou.count},
+          {key: 'chats', label: 'Chats', icon: MessagesSquare},
         ]}
       />
       <NewProjectSheet open={creating} onClose={() => setCreating(false)} projects={d.projects} onCreated={openProject} />
@@ -202,11 +205,4 @@ export default function PartyScreen() {
       <IconSheet project={editing} onClose={() => setEditing(null)} />
     </View>
   );
-}
-
-/** The For you tab's subtitle: how many todos wait, and how many notifications are new. */
-function forYouLine(f: ReturnType<typeof useForYou>): string | undefined {
-  const n = f.todos.todos?.length ?? 0;
-  const parts = [n ? `${n} ${n === 1 ? 'todo' : 'todos'}` : 'No todos', f.notes.unseen ? `${f.notes.unseen} new` : null];
-  return parts.filter(Boolean).join(' · ');
 }

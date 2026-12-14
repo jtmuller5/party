@@ -7,7 +7,7 @@ import {useTheme} from '../theme';
 export type Tab<K extends string> = {key: K; label: string; icon: LucideIcon; badge?: number};
 
 /**
- * THE BOTTOM BAR (2026-12-06): the phone's three places, Projects, Chats and For you,
+ * THE BOTTOM BAR (2026-12-06): the phone's three places, Projects, Competitions and Chats,
  * one tap each. The wide layout has the same places on its rail instead. The space for
  * the phone's own navigation bar below it is App.tsx's, as under every screen.
  */

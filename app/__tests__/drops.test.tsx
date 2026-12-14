@@ -92,6 +92,7 @@ test('a too-big file is refused before upload; a drop can be dismissed', async (
 test('a drop from no project lands on a project, and is answered from For you', async () => {
   const r = await startApp();
   await settle();
+  await press(r, 'Chats');
   await press(r, 'For you');
   expect(texts(r)).toContain('Hugging Face token');
   await press(r, 'Hugging Face token');

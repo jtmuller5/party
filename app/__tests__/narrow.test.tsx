@@ -59,6 +59,9 @@ test('units, unit card and menus', async () => {
   await press(r, 'Filter and sort');
   await check(r, 'filter sheet');
   await press(r, 'Close');
+  await press(r, 'Chats');
+  await settle();
+  await check(r, 'the chats tab');
   await press(r, 'For you');
   expect(texts(r)).toContain('Hugging Face token');
   await press(r, 'Hugging Face token');
