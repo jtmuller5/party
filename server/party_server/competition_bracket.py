@@ -47,6 +47,48 @@ def replay_link(project_id: str, slug: str, body: ReplayIn, app: Party = Depends
             "expires_in": ch.PREVIEW_MINUTES * 60}
 
 
+# --- Disqualifying a competitor ----------------------------------------------------------------
+
+class DisqualifyIn(BaseModel):
+    reason: str = ""
+
+
+@router.post("/projects/{project_id}/competitions/{slug}/roster/{label}/disqualify")
+def disqualify(project_id: str, slug: str, label: str, body: DisqualifyIn | None = None, app: Party = Depends(party)):
+    """Disqualify a bracket's competitor for good: `dq: <reason>` on its roster entry, which the runner reads
+    before every game, match and build (bracket.py owner_dqs). Its opponent wins the match it is in or its next
+    one, a build in progress is stopped, and no later season takes it back. Finished matches and seasons stand."""
+    from . import competition_control as cc   # it imports this module
+    folder = comp._folder(app, project_id, slug)
+    with cc._roster_lock(folder):
+        spec = comp._spec(folder)
+        if comp._format(spec) != "bracket":
+            raise HTTPException(409, "only a 1v1 bracket's competitors can be disqualified by hand")
+        hit = next((r for r in spec.get("roster") or [] if isinstance(r, dict) and str(r.get("label")) == label), None)
+        if hit is None:
+            raise HTTPException(404, "no such competitor")
+        b = comp._bracket(folder) or {}
+        played = b.get("competitors") or {}
+        out = {r["label"] for r in comp._roster(spec) if r["disqualified"]} | {x for x, c in played.items() if c.get("dq")}
+        if label in out:
+            raise HTTPException(409, f"{label} is already disqualified")
+        rest = [r["label"] for r in comp._roster(spec) if r["label"] != label and r["label"] not in out]
+        if len([r for r in comp._roster(spec) if r["label"] in rest and not r["benched"]]) < 2:
+            raise HTTPException(409, "at least two competitors must be left: add one first")
+        if b and not b.get("champion") and not any((played.get(x) or {}).get("status") == "in" for x in rest):
+            raise HTTPException(409, f"{label} is the only one still in this season: wait for it to end")
+        reason = " ".join(body.reason.split())[:200] if body else ""
+        hit["dq"] = reason or "disqualified by the owner"
+        cc._write_yaml(folder, spec)
+        rnd = comp._int(spec.get("round"))
+        cc._event(folder, rnd, "dq", label, hit["dq"])
+    try:
+        cc.bail(project_id, slug, rnd, label, app)     # its build, if it is in one
+    except HTTPException:
+        pass
+    return {"label": label, "disqualified": hit["dq"], "competition": cc.fresh(app, project_id, slug)}
+
+
 # --- Creating one ------------------------------------------------------------------------------
 
 GATE_CMD = "python3 arena/gate.py --game {game} {{worktree}} {{out}}"

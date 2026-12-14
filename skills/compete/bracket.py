@@ -309,7 +309,7 @@ class Bracket:
             lab = str(w["label"])
             comp = st["competitors"].get(lab)
             if comp is None:
-                if w.get("benched"):
+                if w.get("benched") or w.get("dq"):
                     continue
                 comp = st["competitors"][lab] = {"model": w["model"], "kind": w["kind"], "status": "in"}
                 comp.update({f"joined_{k}": v for k, v in joined.items()})
@@ -319,6 +319,8 @@ class Bracket:
                 comp["benched"] = True
             else:
                 comp.pop("benched", None)
+            if w.get("dq") and not comp.get("dq"):        # the owner's disqualification: for good
+                comp.update(dq=str(w["dq"]), status="out")
         listed = {str(w["label"]) for w in roster}
         for lab, comp in st["competitors"].items():
             if lab not in listed:
@@ -377,6 +379,14 @@ class Bracket:
             comp["status"] = "out"
             self.c.event(st.get("round", 0), "dq", label, why)
 
+    def owner_dqs(self, st):
+        """Apply the owner's disqualifications (`dq: <reason>` on a roster entry, written by Party) from a fresh
+        competition.yaml, so one made mid-season counts at the next game, match or build. Party logged the event."""
+        for w in self.c.spec().get("roster") or []:
+            comp = st["competitors"].get(str(w.get("label"))) if isinstance(w, dict) and w.get("dq") else None
+            if comp is not None and not comp.get("dq"):
+                comp["dq"], comp["status"] = str(w["dq"]), "out"
+
     # -- the tree ---------------------------------------------------------------------------------
     def draw(self, st, order):
         n = len(order)
@@ -418,6 +428,7 @@ class Bracket:
         if a is None or b is None:            # a bye (or an empty slot)
             m.update(winner=a or b, bye=True, done=True)
             return m
+        self.owner_dqs(st)
         gone = [x for x in (a, b) if st["competitors"][x].get("dq")]
         if gone:                              # disqualified earlier: a walkover
             win = next((x for x in (a, b) if x not in gone), a)
@@ -457,6 +468,11 @@ class Bracket:
                 wins[row["winner"]] += 1
             self.c.event(st.get("round", 0), "game", m["id"],
                          f"g{n}: {row['winner'] or 'draw'} ({row['reason']}) {a} {wins[a]}-{wins[b]} {b}")
+            self.owner_dqs(st)
+            ok = [x for x in (a, b) if not st["competitors"][x].get("dq")]
+            if len(ok) < 2:                   # the owner disqualified one during the match
+                decided = (ok[0] if ok else hi), "disqualification"
+                break
             if max(wins.values()) >= need:
                 decided = max(wins, key=wins.get), "games"
                 break
@@ -495,15 +511,18 @@ class Bracket:
         labels = list(st["competitors"])
         base = st.get("round_base") or 0
         season = st.get("season") or 1
+        self.owner_dqs(st)
         if season == 1:
             if not st.get("built"):
-                self.phase(st, "building", 0, f"building: {len(labels)} bots, {s.get('timeout_min', 60)} min")
-                self.build(s, st, 1, labels, s.get("timeout_min", 60))
+                who = [x for x in labels if not st["competitors"][x].get("dq")]
+                self.phase(st, "building", 0, f"building: {len(who)} bots, {s.get('timeout_min', 60)} min")
+                self.build(s, st, 1, who, s.get("timeout_min", 60))
                 if stopped():
                     return False
                 st["built"] = True
                 self.save(st)
             if not st.get("tree"):
+                self.owner_dqs(st)
                 self.phase(st, "qualifying", 0, "qualifying: every bot against the baselines")
                 order = self.qualify(s, st)
                 self.draw(st, order)
@@ -528,6 +547,7 @@ class Bracket:
             if k is None:
                 return True
             if k > 1 and not st.get(f"reviewed_{k - 1}"):
+                self.owner_dqs(st)
                 alive = [x for x in labels if st["competitors"][x].get("status") not in ("out", "benched")]
                 self.phase(st, "reviewing", k - 1, f"review window: {', '.join(alive)} improve their bots "
                                                    f"({s.get('review_min', 30)} min)")
@@ -1011,7 +1031,7 @@ def run(cm, c):
     if st is None:
         st = migrate({"game": s["game"], "best_of": int(s.get("best_of", 3)), "phase": "building", "level": 0, "round": 1,
                       "competitors": {w["label"]: {"model": w["model"], "kind": w["kind"], "status": "in", "entry": dict(w)}
-                                      for w in s["roster"] if not w.get("benched")},
+                                      for w in s["roster"] if not w.get("benched") and not w.get("dq")},
                       "started": cm.now()})
         br.save(st)
 

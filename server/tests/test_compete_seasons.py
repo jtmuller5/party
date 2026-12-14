@@ -306,3 +306,92 @@ def test_the_roster_messages_say_when_it_plays(client, project, env):
     _folder(env, "plain", _spec("standard", status="running", roster=roster, round=4, winner=None))
     j = client.post(f"/projects/{pid}/competitions/plain/roster", json={"model": "sonnet"}).json()
     assert (j["joins_text"], j["joined"]) == ("joins from round 5", 5)
+
+
+# --- The owner disqualifies a competitor ---------------------------------------------------------
+
+def _dq(c, label):
+    s = c.spec()
+    next(r for r in s["roster"] if r["label"] == label)["dq"] = "disqualified by the owner"
+    (c.dir / "competition.yaml").write_text(yaml.safe_dump(s))
+
+
+def test_the_owner_disqualifies_mid_season(repo, monkeypatch):
+    cm = _load("compete")
+    plan = {"P1": [5], "P2": [7], "P3": [3], "P4": [40]}
+    c = _comp(cm, repo, list(plan.values()))
+    seen = fake_builds(cm, monkeypatch, plan)
+    once = []
+
+    def during(c, label, rnd):      # P4 (the strongest) goes out in the review window before the final
+        if rnd == 2 and label == "P4" and not once:
+            once.append(1)
+            _dq(c, "P4")
+    _watch(cm, monkeypatch, during)
+    _set(c, max_seasons=2)
+    cm.cmd_run(c)
+    st = json.loads((c.dir / "bracket.json").read_text())
+    final = st["seasons"][0]["tree"][-1]["matches"][0]
+    assert final["walkover"] and final["winner"] == "P2" and not final["games"]
+    # season 2: no seed, no build, not in the tree
+    assert st["season"] == 2 and st["champion"] == "P2" and "seed" not in st["competitors"]["P4"]
+    assert not any(lab == "P4" and r > 2 for lab, r in seen)
+    assert all("P4" not in (m["a"], m["b"]) for lvl in st["tree"] for m in lvl["matches"])
+    assert next(e for e in c.board()["entries"] if e["label"] == "P4")["dq"] is True
+
+
+def test_the_owner_disqualifies_during_a_match(repo, monkeypatch):
+    cm = _load("compete")
+    plan = {"P1": [5], "P2": [7], "P3": [3]}
+    c = _comp(cm, repo, list(plan.values()))
+    fake_builds(cm, monkeypatch, plan)
+    event = c.event
+
+    def spy(rnd, kind, who, text):
+        event(rnd, kind, who, text)
+        if kind == "game" and who == "L2M1" and text.startswith("g1"):
+            _dq(c, "P2")
+    c.event = spy
+    cm.cmd_run(c)
+    st = json.loads((c.dir / "bracket.json").read_text())
+    final = st["tree"][-1]["matches"][0]
+    assert st["champion"] == "P1" and final["how"] == "disqualification" and len(final["games"]) == 1
+
+
+def test_the_owner_disqualifies_a_past_champion(repo, monkeypatch):
+    cm = _load("compete")
+    plan = {"P1": [5], "P2": [7], "P3": [3]}
+    c = _comp(cm, repo, list(plan.values()))
+    seen = fake_builds(cm, monkeypatch, plan)
+    cm.cmd_run(c)
+    _dq(c, "P2")
+    _set(c, max_seasons=2, status="running")
+    cm.cmd_run(c)
+    st = json.loads((c.dir / "bracket.json").read_text())
+    assert [x["champion"] for x in st["seasons"]] == ["P2", "P1"]        # its title stands
+    assert not any(lab == "P2" and r > st["round_base"] for lab, r in seen)
+
+
+def test_disqualify_endpoint(client, project, env):
+    pid = project["id"]
+    roster = [{"label": f"P{i}", "kind": "gateway", "model": "local:qwen"} for i in (1, 2, 3, 4)]
+    d = _folder(env, "duel", _spec("bracket", status="running", roster=roster, winner=None),
+                {"season": 1, "champion": None, "phase": "playing", "level": 1,
+                 "competitors": {"P1": {"status": "in"}, "P2": {"status": "in"}, "P3": {"status": "out"},
+                                 "P4": {"status": "out", "dq": "sandbox violation"}}})
+    url = f"/projects/{pid}/competitions/duel/roster"
+    r = client.post(f"{url}/P1/disqualify")
+    assert r.status_code == 200, r.text
+    assert yaml.safe_load((d / "competition.yaml").read_text())["roster"][0]["dq"] == "disqualified by the owner"
+    live = {x["label"]: x for x in client.get(f"/projects/{pid}/competitions/duel").json()["live"]}
+    assert live["P1"]["disqualified"] and live["P4"]["disqualified"] == "sandbox violation" and not live["P2"]["disqualified"]
+    assert json.loads((d / "events.jsonl").read_text().splitlines()[-1])["kind"] == "dq"
+    assert client.post(f"{url}/P1/disqualify").status_code == 409          # already
+    assert client.post(f"{url}/P4/disqualify").status_code == 409          # the runner's own
+    assert client.post(f"{url}/P9/disqualify").status_code == 404
+    assert client.post(f"{url}/P3/disqualify").status_code == 409          # two must be left
+    assert client.patch(f"{url}/P1", json={"benched": True}).status_code == 409
+    assert client.post(url, json={"model": "sonnet"}).json()["label"] == "P5"
+    assert client.post(f"{url}/P2/disqualify").status_code == 409          # the only one still in the season
+    _folder(env, "brawl", _spec("arena", roster=roster))
+    assert client.post(f"/projects/{pid}/competitions/brawl/roster/P1/disqualify").status_code == 409

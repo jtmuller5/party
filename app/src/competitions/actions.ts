@@ -27,6 +27,30 @@ export function confirmBail(projectId: string, slug: string, round: number, labe
   ]);
 }
 
+/** Out of a bracket for good, after a yes. */
+export function confirmDisqualify(projectId: string, slug: string, label: string, done?: (fresh?: Competition) => void) {
+  Alert.alert(
+    `Disqualify ${label} for good?`,
+    "If it is still in this season, its opponent wins their match. It won't play any later season. Results so far stay. You can't undo this.",
+    [
+      {text: 'Cancel', style: 'cancel'},
+      {
+        text: 'Disqualify',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            const got = await competitionsApi.disqualify(projectId, slug, label);
+            toast(`${label} is disqualified`);
+            done?.(got.competition);
+          } catch (e) {
+            Alert.alert('Party', errorText(e));
+          }
+        },
+      },
+    ],
+  );
+}
+
 /** End competition, after a yes: everything stops now, and it is marked finished. */
 export function confirmEnd(projectId: string, slug: string, end: () => void) {
   Alert.alert('End now?', 'Builds in progress are stopped and not judged; everything judged so far is kept.', [

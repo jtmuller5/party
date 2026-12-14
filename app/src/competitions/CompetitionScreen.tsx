@@ -806,7 +806,7 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                   })
                 }
               />
-              {!row?.benched && (
+              {!row?.benched && !row?.disqualified && (
                 <SheetRow
                   icon={Users}
                   label={`Everyone starts next round from ${label}`}
@@ -822,11 +822,13 @@ export default function CompetitionScreen({projectId, slug, title}: {projectId: 
                   onPress={() => closeThen(() => downloadTraces(projectId, slug, traceRound, label))}
                 />
               )}
-              <SheetRow
-                icon={row?.benched ? UserPlus : UserMinus}
-                label={row?.benched ? 'Bring back' : 'Sit out from next round'}
-                onPress={() => closeThen(() => setBenched(projectId, slug, label, !row?.benched, apply))}
-              />
+              {!row?.disqualified && (
+                <SheetRow
+                  icon={row?.benched ? UserPlus : UserMinus}
+                  label={row?.benched ? 'Bring back' : 'Sit out from next round'}
+                  onPress={() => closeThen(() => setBenched(projectId, slug, label, !row?.benched, apply))}
+                />
+              )}
             </>
           );
         })()}
@@ -894,7 +896,7 @@ export function EntryRow({
   onPress: () => void;
   onLongPress?: () => void;
   /** Its place on the roster: benched, joined late, and the model it plays with now. */
-  roster?: {benched?: boolean; joined?: number | null; joined_season?: number | null; model?: string};
+  roster?: {disqualified?: string | null; benched?: boolean; joined?: number | null; joined_season?: number | null; model?: string};
 }) {
   const t = useTheme();
   const delta = fmtDelta(e.delta);
@@ -962,7 +964,7 @@ export function EntryRow({
           </Text>
         </View>
         <Bar value={e.dq ? 0 : e.score ?? 0} target={target} dq={e.dq} />
-        <RosterChips benched={roster?.benched} joined={roster?.joined} season={roster?.joined_season} now={roster?.model && e.model && roster.model !== e.model ? roster.model : undefined} />
+        <RosterChips disqualified={!!roster?.disqualified && !e.dq} benched={roster?.benched} joined={roster?.joined} season={roster?.joined_season} now={roster?.model && e.model && roster.model !== e.model ? roster.model : undefined} />
       </View>
     </Pressable>
   );
@@ -1124,10 +1126,10 @@ export function LiveRow({
             {[x.model, x.kind].filter(Boolean).join(' · ')}
           </Text>
           <Text numberOfLines={1} style={{flexShrink: 0, maxWidth: '50%', marginLeft: 8, color, fontSize: 13, fontWeight: '600'}}>
-            {x.benched ? 'sits out' : state}
+            {x.disqualified ? 'out' : x.benched ? 'sits out' : state}
           </Text>
         </View>
-        <RosterChips benched={x.benched} joined={x.joined} season={x.joined_season} />
+        <RosterChips disqualified={!!x.disqualified} benched={x.benched} joined={x.joined} season={x.joined_season} />
         <Text numberOfLines={1} style={{color: t.faint, fontSize: 12, marginTop: 2}}>
           {[beat, x.selfchecks ? `${x.selfchecks} self-check ${x.selfchecks === 1 ? 'image' : 'images'}` : null, pick].filter(Boolean).join(' · ') ||
             (x.state === 'waiting' ? 'not started' : 'tap for its activity')}
@@ -1190,9 +1192,9 @@ export function boardEmpty(c: Pick<Competition, 'round' | 'status'>): string {
 }
 
 /** "joined round 3", "benched": a competitor's place on the roster, when it is not the usual. */
-export function RosterChips({benched, joined, season, now}: {benched?: boolean; joined?: number | null; season?: number | null; now?: string}) {
+export function RosterChips({disqualified, benched, joined, season, now}: {disqualified?: boolean; benched?: boolean; joined?: number | null; season?: number | null; now?: string}) {
   const t = useTheme();
-  if (!benched && !joined && !season && !now) return null;
+  if (!disqualified && !benched && !joined && !season && !now) return null;
   const chip = (text: string, color: string) => (
     <View key={text} style={{borderRadius: 6, borderWidth: 1, borderColor: color, paddingHorizontal: 6, paddingVertical: 1}}>
       <Text numberOfLines={1} style={{color, fontSize: 11, fontWeight: '700'}}>
@@ -1204,7 +1206,8 @@ export function RosterChips({benched, joined, season, now}: {benched?: boolean; 
     <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4}}>
       {!!season && chip(`from season ${season}`, t.accent)}
       {!season && !!joined && chip(`joined round ${joined}`, t.accent)}
-      {!!benched && chip('benched', t.warn)}
+      {!!disqualified && chip('disqualified', t.error)}
+      {!!benched && !disqualified && chip('benched', t.warn)}
       {!!now && chip(`now ${now}`, t.muted)}
     </View>
   );

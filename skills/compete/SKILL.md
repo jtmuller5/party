@@ -118,6 +118,7 @@ roster:
   - {label: P1, kind: claude,  model: opus}
   - {label: P2, kind: gateway, model: local, max_output: 32000}   # max_output: optional, gateway only
   # benched: true  sits out from the next round (history stays); joined: N  added late, from round N
+  # dq: reason    (bracket) disqualified by the owner, for good
   # context: optional, overrides the gateway's listed window. lean: true leaves out Claude Code's own system prompt, skills and MCP, for small-context models
 judges:
   - {name: Fable, model: fable, focus: "everything"}
@@ -407,6 +408,10 @@ before the review window (so each review knows its first opponent), when a newco
 with. The bracket grows to the next power of two with byes. History rows keep the model that played each
 season. Party's roster endpoints and the Add a competitor sheet say "joins next season (season N)", and,
 while a season is running, that it won't play until then (`competitions.join_note`).
+**Disqualifying by hand**: the owner's Disqualify in Party writes `dq: <reason>` on the roster entry (the
+runner owns bracket.json). The runner re-reads it before every game, match and build (`owner_dqs`): the
+opponent wins the match, and the competitor builds and plays no more, this season or later. Finished
+matches and seasons stand, a past title included. There is no way back; its label is never reused.
 `bracket.json`'s top level is always the current season (`season`, `dir`, `round_base`, tree,
 phase, champion); `seasons` holds every finished one with its tree, champion and placements. A
 bracket.json from before seasons reads as season 1. **A restart with nothing left to do exits

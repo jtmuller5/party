@@ -337,6 +337,12 @@ that does not parse reads as absent (a competition in `setup` has only its yaml)
   `max_output` apply to gateway models only, 1024–2000000). `benched` sits it out or brings it
   back. Events: `config` listing what changed ("model local → claude:sonnet from round 4"),
   `benched` / `unbenched`. 409 if fewer than two would keep playing.
+- `POST /projects/{id}/competitions/{slug}/roster/{label}/disqualify` `{"reason"?}` →
+  `{"label", "disqualified"}`: out of a **bracket** for good, with no way back. Its opponent wins
+  the match it is in (or its next one), its build is stopped if it is in one, and later seasons
+  leave it out; finished matches and seasons stand. Event `dq`. 409 if it is not a bracket, it is
+  already disqualified, fewer than two would be left, or it is the only one still in the season.
+  `live` rows carry `disqualified` (the reason, also for the runner's own disqualifications).
 - `PATCH /projects/{id}/competitions/{slug}` `{"timeout_min"?, "target"?, "max_rounds"?,
   "best_ball"?, "rolling"?}` → `{"changes", ...}`: settings from the next round. Minutes 10–240, target
   1–10, rounds from those played to 50. `rolling` takes effect when the runner starts, so it

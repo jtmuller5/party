@@ -929,7 +929,7 @@ def add_competitor(project_id: str, slug: str, body: JoinIn, app: Party = Depend
         labels = [str(r.get("label")) for r in roster if isinstance(r, dict)]
         if len(labels) != len(set(labels)):
             raise HTTPException(409, "the roster has duplicate labels: fix competition.yaml first")
-        if len(labels) >= MAX_COMPETITORS:
+        if len([r for r in roster if isinstance(r, dict) and not r.get("dq")]) >= MAX_COMPETITORS:
             raise HTTPException(409, f"it already has {MAX_COMPETITORS} competitors")
         n = 1
         while f"P{n}" in labels:
@@ -997,6 +997,8 @@ def configure(project_id: str, slug: str, label: str, body: CompetitorPatch, app
         hit = next((r for r in roster if isinstance(r, dict) and str(r.get("label")) == label), None)
         if hit is None:
             raise HTTPException(404, "no such competitor")
+        if hit.get("dq"):
+            raise HTTPException(409, f"{label} is disqualified for good")
         rnd = next_round(spec)
         # Where the change lands: the next season for a bracket, the next round boundary for an arena.
         note = comp.join_note(folder, spec)
@@ -1030,7 +1032,7 @@ def configure(project_id: str, slug: str, label: str, body: CompetitorPatch, app
             changes.append("lean on" if body.lean else "lean off")
         bench_event = None
         if body.benched is not None and bool(hit.get("benched")) != body.benched:
-            active = [r for r in roster if isinstance(r, dict) and not r.get("benched")]
+            active = [r for r in roster if isinstance(r, dict) and not r.get("benched") and not r.get("dq")]
             if body.benched and len(active) <= 2:
                 raise HTTPException(409, "at least two competitors must keep playing")
             if body.benched:

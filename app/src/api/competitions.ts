@@ -341,6 +341,8 @@ export type Live = {
   active_at: number | null;
   selfchecks: number;
   benched?: boolean;
+  /** Out of a bracket for good: why. */
+  disqualified?: string | null;
   /** Added late: the round it joined from. */
   joined?: number | null;
   /** Added to a bracket: the season it plays from. */
@@ -661,6 +663,12 @@ export const competitionsApi = {
       `/projects/${enc(projectId)}/competitions/${enc(slug)}/roster/${enc(label)}`,
       {benched},
     ),
+  /** Out of a bracket for good: there is no way back. */
+  disqualify: (projectId: string, slug: string, label: string) =>
+    call<{label: string; disqualified: string; competition?: Competition}>(
+      'POST',
+      `/projects/${enc(projectId)}/competitions/${enc(slug)}/roster/${enc(label)}/disqualify`,
+    ),
   settings: (projectId: string, slug: string, body: Settings) =>
     call<{changes: string[]; competition?: Competition}>('PATCH', `/projects/${enc(projectId)}/competitions/${enc(slug)}`, body),
   configure: (projectId: string, slug: string, label: string, body: CompetitorConfig) =>
@@ -941,6 +949,8 @@ export function eventSentence(e: CompetitionEvent, models: Record<string, string
       const r = text.match(/(round|season) (\d+)/);
       return r ? `${me} is back from ${r[1]} ${r[2]}` : `${me} is back`;
     }
+    case 'dq':
+      return /^disqualified by the owner$/.test(text) ? `You disqualified ${me} for good` : `${me} is disqualified: ${text}`;
     case 'best_ball': {
       const m = text.match(/round (\d+) from (\S+?)'s entry(?: \(([\d.]+)\))?/);
       return m

@@ -336,6 +336,7 @@ def _roster(spec: dict) -> list[dict]:
         if isinstance(r, dict) and r.get("label"):
             out.append({"label": str(r["label"]), "model": str(r.get("model") or ""), "kind": str(r.get("kind") or ""),
                         "benched": bool(r.get("benched")), "joined": _int(r.get("joined")) or None,
+                        "disqualified": str(r["dq"]) if r.get("dq") else None,
                         "joined_season": _int(r.get("joined_season")) or None})
     return out
 
@@ -452,9 +453,12 @@ def _live(folder: str, spec: dict, events: list[dict]) -> list[dict]:
                 joined_at[str(e.get("who", ""))] = int(m.group(1))
     rolling = bool(spec.get("rolling"))
     batch = _active_batch(folder) if rolling else None
+    # A bracket's own disqualifications (a sandbox violation, a peek at a rival) are in bracket.json.
+    played = ((_bracket(folder) or {}).get("competitors") or {}) if _format(spec) == "bracket" else {}
     in_batch = {str(e.get("label")) for e in (batch[1].get("entries") or [])} if batch else set()
     out = []
     for r in _roster(spec):
+        r["disqualified"] = r["disqualified"] or (played.get(r["label"]) or {}).get("dq") or None
         if not r["joined"] and r["label"] in joined_at:
             r = {**r, "joined": joined_at[r["label"]]}
         if rolling:

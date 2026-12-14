@@ -10,6 +10,7 @@ import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import {ModelRows, leanByDefault} from './Roster';
+import {confirmDisqualify} from './actions';
 
 type RosterEntry = {label: string; kind?: string; model?: string; lean?: boolean; context?: number; max_output?: number; benched?: boolean};
 
@@ -233,12 +234,13 @@ export function CompetitorSettingsScreen({projectId, slug, label, onSaved}: {pro
 
   const field = {color: t.text, backgroundColor: t.surfaceHigh, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8, fontSize: 15} as const;
   const gateway = pick?.kind === 'gateway';
+  const out = c?.live?.find(x => x.label === label)?.disqualified;
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
         title={`${label} settings`}
-        subtitle={c ? `Changes apply from ${c.join?.from ?? `round ${c.round + 1}`}` : undefined}
-        actions={<HeaderAction label={busy ? 'Saving…' : 'Save'} disabled={busy || !pick} onPress={save} />}
+        subtitle={out ? 'Disqualified for good' : c ? `Changes apply from ${c.join?.from ?? `round ${c.round + 1}`}` : undefined}
+        actions={<HeaderAction label={busy ? 'Saving…' : 'Save'} disabled={busy || !pick || !!out} onPress={save} />}
       />
       {!c || !opts ? (
         error ? <ErrorNote text={error} /> : <Loading />
@@ -291,6 +293,30 @@ export function CompetitorSettingsScreen({projectId, slug, label, onSaved}: {pro
             </View>
             <Switch accessibilityLabel="Sit out" value={benched} onValueChange={setBenched} />
           </View>
+
+          {c.format === 'bracket' && (
+            <View style={{marginTop: 32}}>
+              {!out && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Disqualify ${label}`}
+                  onPress={() =>
+                    confirmDisqualify(projectId, slug, label, () => {
+                      onSaved?.();
+                      nav.pop();
+                    })
+                  }
+                  style={({pressed}) => ({alignItems: 'center', paddingVertical: 10, borderRadius: 16, borderWidth: 1, borderColor: t.error, opacity: pressed ? 0.7 : 1})}>
+                  <Text numberOfLines={1} style={{color: t.error, fontSize: 15, fontWeight: '700'}}>
+                    Disqualify
+                  </Text>
+                </Pressable>
+              )}
+              <Text style={{color: t.faint, fontSize: 12, marginTop: 6}}>
+                {out ? `Disqualified: ${out}` : "Out for good: its opponent wins their match, and it won't play any later season."}
+              </Text>
+            </View>
+          )}
         </ScrollView>
       )}
       <Sheet open={picking} onClose={() => setPicking(false)} title={`${label}'s model`}>

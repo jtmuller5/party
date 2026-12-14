@@ -58,8 +58,17 @@ class Comp:
     def spec(self):
         return yaml.safe_load((self.dir / "competition.yaml").read_text())
 
+    @contextlib.contextmanager
+    def spec_lock(self):
+        """The lock Party's roster and settings edits take too: without it a save here could write back a spec read
+        just before the owner's change (a disqualification lost)."""
+        import fcntl
+        with LOCK, open(self.dir / ".roster.lock", "a") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            yield                             # closing the file lets the lock go
+
     def save(self, **changes):
-        with LOCK:
+        with self.spec_lock():
             if "status" in changes and self.ended():
                 changes["status"] = "ended"   # ended by the owner: final, whatever this runner was about to say
             s = self.spec()
@@ -70,7 +79,7 @@ class Comp:
 
     def unset(self, key):
         """Take a key out of competition.yaml (a one-shot setting once it is used)."""
-        with LOCK:
+        with self.spec_lock():
             s = self.spec()
             if key in s:
                 s.pop(key)

@@ -821,6 +821,28 @@ test('add a competitor mid-competition, sit one out, and their chips', async () 
   await ReactTestRenderer.act(async () => r2.unmount());
 });
 
+test('disqualify a bracket competitor for good, after a yes', async () => {
+  const {Alert} = require('react-native');
+  const ask = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  board = {...full, format: 'bracket', spec: {roster: [{label: 'P1', kind: 'claude', model: 'opus'}]}};
+  const r = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  await press(r, 'Rank 1, P1, 8.6 out of 10');
+  await press(r, 'Settings');
+  await press(r, 'Disqualify P1');
+  const path = '/projects/p1/competitions/fig/roster/P1/disqualify';
+  expect(posts.some(p => p.path === path)).toBe(false);
+  const buttons = ask.mock.calls[ask.mock.calls.length - 1][2] as {text: string; onPress?: () => Promise<void>}[];
+  await ReactTestRenderer.act(async () => buttons.find(b => b.text === 'Disqualify')!.onPress!());
+  expect(posts.some(p => p.path === path && p.method === 'POST')).toBe(true);
+  ask.mockRestore();
+  await ReactTestRenderer.act(async () => r.unmount());
+
+  board = {...full, format: 'bracket', live: [{...live[0], disqualified: 'disqualified by the owner'}, live[1]]};
+  const r2 = await mount(<CompetitionScreen projectId="p1" slug="fig" title="Stick figure" />);
+  expect(texts(r2)).toContain('disqualified');
+  await ReactTestRenderer.act(async () => r2.unmount());
+});
+
 test('a bracket says a newcomer joins next season, and an arena after the next round', async () => {
   const join = {when: 'joins next season (season 4)', wait: "Season 3 is in progress, so it won't play until season 4.", season: 4, from: 'season 4'};
   board = {...full, round: 2, format: 'bracket', join, live: [{...live[0], round: 2, joined_season: 4}, live[1]]};
