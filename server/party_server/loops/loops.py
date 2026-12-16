@@ -2488,7 +2488,7 @@ def build_checkin(conn, loop, project, chat_id: str, run_no: int) -> str:
     # in no message of the chat, and without it the next tick would re-send it whole.
     if own and chat_id and (_focus_last(conn, loop, chat_id) == own or conn.execute(
             "SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' "
-            "AND instr(content, ?) > 0 LIMIT 1", (chat_id, own)).fetchone()):
+            "AND instr(text, ?) > 0 LIMIT 1", (chat_id, own)).fetchone()):
         job = ("your usual check, the loop's focus as this session already has it "
                "(unchanged since it was last given).")
         _focus_sent(conn, loop, chat_id, own)
@@ -2542,7 +2542,7 @@ def build_checkin(conn, loop, project, chat_id: str, run_no: int) -> str:
     # carries it.
     if folder and chat_id and not conn.execute(
             "SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' "
-            "AND content LIKE ? LIMIT 1",
+            "AND text LIKE ? LIMIT 1",
             (chat_id, "%" + FOLDER_HEAD + "%")).fetchone():
         parts += ["", folder]
     if woke:
