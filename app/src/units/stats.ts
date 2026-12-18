@@ -88,10 +88,10 @@ export function agoText(ts: number, now = Date.now() / 1000): string {
 }
 
 export const SORTS = [
+  {id: 'name', label: 'Name (A to Z)'},
   {id: 'needsYou', label: 'Needs you first'},
   {id: 'recent', label: 'Recently active'},
   {id: 'level', label: 'Level'},
-  {id: 'name', label: 'Name'},
   {id: 'pinned', label: 'Pinned, then server order'},
 ] as const;
 export type UnitSort = (typeof SORTS)[number]['id'];
@@ -99,17 +99,18 @@ export type UnitSort = (typeof SORTS)[number]['id'];
 /** What the units screen shows and in which order. Kept on the device. */
 export type UnitFilter = {sort: UnitSort; needsYouOnly: boolean; workingOnly: boolean};
 
-export const DEFAULT_FILTER: UnitFilter = {sort: 'needsYou', needsYouOnly: false, workingOnly: false};
+/** Alphabetical under the pinned ones by default (2026-12-18). */
+export const DEFAULT_FILTER: UnitFilter = {sort: 'name', needsYouOnly: false, workingOnly: false};
 
 /** A filter read back from the device, older shapes included. */
 export function cleanFilter(f: Partial<UnitFilter> & Record<string, unknown>): UnitFilter {
-  const sort = SORTS.some(s => s.id === f.sort) ? (f.sort as UnitSort) : 'needsYou';
+  const sort = SORTS.some(s => s.id === f.sort) ? (f.sort as UnitSort) : DEFAULT_FILTER.sort;
   return {sort, needsYouOnly: f.needsYouOnly === true, workingOnly: f.workingOnly === true};
 }
 
 /** How many choices differ from the defaults, for the button's badge. */
 export const filterActive = (f: UnitFilter) =>
-  (f.sort !== 'needsYou' ? 1 : 0) + (f.needsYouOnly ? 1 : 0) + (f.workingOnly ? 1 : 0);
+  (f.sort !== DEFAULT_FILTER.sort ? 1 : 0) + (f.needsYouOnly ? 1 : 0) + (f.workingOnly ? 1 : 0);
 
 /** The projects to show, in order. Ties keep the server's order (pinned first). */
 export function applyFilter(f: UnitFilter, projects: Project[]): Project[] {

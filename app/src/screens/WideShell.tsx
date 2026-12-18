@@ -282,7 +282,7 @@ function ProjectsGrid({onOpen, onNewChat}: {onOpen: (p: Project) => void; onNewC
   const insets = useSafeAreaInsets();
   const d = usePartyData();
   const seen = useSeen();
-  const [stored, setFilter] = usePref<UnitFilter>('party.unitFilter', DEFAULT_FILTER);
+  const [stored, setFilter] = usePref<UnitFilter>('party.unitFilter.v2', DEFAULT_FILTER);
   const filter = cleanFilter(stored as UnitFilter & Record<string, unknown>);
   const shown = useMemo(() => applyFilter(filter, d.projects), [filter, d.projects]);
   const [filtering, setFiltering] = useState(false);

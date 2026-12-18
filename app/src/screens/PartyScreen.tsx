@@ -48,7 +48,7 @@ export default function PartyScreen() {
   const competitions = useActiveCompetitions();
   const chats = useChats(tab === 'chats');
   const forYou = useForYou();
-  const [storedFilter, setFilter] = usePref<UnitFilter>('party.unitFilter', DEFAULT_FILTER);
+  const [storedFilter, setFilter] = usePref<UnitFilter>('party.unitFilter.v2', DEFAULT_FILTER);
   const filter = cleanFilter(storedFilter as UnitFilter & Record<string, unknown>);
   const [filtering, setFiltering] = useState(false);
   const [menuFor, setMenuFor] = useState<Project | null>(null);

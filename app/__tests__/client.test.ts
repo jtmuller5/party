@@ -37,7 +37,8 @@ test('Lv, HP, MP and the default sort', () => {
   expect(unitMp(proj('a', {requests_open: 3}))).toEqual({value: 3, max: 10});
   expect(unitMp(proj('a', {requests_open: 14}))).toEqual({value: 14, max: 14});
   const ps = [proj('a', {last_active: 9}), proj('b', {last_active: 5, busy: true}), proj('c', {requests_open: 2, last_active: 1})];
-  expect(applyFilter(DEFAULT_FILTER, ps).map(p => p.id)).toEqual(['c', 'a', 'b']);
+  expect(applyFilter(DEFAULT_FILTER, ps).map(p => p.id)).toEqual(['a', 'b', 'c']); // A to Z (2026-12-18)
+  expect(applyFilter({...DEFAULT_FILTER, sort: 'needsYou'}, ps).map(p => p.id)).toEqual(['c', 'a', 'b']);
   expect(applyFilter({...DEFAULT_FILTER, needsYouOnly: true}, ps).map(p => p.id)).toEqual(['c']);
   expect(applyFilter({...DEFAULT_FILTER, workingOnly: true}, ps).map(p => p.id)).toEqual(['b']);
   // A session waiting with no request file still counts as needing you.
