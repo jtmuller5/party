@@ -336,3 +336,23 @@ def test_a_peek_at_a_rival_disqualifies(repo, monkeypatch):
     st = json.loads((c.dir / "bracket.json").read_text())
     assert st["competitors"]["P2"]["dq"].startswith("read a rival's")
     assert st["champion"] == "P1" and st["tree"][0]["matches"][0].get("walkover")
+
+
+def test_a_draw_is_worth_a_loss(repo, monkeypatch):
+    cm = _load("compete")
+    c = _comp(cm, repo, [[5], [3]])
+    fake_builds(cm, monkeypatch, {"P1": [5], "P2": [3]})
+    br = cm.bracket.Bracket
+    real = br.game_row
+
+    def drawn(res, n, a, b, rel):
+        row = real(res, n, a, b, rel)
+        if "/qualifier/P1-" in rel:
+            row["winner"] = None
+        return row
+    monkeypatch.setattr(br, "game_row", staticmethod(drawn))
+    cm.cmd_run(c)
+    st = json.loads((c.dir / "bracket.json").read_text())
+    assert st["qualifier"]["points"]["P1"] == 0
+    p = (c.dir / "rounds" / "1" / "P1" / "prompt.md").read_text()
+    assert "Treat a draw exactly as you treat a loss" in p and "0 for a draw or a loss" in p

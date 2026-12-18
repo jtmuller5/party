@@ -203,7 +203,7 @@ def write_files(folder: str, title: str, game: dict, best_of: int, minutes: int,
                 f"worktree.\n\n## Format\n\n- Build: {minutes} minutes. Then the gate: the bot loads, beats the random "
                 "bot in 2 of 3 and keeps to its time limit.\n- Qualifier: every bot plays each baseline twice; points "
                 f"seed the bracket.\n- Bracket: {n} bots, {levels} levels, every match best of {best_of} (sides "
-                f"alternate, secret maps, a drawn game is replayed). Winners get a {review}-minute review window with "
+                f"alternate, secret maps, a drawn game wins nothing and is replayed). Winners get a {review}-minute review window with "
                 "their own replays before the next match.\n")
     with open(os.path.join(folder, "rubric.md"), "w", encoding="utf-8") as f:
         f.write("# How it is decided\n\nNo judge: the games decide.\n\n## Gates (fail = plays as the random bot)\n\n"

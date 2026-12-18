@@ -356,7 +356,7 @@ class Bracket:
         points, margin = {}, {}
         for r in rows:
             lab = r["label"]
-            points[lab] = points.get(lab, 0.0) + (1.0 if r["winner"] == lab else 0.5 if r["winner"] is None else 0.0)
+            points[lab] = points.get(lab, 0.0) + (1.0 if r["winner"] == lab else 0.0)    # a draw is worth a loss
             me = r["stats"].get(lab) or {}
             margin[lab] = margin.get(lab, 0) + (me.get("damage_dealt") or 0) - (me.get("damage_taken") or 0)
             if r["violations"].get(lab):
@@ -905,10 +905,14 @@ def competitor_prompt(cm, c, s, label, rnd, wt, out, who=None):
         "passed plays instead)." if not first else "."),
         ("2. Seeding: last season's placement (the champion seed 1, the finalist 2, and so on), then the competitors "
          "new this season; seed 1 meets the weakest first." if season > 1 else
-         "2. The qualifier: your bot plays each baseline bot twice; the points seed the bracket (seed 1 meets the "
+         "2. The qualifier: your bot plays each baseline bot twice, 1 point for a win, 0 for a draw or a loss; the points seed the bracket (seed 1 meets the "
          "weakest first)."),
-        f"3. The bracket: best of {s.get('best_of', 3)} per match. A drawn game is replayed. Winners get a "
+        f"3. The bracket: best of {s.get('best_of', 3)} per match. A drawn game wins nothing and is replayed, at most {EXTRA_GAMES} extra games; if no one has enough wins by then, games won decide, then damage dealt over the match, then the higher seed. Winners get a "
         f"{s.get('review_min', 30)}-minute review window with their games' replays before the next match.",
+        "\n## Winning is everything\nOnly wins move you on. Treat a draw exactly as you treat a loss: a failure to find the "
+        "cause of and fix. Never build a bot that plays for a draw or settles for one. When a game is level and time is "
+        "running out, take the risk that can win it. In your tests count win rate only, with draws in the same column as "
+        "losses, and study your drawn games as closely as your lost ones.",
         "\n## Rules and the bot API\n" + rules,
         "\n## Testing\nThe arena and the baselines are in your worktree too. Play any game you like, with any seeds "
         "(real matches use secret ones), and read the replays:\n\n"

@@ -357,7 +357,7 @@ match: "python3 arena/match.py --game {game} {a} {b} --seed {seed} --out {out} -
    plays with the random bot under its label and is seeded last** (it stays in, so the bracket
    keeps its size; it almost always goes out in its first match).
 2. **qualifying**: each bot plays every baseline in `game.yaml` twice, sides swapped, secret
-   seeds. Points (win 1, draw 0.5), then the damage margin, seed the bracket.
+   seeds. Points (win 1, a draw or a loss 0), then the damage margin, seed the bracket.
 3. **playing level k**: the next power of two, top seeds get byes (1 meets the lowest seed;
    1 and 2 only in the final). Every match in a level runs in parallel. A match is best of
    `best_of`: game 1 the higher seed is side A, then the sides alternate, every game on a fresh
