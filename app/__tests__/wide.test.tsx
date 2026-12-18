@@ -44,6 +44,9 @@ async function drag(r: ReactTestRenderer.ReactTestRenderer, to: number[], held?:
   await settle();
 }
 
+/** The list on the Fold open (884 dp): the rail and the list fill the left half, up to the hinge. */
+const L = 884 / 2 - 76;
+
 test('let go, the list rests where it is nearer, carried on by a flick', () => {
   expect(restsOpen(200, 0, 340)).toBe(true);
   expect(restsOpen(140, 0, 340)).toBe(false);
@@ -78,33 +81,33 @@ test("the Fold open: the grid, then a project's sessions beside its newest chat"
   expect(texts(r)).toContain('Release settings');
 
   // The list folds away and back; the back arrow goes to the grid.
-  expect(listWidth(r)).toBe(340);
+  expect(listWidth(r)).toBe(L);
   await press(r, 'Hide the list');
   expect(listWidth(r)).toBe(0);
   await press(r, 'Show the list');
-  expect(listWidth(r)).toBe(340);
+  expect(listWidth(r)).toBe(L);
 
   // The handle between them: dragged it follows the finger, let go it rests open or folded.
-  await drag(r, [-100], () => expect(listWidth(r)).toBe(240));
-  expect(listWidth(r)).toBe(340);
-  await drag(r, [-150, -300], () => expect(listWidth(r)).toBe(40));
+  await drag(r, [-100], () => expect(listWidth(r)).toBe(L - 100));
+  expect(listWidth(r)).toBe(L);
+  await drag(r, [-150, -300], () => expect(listWidth(r)).toBe(L - 300));
   expect(listWidth(r)).toBe(0);
   expect(has(r, 'Show the list')).toBe(true);
-  await drag(r, [200, 900], () => expect(listWidth(r)).toBe(340));
-  expect(listWidth(r)).toBe(340);
+  await drag(r, [200, 900], () => expect(listWidth(r)).toBe(L));
+  expect(listWidth(r)).toBe(L);
   expect(has(r, 'Hide the list')).toBe(true);
   // Moved fast, then held still before letting go: no flick, it rests where it is nearer.
-  await drag(r, [-150], () => jest.advanceTimersByTime(2000), 20);
-  expect(listWidth(r)).toBe(340);
-  await drag(r, [-150], undefined, 20);
+  await drag(r, [-170], () => jest.advanceTimersByTime(2000), 20);
+  expect(listWidth(r)).toBe(L);
+  await drag(r, [-170], undefined, 20);
   expect(listWidth(r)).toBe(0);
   // A tap does the other one.
   await drag(r, []);
-  expect(listWidth(r)).toBe(340);
+  expect(listWidth(r)).toBe(L);
   await drag(r, []);
   expect(listWidth(r)).toBe(0);
   await drag(r, []);
-  expect(listWidth(r)).toBe(340);
+  expect(listWidth(r)).toBe(L);
   const back = r.root.findAll(n => n.props.accessibilityLabel === 'Back' && typeof n.props.onPress === 'function')[0];
   await ReactTestRenderer.act(async () => back.props.onPress());
   await settle();

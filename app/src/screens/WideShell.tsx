@@ -1,5 +1,5 @@
 import React, {useMemo, useState} from 'react';
-import {Pressable, Text, View} from 'react-native';
+import {Pressable, Text, useWindowDimensions, View} from 'react-native';
 import {useSafeAreaInsets} from '../safeArea';
 import {Bell, FolderPlus, LayoutGrid, LucideIcon, MessagesSquare, Plus, Settings as Gear, SlidersHorizontal, Trophy} from 'lucide-react-native';
 
@@ -43,7 +43,10 @@ type Sel =
   | null;
 
 const RAIL = 76;
-const LIST = 340;
+/** The list's width: the rail and the list fill the left half, so the line between list and page sits on
+ * the middle of the screen, the Fold's hinge (2026-12-18: "move the middle divider to the center of the
+ * fold"). Kept between 240 and 420 for very narrow and very wide windows. */
+export const listWidthFor = (window: number) => Math.round(Math.max(240, Math.min(420, window / 2 - RAIL)));
 
 /**
  * THE WIDE LAYOUT (the Fold open, a tablet). 2026-12-04: a list of projects beside a
@@ -63,6 +66,7 @@ export default function WideShell() {
   const t = useTheme();
   const d = usePartyData();
   const insets = useSafeAreaInsets();
+  const win = useWindowDimensions();
   const [stored, setDest] = usePref<Dest>('wide.dest', 'projects');
   // A place since removed (Projects & folders, For you) opens the grid.
   const dest: Dest = (['projects', 'competitions', 'chats', 'settings'] as Dest[]).includes(stored) ? stored : 'projects';
@@ -232,7 +236,7 @@ export default function WideShell() {
           <ProjectsGrid onOpen={openProject} onNewChat={p => (setProjectId(p.id), openChat(p))} />
         </View>
       ) : (
-        <SplitPane list={listPane} listWidth={LIST} open={listOpen} locked={!sel} onOpenChange={setListOpen}>
+        <SplitPane list={listPane} listWidth={listWidthFor(win.width)} open={listOpen} locked={!sel} onOpenChange={setListOpen}>
           <PaneContext.Provider value={list ? {listOpen, toggleList: () => setListOpen(!listOpen)} : null}>
             {/* Its own stack, so a page opened from the chat comes back to it. */}
             <Navigator key={selKey} root={page} />
