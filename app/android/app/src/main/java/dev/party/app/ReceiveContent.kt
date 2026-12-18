@@ -37,9 +37,31 @@ class ReceiveContentModule(private val ctx: ReactApplicationContext) : ReactCont
 
     @ReactMethod
     fun watch(tag: Int) {
+        attach(tag, 0)
+    }
+
+    /**
+     * The JS side asks as soon as React commits, which can be a frame or two before
+     * Fabric has mounted the native view; the tag resolves to nothing until then. Try
+     * again on the following frame instead of giving up: a box that stays unresolved
+     * never tells the keyboard it takes pictures.
+     */
+    private fun attach(tag: Int, attempt: Int) {
         UiThreadUtil.runOnUiThread {
-            val view = resolve(tag) ?: return@runOnUiThread
+            val view = resolve(tag)
+            if (view == null) {
+                if (attempt < 30) {
+                    android.util.Log.d(TAG, "watch($tag): no view yet (attempt $attempt)")
+                    android.os.Handler(android.os.Looper.getMainLooper())
+                        .postDelayed({ attach(tag, attempt + 1) }, 33)
+                } else {
+                    android.util.Log.d(TAG, "watch($tag): no view, gave up")
+                }
+                return@runOnUiThread
+            }
+            android.util.Log.d(TAG, "watch($tag): on ${view.javaClass.simpleName} after $attempt")
             ViewCompat.setOnReceiveContentListener(view, mimes, OnReceiveContentListener { _, payload ->
+                android.util.Log.d(TAG, "received ${payload.clip.description} (${payload.clip.itemCount} items)")
                 val split = payload.partition { item -> item.uri != null }
                 val withUris: ContentInfoCompat? = split.first
                 if (withUris != null) {
@@ -104,5 +126,9 @@ class ReceiveContentModule(private val ctx: ReactApplicationContext) : ReactCont
         }
     } catch (e: Exception) {
         null
+    }
+
+    companion object {
+        const val TAG = "ReceiveContent"
     }
 }
