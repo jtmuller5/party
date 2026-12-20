@@ -267,6 +267,9 @@ export default function ChatScreen({
     lastId.current = 0;
     setAnswering({});
     setError(null);
+    // The old chat's messages go now, so none of them shows under the new chat's id.
+    setMessages([]);
+    setSteps([]);
     setChat(r.chat);
     setId(r.chat.id);
     return r.draft != null ? {draft: r.draft} : undefined;

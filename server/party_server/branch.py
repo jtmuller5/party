@@ -87,13 +87,16 @@ def _same_words(typed: str, words: str) -> bool:
     return i >= 0 and typed[:i].strip() == words
 
 
-def _path_to(records: list[dict], at: int, parent: Optional[str]) -> list[dict]:
+def _path_to(records: list[dict], at: int, parent: Optional[str], strict: bool = True) -> list[dict]:
     """The records before [at] on the path from the root to [parent], with the records
-    that are not part of the tree (titles, summaries)."""
+    that are not part of the tree (titles, summaries). Not [strict]: a missing parent ends
+    the path there (an old session Claude Code trimmed) instead of refusing."""
     by_uuid = {r["uuid"]: r for r in records[:at] if r.get("uuid")}
     chain = set()
     while parent:
         if parent in chain or parent not in by_uuid:
+            if not strict:
+                break
             raise HTTPException(409, "The saved session is missing the record to cut at.")
         chain.add(parent)
         parent = by_uuid[parent].get("parentUuid")
@@ -116,18 +119,26 @@ def cut_session(source: Path, destination: Path, before: Optional[dict]) -> bool
     if before is None:
         # The whole conversation: the path to its newest record, not abandoned branches.
         leaf = next((r for r in reversed(records) if r.get("uuid") and not r.get("isSidechain")), None)
-        kept = _path_to(records, len(records), leaf.get("uuid")) if leaf else records
+        kept = _path_to(records, len(records), leaf.get("uuid"), strict=False) if leaf else records
     else:
         # What Party typed is the message's words, then (with attachments) a note saying
         # where they are. The message is found by those exact words, counting from the
-        # newest: the cut is the [before.later]-th such record from the end.
+        # newest: the cut is the [before.later]-th such record from the end, unless the
+        # times say which one it is (a message that failed never reached the session, so
+        # counting alone can land on an older one with the same words).
         words = (before["text"] or "").strip()
         same = [i for i, r in enumerate(records)
                 if (t := _typed(r)) is not None and _same_words(t, words)]
-        if len(same) <= before["later"]:
+        at = same[len(same) - 1 - before["later"]] if len(same) > before["later"] else None
+        sent = before.get("at")
+        if sent and (at is None or _stamp(records[at]) < sent - 2):
+            # Counting landed nowhere, or on a message older than this one: Claude Code
+            # writes a message down when its turn begins, at or after Party queued it.
+            after = [i for i in same if _stamp(records[i]) >= sent - 2]
+            at = after[0] if after else None
+        if at is None:
             raise HTTPException(409, "This message is not in the chat's Claude Code session"
                                      " (it may have been said in another session).")
-        at = same[len(same) - 1 - before["later"]]
         if not records[at].get("uuid"):
             raise HTTPException(409, "The saved session has no places to cut at.")
         kept = _path_to(records, at, records[at].get("parentUuid"))
@@ -148,7 +159,9 @@ def _fork_title(title: str) -> str:
     return f"{base} (fork)" if base else "Fork"
 
 
-def _copy_uploads(app: Party, conn, attachments: list[dict], chat_id: str) -> list[dict]:
+def _copy_uploads(app: Party, conn, attachments: list[dict], chat_id: str, made: list[Path]) -> list[dict]:
+    """The new chat's own copies of [attachments]; each folder made goes in [made], so a
+    copy that fails later can remove them."""
     from . import uploads
     out = []
     for a in attachments:
@@ -157,11 +170,13 @@ def _copy_uploads(app: Party, conn, attachments: list[dict], chat_id: str) -> li
             out.append(a)
             continue
         uid = "u_" + secrets.token_hex(6)
-        try:
-            shutil.copytree(uploads.folder(app) / r["id"], uploads.folder(app) / uid)
-        except OSError:
-            out.append(a)
-            continue
+        source, dest = uploads.folder(app) / r["id"], uploads.folder(app) / uid
+        if source.exists():
+            made.append(dest)
+            try:
+                shutil.copytree(source, dest)
+            except OSError as e:
+                raise HTTPException(500, f"Could not copy an attachment: {e}")
         conn.execute("INSERT INTO uploads (id, chat_id, name, mime, size, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                      (uid, chat_id, r["name"], r["mime"], r["size"], r["created_at"]))
         out.append({**a, "id": uid})
@@ -169,10 +184,11 @@ def _copy_uploads(app: Party, conn, attachments: list[dict], chat_id: str) -> li
 
 
 def branch(app: Party, chat_id: str, message_id: int, fork: bool) -> dict:
-    from .chats import chat_row
     from .projects import get_settings
 
     doing = "fork" if fork else "rewind"
+    # A chat whose Claude app session died comes back first, so the check below is current.
+    handoff.heal(app, chat_id, force=True)
     with app.conn() as conn:
         chat = conn.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
         if not chat:
@@ -184,8 +200,8 @@ def branch(app: Party, chat_id: str, message_id: int, fork: bool) -> dict:
         if app.runner.is_busy(chat_id) or conn.execute(
                 "SELECT 1 FROM messages WHERE chat_id = ? AND pending = 1", (chat_id,)).fetchone():
             raise HTTPException(409, f"Stop the running turn before you {doing}.")
-        runs = chat["model"] or get_settings(conn)["chat_model"]
         if chat["session_id"] and (chat["harness"] or "claude") != "claude":
+            runs = chat["model"] or get_settings(conn)["chat_model"]
             raise HTTPException(400, f"Only Claude Code chats can {doing} (this one is on {models.harness(runs)}).")
         picked = conn.execute("SELECT * FROM messages WHERE chat_id = ? AND id = ?",
                               (chat_id, message_id)).fetchone()
@@ -211,21 +227,28 @@ def branch(app: Party, chat_id: str, message_id: int, fork: bool) -> dict:
                 later = sum(1 for m in conn.execute(
                     "SELECT text FROM messages WHERE chat_id = ? AND role = 'user' AND id > ?",
                     (chat_id, cut["id"])) if m["text"].strip() == cut["text"].strip())
-            before = {"text": cut["text"], "later": later}
+            before = {"text": cut["text"], "later": later, "at": cut["created_at"]}
         written = source.with_name(new_session + ".jsonl")
-        if cut_session(source, written, before):
-            session = new_session
+        try:
+            if cut_session(source, written, before):
+                session = new_session
+        except BaseException:
+            written.unlink(missing_ok=True)
+            raise
 
+    made: list[Path] = []
     try:
-        return _copy_chat(app, chat_id, chat, cut, picked, session, fork, doing)
+        return _copy_chat(app, chat_id, chat, cut, picked, session, fork, doing, made)
     except BaseException:
         if session and written is not None:
             written.unlink(missing_ok=True)
+        for folder in made:
+            shutil.rmtree(folder, ignore_errors=True)
         raise
 
 
 def _copy_chat(app: Party, chat_id: str, chat, cut, picked, session: Optional[str], fork: bool,
-               doing: str) -> dict:
+               doing: str, made: list[Path]) -> dict:
     from .chats import chat_row
 
     new_id = "c_" + secrets.token_hex(4)
@@ -243,19 +266,26 @@ def _copy_chat(app: Party, chat_id: str, chat, cut, picked, session: Optional[st
                     title=_fork_title(row["title"]) if fork else row["title"])
         if not session:
             copy["harness"] = ""
+            if "session_harness" in copy:
+                copy["session_harness"] = None
         cols = list(copy)
         conn.execute(f"INSERT INTO chats ({','.join(cols)}) VALUES ({','.join('?' for _ in cols)})",
                      [copy[c] for c in cols])
         last_turn = 0
-        for m in conn.execute("SELECT * FROM messages WHERE chat_id = ? AND id < ? ORDER BY id",
-                              (chat_id, upto)).fetchall():
+        kept = conn.execute("SELECT * FROM messages WHERE chat_id = ? AND id < ? ORDER BY id",
+                            (chat_id, upto)).fetchall()
+        last_yours = max((m["id"] for m in kept if m["role"] == "user"), default=0)
+        for m in kept:
             data = dict(m)
-            data.pop("id")
+            old_id = data.pop("id")
             data.update(chat_id=new_id, pending=0)
+            # Questions answered by a message the cut left out are open again.
+            if data.get("answers") and old_id > last_yours:
+                data["answers"] = ""
             # Its pictures and files are the new chat's own copies: deleting the old chat
             # deletes its uploads.
             if data.get("attachments"):
-                data["attachments"] = json.dumps(_copy_uploads(app, conn, json.loads(data["attachments"]), new_id))
+                data["attachments"] = json.dumps(_copy_uploads(app, conn, json.loads(data["attachments"]), new_id, made))
             last_turn = max(last_turn, data.get("turn") or 0)
             mc = list(data)
             conn.execute(f"INSERT INTO messages ({','.join(mc)}) VALUES ({','.join('?' for _ in mc)})",

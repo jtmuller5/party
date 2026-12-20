@@ -158,3 +158,62 @@ def test_pictures_come_along_as_the_new_chats_own(client, env, project):
     # Deleting the old chat leaves the new chat's picture.
     assert client.delete(f"/chats/{got['chat']['id']}").status_code == 204
     assert client.get(f"/uploads/{copied}").status_code == 200
+
+
+def test_a_message_with_a_note_about_its_attachments_is_found(client, env, project):
+    got = three_turns(client, project)
+    msgs = [dict(m) for m in got["messages"]]
+    for m in msgs:
+        if m["text"] == "two":
+            m["text"] = "two" + "\n\n[Sent with this message, saved on this machine. /x/shot.png]"
+    folder = transcript(env, env.project_dir, got["chat"]["session_id"], msgs)
+    two = next(m for m in got["messages"] if m["text"] == "two")
+    out = client.post(f"/chats/{got['chat']['id']}/fork", json={"message_id": two["id"]}).json()
+    kept = [json.loads(x) for x in (folder / f"{out['chat']['session_id']}.jsonl").read_text().splitlines()]
+    assert [k.get("uuid") for k in kept] == [None, "u0", "u0t", "u0r", "u1"]
+
+
+def test_a_message_that_never_reached_the_session_does_not_shift_the_cut(client, env, project):
+    got = chat_of(client, project, ["yes", "yes", "go on"])
+    # The second "yes" failed: the session has only the first, and it was said a minute
+    # before the rest.
+    msgs = [dict(m) for m in got["messages"]]
+    msgs[0]["created_at"] -= 60
+    msgs[1]["created_at"] -= 60
+    said = msgs[:2] + msgs[4:]
+    folder = transcript(env, env.project_dir, got["chat"]["session_id"], said)
+    first = [m for m in got["messages"] if m["text"] == "yes"][0]
+    go_on = next(m for m in got["messages"] if m["text"] == "go on")
+    out = client.post(f"/chats/{got['chat']['id']}/fork", json={"message_id": go_on["id"]}).json()
+    kept = [json.loads(x) for x in (folder / f"{out['chat']['session_id']}.jsonl").read_text().splitlines()]
+    assert [k.get("uuid") for k in kept] == [None, "u0", "u0t", "u0r", "u1"]
+    # Counting alone would find no first "yes" (two said, one saved): the time does.
+    db = __import__("sqlite3").connect(env.db)
+    db.execute("UPDATE messages SET created_at = created_at - 60 WHERE id IN (?, ?)",
+               (first["id"], got["messages"][1]["id"]))
+    db.commit()
+    out = client.post(f"/chats/{got['chat']['id']}/fork", json={"message_id": first["id"]})
+    assert out.status_code == 200, out.text
+    assert out.json()["draft"] == "yes" and out.json()["chat"]["session_id"] is None
+    # The failed "yes" itself is not in the session.
+    second = [m for m in got["messages"] if m["text"] == "yes"][1]
+    assert client.post(f"/chats/{got['chat']['id']}/fork", json={"message_id": second["id"]}).status_code == 409
+
+
+def test_questions_answered_after_the_cut_are_open_again(client, env, project):
+    got = three_turns(client, project)
+    transcript(env, env.project_dir, got["chat"]["session_id"], got["messages"])
+    asked = next(m for m in got["messages"] if m["text"] == "echo: one")
+    import sqlite3
+    db = sqlite3.connect(env.db)
+    db.execute("UPDATE messages SET questions = ?, answers = ? WHERE id = ?",
+               (json.dumps([{"question": "Which?"}]), json.dumps({"Which?": "A"}), asked["id"]))
+    db.commit()
+    two = next(m for m in got["messages"] if m["text"] == "two")
+    out = client.post(f"/chats/{got['chat']['id']}/fork", json={"message_id": two["id"]}).json()
+    copy = client.get(f"/chats/{out['chat']['id']}").json()["messages"]
+    assert "answers" not in copy[-1]
+    three = next(m for m in got["messages"] if m["text"] == "three")
+    out = client.post(f"/chats/{got['chat']['id']}/fork", json={"message_id": three["id"]}).json()
+    copy = client.get(f"/chats/{out['chat']['id']}").json()["messages"]
+    assert copy[1]["answers"] == {"Which?": "A"}
