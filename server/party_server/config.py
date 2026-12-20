@@ -18,6 +18,7 @@
 | claude_dir          | PARTY_CLAUDE_DIR          | $CLAUDE_CONFIG_DIR, else ~/.claude (transcripts, for the first levels) |
 | gateway             | PARTY_GATEWAY             | none: an LLM gateway whose local models are offered and which is told what turns used (gateway.py) |
 | todos               | PARTY_TODOS               | none: retired with the move of todos into Party (loops/todos.py); ignored |
+| dictation           | PARTY_DICTATION           | none: a realtime transcriber's WebSocket for the mic in the chat's text box (`dictation_url` in GET /settings) |
 | loops               | PARTY_LOOPS               | false: run the loops' clocks here (the scheduler, mail, check scripts). One server only, or every loop runs twice |
 | trust_local         | PARTY_TRUST_LOCAL         | false: requests from this machine need no token (a loop's run calls the API with plain curl) |
 | owner_email         | PARTY_OWNER_EMAIL         | none: your address; loops mail you here, and only your replies count as answers |
@@ -60,6 +61,10 @@ class Config:
     gateway: str = ""
     # A todos server (todos.py), or '' for none.
     todos: str = ""
+    # A realtime transcriber's WebSocket (ws://host:port/realtime, OpenAI's realtime
+    # transcription events) for the mic in the chat's text box, or '' for no mic. The apps
+    # read it from GET /settings as `dictation_url`.
+    dictation: str = ""
     loops: bool = False
     trust_local: bool = False
     owner_email: str = ""
@@ -143,6 +148,7 @@ def load(generate_token: bool = True, announce=_stderr) -> Config:
         claude_dir=os.path.expanduser(pick("claude_dir", str, "")),
         gateway=(pick("gateway", str, "") or "").rstrip("/"),
         todos=(pick("todos", str, "") or "").rstrip("/"),
+        dictation=(pick("dictation", str, "") or "").strip(),
         loops=pick("loops", _bool, False),
         trust_local=pick("trust_local", _bool, False),
         owner_email=(pick("owner_email", str, "") or "").strip(),

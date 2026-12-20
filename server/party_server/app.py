@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import __version__, agents, competition_board, competition_control, competition_models, competition_traces, competition_feedback, competition_human, competition_bracket, competition_draft, competitions, loops, chats, drops, fsapi, handoff, icons, models, projects, releases, reports, requests_files, roots, todos, uploads, xp
+from . import __version__, agents, branch, competition_board, competition_control, competition_models, competition_traces, competition_feedback, competition_human, competition_bracket, competition_draft, competitions, loops, chats, drops, fsapi, handoff, icons, models, projects, releases, reports, requests_files, roots, todos, uploads, xp
 from .auth import require_token
 from .config import Config
 from .state import Party
@@ -61,6 +61,7 @@ def create_app(config: Config) -> FastAPI:
     app.include_router(roots.router)
     app.include_router(projects.router)
     app.include_router(chats.router)
+    app.include_router(branch.router)
     app.include_router(agents.router)
     app.include_router(releases.router)
     app.include_router(requests_files.router)

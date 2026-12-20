@@ -4,7 +4,8 @@ import {ChatProvider} from 'chatkit';
 import {SafeAreaProvider, useSafeAreaInsets} from './src/safeArea';
 
 import {loadConnection, saveConnection, useConnection} from './src/api/client';
-import {CHAT_SERVICES} from './src/chatServices';
+import {chatServices} from './src/chatServices';
+import {usePartyData} from './src/store';
 import {ToastHost} from './src/components/Toast';
 import {Loading} from './src/components/ui';
 import {UpdateBar} from './src/components/UpdateBar';
@@ -60,8 +61,9 @@ function Root({server, token}: Given) {
 function Chat({children}: {children: React.ReactNode}) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
+  const services = chatServices(usePartyData().settings.dictation_url);
   return (
-    <ChatProvider theme={t} services={CHAT_SERVICES} insets={insets}>
+    <ChatProvider theme={t} services={services} insets={insets}>
       {children}
     </ChatProvider>
   );

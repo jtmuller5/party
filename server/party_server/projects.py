@@ -402,7 +402,8 @@ def get_settings(conn) -> dict:
 @router.get("/settings")
 def read_settings(app: Party = Depends(party)):
     with app.conn() as conn:
-        return get_settings(conn)
+        # The server's own, set in its config file: where the chat's mic is transcribed.
+        return {**get_settings(conn), "dictation_url": app.config.dictation}
 
 
 class SettingsPatch(BaseModel):

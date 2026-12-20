@@ -35,7 +35,7 @@ import SettingsScreen from './SettingsScreen';
 type Dest = 'projects' | 'competitions' | 'chats' | 'settings';
 /** The chat the page pane shows: one that exists, or a new one in a project. */
 type Sel =
-  | {kind: 'chat'; id: string; projectId: string; projectName: string; title: string}
+  | {kind: 'chat'; id: string; projectId: string; projectName: string; title: string; draft?: string}
   | {kind: 'new'; projectId: string; projectName: string}
   | {kind: 'loop'; id: string; name: string}
   | {kind: 'competition'; id: string; projectId: string; name: string}
@@ -143,7 +143,15 @@ export default function WideShell() {
     dest === 'settings' ? (
       <SettingsScreen />
     ) : sel?.kind === 'chat' ? (
-      <ChatScreen chatId={sel.id} projectId={sel.projectId} projectName={sel.projectName} title={sel.title} />
+      <ChatScreen
+        chatId={sel.id}
+        projectId={sel.projectId}
+        projectName={sel.projectName}
+        title={sel.title}
+        initialDraft={sel.draft}
+        // A rewind carries on in a new chat: it is the one selected now.
+        onChatChanged={(c, draft) => setSel({...sel, id: c.id, title: c.title, draft})}
+      />
     ) : sel?.kind === 'loop' ? (
       <LoopScreen id={sel.id} name={sel.name} />
     ) : sel?.kind === 'model' ? (

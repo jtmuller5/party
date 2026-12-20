@@ -140,6 +140,9 @@ export type Chat = {
   updated_at: number;
   last_text: string;
   error: string;
+  /** 'user' for your own chats; a loop's runs and sessions have a `loop_id`. */
+  source?: string;
+  loop_id?: string | null;
 };
 
 export type Message = {
@@ -228,7 +231,12 @@ export type Agent = {
 };
 
 /** `chat_model`: '' for Claude Code's default, a Model's id, or a name for `claude --model`. */
-export type Settings = {default_project: string; chat_model: string};
+export type Settings = {
+  default_project: string;
+  chat_model: string;
+  /** Where the chat's mic is transcribed (the server's `dictation` setting); '' for no mic. Read-only. */
+  dictation_url?: string;
+};
 
 /**
  * Something a chat can run on. With a `base_url` it is the user's own server (it speaks

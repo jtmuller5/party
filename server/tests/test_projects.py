@@ -67,7 +67,7 @@ def test_path_frozen_and_delete_refused_once_it_has_chats(client, env, project):
 
 
 def test_settings(client, project):
-    assert client.get("/settings").json() == {"default_project": "", "chat_model": ""}
+    assert client.get("/settings").json() == {"default_project": "", "chat_model": "", "dictation_url": ""}
     r = client.patch("/settings", json={"chat_model": "sonnet", "default_project": project["id"]})
     assert r.json() == {"default_project": project["id"], "chat_model": "sonnet"}
     assert client.patch("/settings", json={"default_project": "p_nope"}).status_code == 400

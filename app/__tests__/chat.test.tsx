@@ -94,3 +94,35 @@ test('a reply that asks is a card: the answers go as the next message and stay o
   expect(south.props.accessibilityState).toEqual({selected: true, disabled: true});
   await ReactTestRenderer.act(async () => r.unmount());
 });
+
+test('rewind carries on in a new chat with your message back in the box', async () => {
+  const r = await startApp();
+  await press(r, /^Level \d+ Party$/);
+  await settle();
+  // The demo's chat is mid-turn; neither runs then.
+  const old = mockDb().chats.find(c => c.title === 'Port the units screen')!;
+  old.busy = false;
+  await press(r, 'Chat Port the units screen');
+  await settle();
+  const firstMine = mockDb().messages.filter(m => m.chat_id === old.id && m.role === 'user').sort((a, b) => a.id - b.id)[0];
+  const held = r.root.findAll(n => typeof n.props.onLongPress === 'function' && n.props.accessibilityHint === 'Hold for actions');
+  expect(held.length).toBeGreaterThan(0);
+  const {act} = ReactTestRenderer;
+  // Hold your first message: Rewind to here, then confirm.
+  const bubble = held.find(n => n.findAll(x => x.props.children === firstMine.text).length > 0) ?? held[0];
+  // Jest's views measure nothing: say where the held message is.
+  for (const n of r.root.findAll(x => !!x.instance && typeof (x.instance as {measureInWindow?: unknown}).measureInWindow === 'function')) {
+    (n.instance as {measureInWindow: (cb: (...at: number[]) => void) => void}).measureInWindow = cb => cb(10, 300, 200, 60);
+  }
+  await act(async () => bubble.props.onLongPress());
+  await settle();
+  await press(r, 'Rewind to here');
+  await settle();
+  await press(r, 'Rewind');
+  await settle();
+  expect(old.archived).toBe(true);
+  const now = mockDb().chats.filter(c => c.title === 'Port the units screen' && !c.archived);
+  expect(now.length).toBe(1);
+  expect(r.root.findByProps({accessibilityLabel: 'Message'}).props.value).toBe(firstMine.text);
+  await ReactTestRenderer.act(async () => r.unmount());
+});

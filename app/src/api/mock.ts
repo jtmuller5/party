@@ -854,6 +854,19 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
         c.claude_url = '';
         return {chat: c, imported: 0};
       }
+      // Rewind and fork: a new chat with the messages up to the cut (the demo has no session).
+      if (parts[2] === 'rewind' || parts[2] === 'fork') {
+        const picked = d.messages.find(x => x.id === body.message_id && x.chat_id === c.id) ?? notFound();
+        if (c.busy) throw new MockError(`Stop the running turn before you ${parts[2]}.`, 409);
+        const mine = d.messages.filter(x => x.chat_id === c.id).sort((a, b) => a.id - b.id);
+        const cut = picked.role === 'user' ? picked : mine.find(x => x.id > picked.id && x.role === 'user');
+        const n: Chat = {...c, id: `c_${++d.ids.chat}`, title: parts[2] === 'fork' ? `${c.title} (fork)` : c.title, created_at: now, updated_at: now, archived: false};
+        d.chats.push(n);
+        for (const x of mine) if (!cut || x.id < cut.id) d.messages.push({...x, id: ++d.ids.message, chat_id: n.id});
+        if (parts[2] === 'rewind') c.archived = true;
+        recount(d);
+        return {chat: n, draft: picked.role === 'user' ? picked.text : null};
+      }
       if (parts[2] === 'stop') {
         c.busy = false;
         recount(d);

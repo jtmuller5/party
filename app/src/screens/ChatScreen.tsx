@@ -26,7 +26,9 @@ import {
   Wrench,
 } from 'lucide-react-native';
 
-import {answerText, Attachment, ChatEffort, ChatItem, ChatModel, ChatView, QuestionAnswers, QuestionCard} from 'chatkit';
+import {answerText, Attachment, ChatEffort, ChatItem, ChatMessage, ChatModel, ChatView, QuestionAnswers, QuestionCard} from 'chatkit';
+
+import {useNav} from '../nav';
 
 import {api, errorText, uploadSource} from '../api/client';
 import type {Chat, Message, Step} from '../api/types';
@@ -51,12 +53,20 @@ export default function ChatScreen({
   projectId,
   projectName,
   title,
+  initialDraft,
+  onChatChanged,
 }: {
   chatId?: string;
   projectId: string;
   projectName?: string;
   title?: string;
+  /** Words in the box when it opens: your message, after a fork cut before it. */
+  initialDraft?: string;
+  /** A rewind moved the conversation to a new chat. Given, the parent shows that chat
+   * (with [draft] in its box); otherwise this screen switches to it in place. */
+  onChatChanged?: (chat: Chat, draft?: string) => void;
 }) {
+  const nav = useNav();
   const t = useTheme();
   const [id, setId] = useState<string | undefined>(chatId);
   const [chat, setChat] = useState<Chat | null>(null);
@@ -111,13 +121,18 @@ export default function ChatScreen({
     return [...byId.values()].sort((a, b) => a.id - b.id);
   };
 
+  // Each chat this screen shows has its number: a load still on its way for a chat it
+  // has left (after a rewind) changes nothing and polls no more.
+  const showing = useRef(0);
   const load = useCallback(
     async (full = false) => {
       if (timer.current) clearTimeout(timer.current);
       if (!id) return;
+      const mine = showing.current;
       let busy = false;
       try {
         const d = await api.chat(id, full ? undefined : lastId.current || undefined);
+        if (mine !== showing.current) return;
         setChat(d.chat);
         busy = d.chat.busy;
         if (full) {
@@ -133,6 +148,7 @@ export default function ChatScreen({
         setError(null);
         setLoaded(true);
       } catch (e) {
+        if (mine !== showing.current) return;
         setError(errorText(e));
       }
       timer.current = setTimeout(() => load(false), busy ? 2000 : 10000);
@@ -231,6 +247,40 @@ export default function ChatScreen({
     }
   };
 
+  /**
+   * REWIND AND FORK (2026-12-20), from the long-press menu. The server makes a new chat
+   * with the conversation up to the message, and a Claude Code session cut at the same
+   * place (branch.py). A rewind carries on in that chat here, the old one archived; a
+   * fork opens it over this one, so Back comes back here.
+   */
+  const branchable = !!id && !!chat && (chat.source ?? 'user') === 'user' && !chat.loop_id;
+  const rewind = async (m: ChatMessage) => {
+    const r = await api.rewind(id!, Number(m.id));
+    refresh();
+    toast('Rewound. The chat before it is archived.');
+    if (onChatChanged) {
+      onChatChanged(r.chat, r.draft ?? undefined);
+      return {draft: undefined};
+    }
+    showing.current++;
+    if (timer.current) clearTimeout(timer.current);
+    lastId.current = 0;
+    setAnswering({});
+    setError(null);
+    setChat(r.chat);
+    setId(r.chat.id);
+    return r.draft != null ? {draft: r.draft} : undefined;
+  };
+  const fork = async (m: ChatMessage) => {
+    const r = await api.fork(id!, Number(m.id));
+    refresh();
+    nav.push(`chat-${r.chat.id}`, () => (
+      <ChatScreen chatId={r.chat.id} projectId={r.chat.project_id} projectName={projectName} title={r.chat.title} initialDraft={r.draft ?? undefined} />
+    ));
+    // The words go in the new chat's box, not this one's.
+    return {draft: undefined};
+  };
+
   const stop = async () => {
     if (!id) return;
     try {
@@ -314,6 +364,10 @@ export default function ChatScreen({
           efforts={EFFORTS}
           effort={effort}
           onEffort={pickEffort}
+          onRewind={branchable ? rewind : undefined}
+          onFork={branchable ? fork : undefined}
+          canBranch={m => /^\d+$/.test(m.id)}
+          initialDraft={initialDraft}
           notice={
             error ??
             (chat?.claude_open

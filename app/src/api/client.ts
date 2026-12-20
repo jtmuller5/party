@@ -269,6 +269,9 @@ export const api = {
   send: (id: string, text: string, attachments: string[] = [], answer?: {answer_to: number; answers: QuestionAnswers}) =>
     call<Message>('POST', `/chats/${enc(id)}/messages`, {text, ...(attachments.length ? {attachments} : {}), ...answer}),
   stop: (id: string) => call<Chat>('POST', `/chats/${enc(id)}/stop`),
+  /** A new chat with the conversation up to a message; a rewind archives this one (branch.py). */
+  rewind: (id: string, messageId: number) => call<{chat: Chat; draft: string | null}>('POST', `/chats/${enc(id)}/rewind`, {message_id: messageId}),
+  fork: (id: string, messageId: number) => call<{chat: Chat; draft: string | null}>('POST', `/chats/${enc(id)}/fork`, {message_id: messageId}),
   /** Resume the chat as a live Remote Control session, for the Claude app. */
   openInClaude: (id: string) => call<{chat: Chat; url: string; already: boolean}>('POST', `/chats/${enc(id)}/open-in-claude`),
   /** End that session and take in what was said there. */

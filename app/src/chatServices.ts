@@ -1,6 +1,7 @@
 import {DeviceEventEmitter, findNodeHandle, NativeModules, Platform, Share} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import type {Attachment, ChatServices} from 'chatkit';
+import {micListen} from 'chatkit-mic';
 
 import {toast} from './components/Toast';
 import {pickFiles, type Picked} from './files';
@@ -59,3 +60,17 @@ export const CHAT_SERVICES: ChatServices = {
   pickFiles: picker(false),
   receiveContent,
 };
+
+/**
+ * The chat's services with the mic in the text box (2026-12-20), when the server names a
+ * transcriber (`dictation` in its config) and the phone has a microphone (Android). One
+ * object per address, so the chat is not drawn again on every settings read.
+ */
+const withMic = new Map<string, ChatServices>();
+export function chatServices(dictationUrl?: string): ChatServices {
+  const listen = dictationUrl ? micListen(dictationUrl) : undefined;
+  if (!listen || !dictationUrl) return CHAT_SERVICES;
+  let s = withMic.get(dictationUrl);
+  if (!s) withMic.set(dictationUrl, (s = {...CHAT_SERVICES, listen}));
+  return s;
+}
