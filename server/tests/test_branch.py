@@ -217,3 +217,23 @@ def test_questions_answered_after_the_cut_are_open_again(client, env, project):
     out = client.post(f"/chats/{got['chat']['id']}/fork", json={"message_id": three["id"]}).json()
     copy = client.get(f"/chats/{out['chat']['id']}").json()["messages"]
     assert copy[1]["answers"] == {"Which?": "A"}
+
+
+def test_a_failed_message_is_not_matched_to_a_later_one_with_the_same_words(tmp_path):
+    import pytest
+    from fastapi import HTTPException
+    from party_server.branch import cut_session
+
+    def rec(i, t):
+        stamp = datetime.fromtimestamp(t, timezone.utc).isoformat().replace("+00:00", "Z")
+        return {"type": "user", "uuid": f"u{i}", "parentUuid": f"u{i - 1}" if i else None,
+                "timestamp": stamp, "message": {"content": "yes"}}
+    src = tmp_path / "s.jsonl"
+    # "yes" saved at t=1000, a "yes" at t=2000 that failed, "yes" saved at t=3000.
+    src.write_text(json.dumps(rec(0, 1000)) + "\n" + json.dumps(rec(1, 3000)) + "\n")
+    with pytest.raises(HTTPException) as e:
+        cut_session(src, tmp_path / "d.jsonl", {"text": "yes", "later": 1, "at": 2000, "next_at": 3000})
+    assert e.value.status_code == 409
+    # The one saved at t=3000 is found by its time, and the copy keeps the first.
+    assert cut_session(src, tmp_path / "e.jsonl", {"text": "yes", "later": 0, "at": 3000, "next_at": None})
+    assert [json.loads(x)["uuid"] for x in (tmp_path / "e.jsonl").read_text().splitlines()] == ["u0"]

@@ -131,10 +131,13 @@ def cut_session(source: Path, destination: Path, before: Optional[dict]) -> bool
                 if (t := _typed(r)) is not None and _same_words(t, words)]
         at = same[len(same) - 1 - before["later"]] if len(same) > before["later"] else None
         sent = before.get("at")
-        if sent and (at is None or _stamp(records[at]) < sent - 2):
+        if sent and (at is None or 0 < _stamp(records[at]) < sent - 2):
             # Counting landed nowhere, or on a message older than this one: Claude Code
-            # writes a message down when its turn begins, at or after Party queued it.
-            after = [i for i in same if _stamp(records[i]) >= sent - 2]
+            # writes a message down when its turn begins, at or after Party queued it, and
+            # within the hour (a queued message waits for the turn before it).
+            # A record from when your next message with these words was sent is that one's.
+            until = min(sent + 3600, before.get("next_at") or float("inf"))
+            after = [i for i in same if sent - 2 <= _stamp(records[i]) < until - 2]
             at = after[0] if after else None
         if at is None:
             raise HTTPException(409, "This message is not in the chat's Claude Code session"
@@ -187,7 +190,13 @@ def branch(app: Party, chat_id: str, message_id: int, fork: bool) -> dict:
     from .projects import get_settings
 
     doing = "fork" if fork else "rewind"
-    # A chat whose Claude app session died comes back first, so the check below is current.
+    with app.conn() as conn:
+        chat = conn.execute("SELECT source, loop_id, loop_session FROM chats WHERE id = ?", (chat_id,)).fetchone()
+        if not chat:
+            raise HTTPException(404, "no such chat")
+        if chat["source"] != "user" or chat["loop_id"] or chat["loop_session"]:
+            raise HTTPException(400, f"Only your own chats can {doing}, not a loop's.")
+    # A chat whose Claude app session died comes back first, so the checks below are current.
     handoff.heal(app, chat_id, force=True)
     with app.conn() as conn:
         chat = conn.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
@@ -224,10 +233,11 @@ def branch(app: Party, chat_id: str, message_id: int, fork: bool) -> dict:
             before = None
         else:
             with app.conn() as conn:
-                later = sum(1 for m in conn.execute(
-                    "SELECT text FROM messages WHERE chat_id = ? AND role = 'user' AND id > ?",
-                    (chat_id, cut["id"])) if m["text"].strip() == cut["text"].strip())
-            before = {"text": cut["text"], "later": later, "at": cut["created_at"]}
+                again = [m["created_at"] for m in conn.execute(
+                    "SELECT text, created_at FROM messages WHERE chat_id = ? AND role = 'user' AND id > ?"
+                    " ORDER BY id", (chat_id, cut["id"])) if m["text"].strip() == cut["text"].strip()]
+            before = {"text": cut["text"], "later": len(again), "at": cut["created_at"],
+                      "next_at": again[0] if again else None}
         written = source.with_name(new_session + ".jsonl")
         try:
             if cut_session(source, written, before):
