@@ -1,4 +1,4 @@
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -114,16 +114,26 @@ export default function ChatScreen({
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastId = useRef(0);
 
+  /** [old] with [add] in it. Unchanged when [add] brings nothing new, so a quiet poll
+   * re-renders nothing; newer ids are appended, without sorting everything again. */
   const merge = <T extends {id: number}>(old: T[], add: T[]) => {
-    if (!add.length) return old;
     const byId = new Map(old.map(x => [x.id, x]));
-    for (const x of add) byId.set(x.id, x);
+    const changed = add.filter(x => {
+      const was = byId.get(x.id);
+      return !was || JSON.stringify(was) !== JSON.stringify(x);
+    });
+    if (!changed.length) return old;
+    const last = old.length ? old[old.length - 1].id : -Infinity;
+    if (changed.every((x, i) => !byId.has(x.id) && x.id > (i ? changed[i - 1].id : last))) return [...old, ...changed];
+    for (const x of changed) byId.set(x.id, x);
     return [...byId.values()].sort((a, b) => a.id - b.id);
   };
 
   // Each chat this screen shows has its number: a load still on its way for a chat it
   // has left (after a rewind) changes nothing and polls no more.
   const showing = useRef(0);
+  // The chat as last polled, to tell a quiet poll from a change.
+  const chatJson = useRef('');
   const load = useCallback(
     async (full = false) => {
       if (timer.current) clearTimeout(timer.current);
@@ -133,7 +143,12 @@ export default function ChatScreen({
       try {
         const d = await api.chat(id, full ? undefined : lastId.current || undefined);
         if (mine !== showing.current) return;
-        setChat(d.chat);
+        // The same chat as before keeps its object: nothing re-renders for a quiet poll.
+        const json = JSON.stringify(d.chat);
+        if (json !== chatJson.current) {
+          chatJson.current = json;
+          setChat({...d.chat});
+        }
         busy = d.chat.busy;
         if (full) {
           // Opening it marks a failed turn seen: the project's red dot goes now, not at the next poll.
@@ -265,6 +280,7 @@ export default function ChatScreen({
     showing.current++;
     if (timer.current) clearTimeout(timer.current);
     lastId.current = 0;
+    chatJson.current = '';
     setAnswering({});
     setError(null);
     // The old chat's messages go now, so none of them shows under the new chat's id.
@@ -299,33 +315,41 @@ export default function ChatScreen({
    * group, and steps after the last message while a turn runs are the live group, which
    * the chat shows as its working line.
    */
-  const items: ChatItem[] = [];
-  const msgs = [...messages].sort((a, b) => a.created_at - b.created_at || a.id - b.id);
-  let si = 0;
-  for (const m of msgs) {
-    const group: Step[] = [];
-    while (si < steps.length && steps[si].created_at < m.created_at) group.push(steps[si++]);
-    if (group.length) items.push({kind: 'custom', key: `g-${group[0].id}`, render: () => <StepGroup steps={group} live={false} />});
-    const got = m.attachments ?? [];
-    const images = got.filter(a => a.kind === 'image').flatMap(a => uploadSource(a.id) ?? []);
-    const files = got.filter(a => a.kind !== 'image' || !uploadSource(a.id)).map(a => ({name: a.name}));
-    if (m.text.trim() || got.length || !m.questions)
-      items.push({
-        kind: 'message',
-        message: {id: String(m.id), role: m.role === 'user' ? 'user' : 'assistant', text: m.text, ...(images.length ? {images} : {}), ...(files.length ? {files} : {})},
-      });
-    if (m.questions?.length) {
-      const asked = m;
-      const done = asked.answers ?? answering[asked.id];
-      items.push({
-        kind: 'custom',
-        key: `q-${asked.id}`,
-        render: () => <QuestionCard questions={asked.questions!} answered={done} onAnswer={a => answer(asked, a)} />,
-      });
+  // The newest answer() for the question cards, so the list below need not change with it.
+  const answerNow = useRef(answer);
+  answerNow.current = answer;
+  const busyNow = !!chat?.busy;
+  const {items, rest} = useMemo(() => {
+    const items: ChatItem[] = [];
+    const msgs = [...messages].sort((a, b) => a.created_at - b.created_at || a.id - b.id);
+    let si = 0;
+    for (const m of msgs) {
+      const group: Step[] = [];
+      while (si < steps.length && steps[si].created_at < m.created_at) group.push(steps[si++]);
+      if (group.length) items.push({kind: 'custom', key: `g-${group[0].id}`, render: () => <StepGroup steps={group} live={false} />});
+      const got = m.attachments ?? [];
+      const images = got.filter(a => a.kind === 'image').flatMap(a => uploadSource(a.id) ?? []);
+      const files = got.filter(a => a.kind !== 'image' || !uploadSource(a.id)).map(a => ({name: a.name}));
+      if (m.text.trim() || got.length || !m.questions)
+        items.push({
+          kind: 'message',
+          message: {id: String(m.id), role: m.role === 'user' ? 'user' : 'assistant', text: m.text, ...(images.length ? {images} : {}), ...(files.length ? {files} : {})},
+        });
+      if (m.questions?.length) {
+        const asked = m;
+        const done = asked.answers ?? answering[asked.id];
+        items.push({
+          kind: 'custom',
+          key: `q-${asked.id}`,
+          render: () => <QuestionCard questions={asked.questions!} answered={done} onAnswer={a => answerNow.current(asked, a)} />,
+        });
+      }
     }
-  }
-  const rest = steps.slice(si);
-  if (rest.length && !chat?.busy) items.push({kind: 'custom', key: `g-${rest[0].id}`, render: () => <StepGroup steps={rest} live={false} />});
+    const rest = steps.slice(si);
+    if (rest.length && !busyNow) items.push({kind: 'custom', key: `g-${rest[0].id}`, render: () => <StepGroup steps={rest} live={false} />});
+    return {items, rest};
+  }, [messages, steps, answering, busyNow]);
+  const working = useMemo(() => <StepGroup steps={rest} live />, [rest]);
 
   // Every model the server has: Claude Code's own, the gateway's, and any added here.
   // '' follows the setting.
@@ -358,7 +382,7 @@ export default function ChatScreen({
         <ChatView
           items={items}
           busy={!!chat?.busy}
-          working={<StepGroup steps={rest} live />}
+          working={working}
           onSend={send}
           onStop={stop}
           models={models}
