@@ -15,7 +15,7 @@
     "@react-native-clipboard/clipboard": "^1.17.2",
     "@react-native-documents/picker": "^12.1.0",
     "@react-native/new-app-screen": "0.83.10",
-    "chatkit": "file:vendor/chatkit-0.10.0.tgz",
+    "chatkit": "file:vendor/chatkit-0.10.1.tgz",
     "chatkit-mic": "file:vendor/chatkit-mic-1.0.0.tgz",
     "lucide-react-native": "^1.77.0",
     "react": "19.2.0",

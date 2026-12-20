@@ -444,7 +444,13 @@ function StepLine({step}: {step: Step}) {
  * A turn's steps as one block: how many, and the newest; a tap shows them all. Live, it
  * spins and the newest step changes as the turn goes.
  */
-function StepGroup({steps, live}: {steps: Step[]; live: boolean}) {
+// Drawn again only when its steps change: the page polls every 2 s and hands over new
+// arrays each time (2026-12-20).
+const StepGroup = React.memo(StepGroupRow, (a, b) =>
+  a.live === b.live && a.steps.length === b.steps.length && a.steps.every((s, i) => s === b.steps[i] || (s.id === b.steps[i].id && s.summary === b.steps[i].summary)),
+);
+
+function StepGroupRow({steps, live}: {steps: Step[]; live: boolean}) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const tools = steps.filter(s => s.kind === 'tool').length;
