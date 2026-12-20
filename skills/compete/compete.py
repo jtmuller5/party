@@ -346,7 +346,7 @@ def judged_waiting(project, label):
         f.unlink(missing_ok=True)
 
 
-def run_harness(cmd, cwd, lock=True, label=""):
+def run_harness(cmd, cwd, lock=True, label="", timeout_min=30):
     """Run the harness one at a time across every competition on this machine (a browser per
     entry at once ran the machine out of memory), and once more if it crashed rather than failed.
 
@@ -355,7 +355,9 @@ def run_harness(cmd, cwd, lock=True, label=""):
     from a competitor's self-check without guessing from the output folder.
 
     `lock=False` (yaml `harness_lock: false`) skips the machine-wide lock, for a harness that is
-    light on this machine and serialises its own scarce resource (a console, a device)."""
+    light on this machine and serialises its own scarce resource (a console, a device).
+    `timeout_min` (yaml `harness_timeout_min`, default 30) is the wall clock of one harness run; a
+    harness that queues for its own device counts that wait in it."""
     import fcntl
     HARNESS_LOCK.parent.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, COMPETE_RUN="judged")
@@ -364,7 +366,7 @@ def run_harness(cmd, cwd, lock=True, label=""):
             with judged_waiting(cwd, label):
                 fcntl.flock(fh, fcntl.LOCK_EX)
         for attempt in range(2):
-            h = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=1800, env=env)
+            h = subprocess.run(cmd, shell=True, cwd=cwd, capture_output=True, text=True, timeout=int(timeout_min * 60), env=env)
             if h.returncode == 0 or not any(x in h.stdout + h.stderr for x in CRASH_SIGNS):
                 return h
             time.sleep(20)
@@ -1127,7 +1129,8 @@ def measure_entry(c, s, rnd, i, who, out, wt, sha):
         return dict(entry, harness_ok=True, reused=src["label"])
     wait_for_memory(c, rnd, label, "its harness",
                     s.get("min_free_gb"))
-    h = run_harness(cmd, c.project, lock=s.get("harness_lock", True), label=label)
+    h = run_harness(cmd, c.project, lock=s.get("harness_lock", True), label=label,
+                    timeout_min=float(s.get("harness_timeout_min") or 30))
     (out / "harness.log").write_text(f"$ {cmd}\nexit {h.returncode}\n{h.stdout}\n{h.stderr}")
     c.event(rnd, "harness", label, f"exit {h.returncode}")
     if h.returncode == 0:
