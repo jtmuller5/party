@@ -69,7 +69,15 @@ export default function ChatScreen({
   const nav = useNav();
   const t = useTheme();
   const [id, setId] = useState<string | undefined>(chatId);
-  const [chat, setChat] = useState<Chat | null>(null);
+  const [chat, setPolledChat] = useState<Chat | null>(null);
+  // The chat as last polled, to tell a quiet poll from a change. Any change made here
+  // forgets it, so the next poll always shows what the server has (a refused change
+  // does not stay on screen).
+  const chatJson = useRef('');
+  const setChat: typeof setPolledChat = v => {
+    chatJson.current = '';
+    setPolledChat(v);
+  };
   const [messages, setMessages] = useState<Message[]>([]);
   const [steps, setSteps] = useState<Step[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -132,8 +140,6 @@ export default function ChatScreen({
   // Each chat this screen shows has its number: a load still on its way for a chat it
   // has left (after a rewind) changes nothing and polls no more.
   const showing = useRef(0);
-  // The chat as last polled, to tell a quiet poll from a change.
-  const chatJson = useRef('');
   const load = useCallback(
     async (full = false) => {
       if (timer.current) clearTimeout(timer.current);
@@ -147,7 +153,7 @@ export default function ChatScreen({
         const json = JSON.stringify(d.chat);
         if (json !== chatJson.current) {
           chatJson.current = json;
-          setChat({...d.chat});
+          setPolledChat({...d.chat});
         }
         busy = d.chat.busy;
         if (full) {
