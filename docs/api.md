@@ -588,7 +588,9 @@ max 4 KB.
 
 ## Settings
 
-- `GET /settings` → `{"default_project": "", "chat_model": ""}`
+- `GET /settings` → `{"default_project": "", "chat_model": "", "dictation_url": ""}`.
+  `dictation_url` is the realtime transcriber the app streams the microphone to
+  (`dictation` in `server.toml`); '' hides the mic.
 - `PATCH /settings` `{default_project?, chat_model?}` → the same. `chat_model` is '' for
   Claude Code's default, a model's id (below), or any other string, passed to
   `claude --model` as it is. 400 for a model id that does not exist.
@@ -700,6 +702,13 @@ The file is kept beside the server's database, and the turn's prompt ends with i
 so Claude Code opens it with its own Read tool. An upload no message names is removed a
 day later; a chat's uploads go when the chat is deleted.
 - `DELETE /chats/{id}` → 204
+- `POST /chats/{id}/rewind` and `POST /chats/{id}/fork` `{message_id}` → `{"chat": Chat,
+  "draft": str|null}`. Both make a new chat with the conversation up to the cut, and a
+  copy of the Claude Code session cut at the same place (new session id). The cut is
+  just before one of your messages (its words come back as `draft`, for the box) or just
+  after a reply. A rewind archives the old chat; a fork leaves it. 409 while a turn runs,
+  while the chat is open in the Claude app, or when the message is not in the session;
+  400 for a loop's chat or a harness other than Claude Code.
 
 ## Agents
 
