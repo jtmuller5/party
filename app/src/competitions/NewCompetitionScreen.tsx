@@ -11,6 +11,7 @@ import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import CompetitionScreen, {useLast} from './CompetitionScreen';
+import DescribeCompetitionScreen, {CompetitionBase} from './DescribeCompetitionScreen';
 
 /** At most this many competitors (the roster's own limit). */
 const MAX = 12;
@@ -25,10 +26,11 @@ const FALLBACK: CompetitionOptions = {
 };
 
 /**
- * A NEW COMPETITION (2026-12-06: "I don't see a way to create a new competition"): what to
- * build and how to judge it in your own words, 2 to 4 competitors, a judge, and how long it
- * runs. Create scaffolds it and starts a chat that finishes the setup (a full brief, a
- * weighted rubric, a harness); the board shows that chat until it is ready to start.
+ * A NEW COMPETITION, PAGE 1 (2026-12-06; split in two 2026-12-20): the format, the
+ * competitors, the judge and how long it runs. For a standard competition Next opens page 2
+ * (DescribeCompetitionScreen), a chat that drafts the title, what to build and how to judge;
+ * its Create scaffolds the competition and starts the setup chat (brief, rubric, harness).
+ * A bracket or arena needs no brief (the game is the task), so it is created from here.
  */
 export default function NewCompetitionScreen({projectId, onCreated}: {projectId: string; onCreated?: () => void}) {
   const t = useTheme();
@@ -37,8 +39,6 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   const [opts, setOpts] = useState<CompetitionOptions | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
-  const [build, setBuild] = useState('');
-  const [judgeBy, setJudgeBy] = useState('');
   const [roster, setRoster] = useState<ModelChoice[]>([]);
   const [judge, setJudge] = useState('fable');
   const [rounds, setRounds] = useState('3');
@@ -88,6 +88,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
   const arena = format === 'arena';
   // Both bot formats: a game instead of a brief, no judge.
   const bracket = format === 'bracket' || arena;
+  // A bracket or an arena: created from here (a standard competition goes on to page 2).
   const create = async () => {
     setBusy(true);
     try {
@@ -105,7 +106,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
         games_per_round: parseInt(perRound, 10) || 4,
         review_minutes: parseInt(review, 10) || 30,
         auto_start: autoStart,
-      } : bracket ? {
+      } : {
         title: title.trim(),
         build: '',
         judge_by: '',
@@ -119,21 +120,6 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
         best_of: parseInt(bestOf, 10) || 3,
         review_minutes: parseInt(review, 10) || 30,
         auto_start: autoStart,
-      } : {
-        title: title.trim(),
-        build: build.trim(),
-        judge_by: judgeBy.trim(),
-        competitors: roster.map(c => ({kind: c.kind, model: c.model})),
-        judge,
-        rounds: parseInt(rounds, 10) || 3,
-        target: parseFloat(target) || 9,
-        minutes: parseInt(minutes, 10) || 60,
-        best_ball: bestBall,
-        // A person judges a whole round at once: rolling rounds do not apply.
-        rolling: judge === 'human' ? false : rolling,
-        research,
-        ...(research && shownResearcher ? {research_model: shownResearcher.model, research_kind: shownResearcher.kind} : {}),
-        auto_start: autoStart,
       });
       onCreated?.();
       nav.pop();
@@ -144,6 +130,39 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
       setBusy(false);
     }
   };
+
+  const standardBase = (): CompetitionBase => ({
+    competitors: roster.map(c => ({kind: c.kind, model: c.model})),
+    judge,
+    rounds: parseInt(rounds, 10) || 3,
+    target: parseFloat(target) || 9,
+    minutes: parseInt(minutes, 10) || 60,
+    best_ball: bestBall,
+    // A person judges a whole round at once: rolling rounds do not apply.
+    rolling: judge === 'human' ? false : rolling,
+    research,
+    ...(research && shownResearcher ? {research_model: shownResearcher.model, research_kind: shownResearcher.kind} : {}),
+    auto_start: autoStart,
+  });
+  // Page 2: the conversation that drafts the title, what to build and how to judge.
+  const next = () =>
+    nav.push('describe-competition', () => (
+      <DescribeCompetitionScreen
+        projectId={projectId}
+        base={standardBase()}
+        settings={{
+          competitors: roster.map((c, i) => `P${i + 1} ${c.label}`),
+          judge: judgeName,
+          rounds: parseInt(rounds, 10) || 3,
+          'minutes a round': parseInt(minutes, 10) || 60,
+          'target score': parseFloat(target) || 9,
+          'best ball': bestBall ? 'on' : undefined,
+          'rolling rounds': judge !== 'human' && rolling ? 'on' : undefined,
+          'research first': research ? `on (${researcherName})` : undefined,
+        }}
+        onCreated={onCreated}
+      />
+    ));
 
   const field = {
     color: t.text,
@@ -160,7 +179,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
     </View>
   );
   const most = arena ? Math.min(MAX, game?.max_players ?? 8) : MAX;
-  const ready = !!title.trim() && roster.length >= (arena ? 3 : 2) && roster.length <= most && (bracket ? !!game : !!build.trim());
+  const ready = roster.length >= (arena ? 3 : 2) && roster.length <= most && (bracket ? !!title.trim() && !!game : true);
   const games = opts?.games ?? [];
   const ffaGames = games.filter(g => (g.max_players ?? 2) > 2);
   const judgeName = opts?.judges.find(j => j.model === judge)?.label ?? judge;
@@ -171,14 +190,18 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
         title="New competition"
-        actions={<HeaderAction label={busy ? 'Creating…' : 'Create'} disabled={!ready || busy} onPress={create} />}
+        actions={
+          bracket ? (
+            <HeaderAction label={busy ? 'Creating…' : 'Create'} disabled={!ready || busy} onPress={create} />
+          ) : (
+            <HeaderAction label="Next" disabled={!ready || !opts} onPress={next} />
+          )
+        }
       />
       {!opts ? (
         error ? <ErrorNote text={error} /> : <Loading />
       ) : (
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 16, paddingTop: 0, paddingBottom: insets.bottom + 96}}>
-          {label('Title')}
-          <TextInput accessibilityLabel="Title" value={title} onChangeText={setTitle} placeholder="Most accurate human model" placeholderTextColor={t.faint} style={field} />
 
           {label('Format')}
           <Pressable
@@ -194,6 +217,8 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
 
           {bracket && (
             <>
+              {label('Title')}
+              <TextInput accessibilityLabel="Title" value={title} onChangeText={setTitle} placeholder="Tank duel" placeholderTextColor={t.faint} style={field} />
               {label('Game', 'A folder in games/ with its engine, rules and baseline bots.')}
               <Pressable
                 accessibilityRole="button"
@@ -208,29 +233,6 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
             </>
           )}
 
-          {!bracket && (<>
-          {label('What to build', 'The task, in your words. The setup chat turns it into the full brief.')}
-          <TextInput
-            accessibilityLabel="What to build"
-            value={build}
-            onChangeText={setBuild}
-            multiline
-            placeholder="The body the exercise viewer draws from its joints: accurate and readable"
-            placeholderTextColor={t.faint}
-            style={[field, {minHeight: 96, textAlignVertical: 'top'}]}
-          />
-
-          {label('How to judge it', 'What good looks like. It becomes the weighted rubric.')}
-          <TextInput
-            accessibilityLabel="How to judge it"
-            value={judgeBy}
-            onChangeText={setJudgeBy}
-            multiline
-            placeholder="Smoothness, movement accuracy, muscle highlighting"
-            placeholderTextColor={t.faint}
-            style={[field, {minHeight: 80, textAlignVertical: 'top'}]}
-          />
-          </>)}
 
           {label(
             'Competitors',
@@ -405,7 +407,7 @@ export default function NewCompetitionScreen({projectId, onCreated}: {projectId:
             <Switch accessibilityLabel="Start automatically when setup is done" value={autoStart} onValueChange={setAutoStart} />
           </View>
           <Text style={{color: t.faint, fontSize: 12, marginTop: 14}}>
-            Create starts a chat in this project that writes the full brief, the rubric and a harness. Start the competition once it says ready.
+            Next: describe what they compete on in a chat. The title, the task and how to judge it are drafted from it.
           </Text>
           </>)}
         </ScrollView>

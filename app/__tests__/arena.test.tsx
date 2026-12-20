@@ -153,11 +153,11 @@ test('wide: the standings and the chart side by side', async () => {
 test('create an arena: format, a game with a free-for-all, rounds and games per round', async () => {
   jest.spyOn(Dimensions, 'get').mockReturnValue({width: 340, height: 760, scale: 2.625, fontScale: 1.3});
   const r = await mount(<NewCompetitionScreen projectId="p1" />);
+  await press(r, 'Format: Standard');
+  await press(r, 'Arena');
   await ReactTestRenderer.act(async () => {
     r.root.findAll(n => n.props.accessibilityLabel === 'Title' && n.props.onChangeText)[0].props.onChangeText('Tank brawl');
   });
-  await press(r, 'Format: Standard');
-  await press(r, 'Arena');
   expect(texts(r)).toContain('Tanks');
   expect(texts(r)).not.toContain('What to build');
   // three competitors at least: the form starts with two

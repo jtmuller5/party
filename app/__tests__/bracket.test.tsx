@@ -148,11 +148,11 @@ test('wide: the levels side by side, and a highlight plays its recording', async
 
 test('create a bracket: format, game, best of and the two time limits', async () => {
   const r = await mount(<NewCompetitionScreen projectId="p1" />);
+  await press(r, 'Format: Standard');
+  await press(r, 'Bracket');
   await ReactTestRenderer.act(async () => {
     r.root.findAll(n => n.props.accessibilityLabel === 'Title' && n.props.onChangeText)[0].props.onChangeText('Tank duel');
   });
-  await press(r, 'Format: Standard');
-  await press(r, 'Bracket');
   expect(texts(r)).toContain('Tanks');
   expect(texts(r)).not.toContain('What to build');
   await ReactTestRenderer.act(async () => {

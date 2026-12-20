@@ -144,6 +144,8 @@ beforeEach(async () => {
       : path === '/projects/p1/competitions/fig/ship-winner' ? {chat_id: 'c42', branch: 'compete/x/p1', label: 'P1', competition: shipAnswer ?? undefined}
       : path === '/chats/c42' ? {chat: {id: 'c42', project_id: 'p1', title: 'Ship P1', busy: true, archived: false, created_at: 0, updated_at: 0, last_text: '', error: ''}, messages: [], steps: []}
       : path === '/projects/p1/competitions-options' ? options
+      : path === '/projects/p1/competitions/draft' ? {reply: 'Drafted it. Create it or keep refining.', model: 'claude:sonnet',
+          draft: {title: 'Human model', build: 'The body the viewer draws.', judge_by: 'smoothness, accuracy', ready: true}}
       : path === '/projects/p1/competitions' && method === 'POST' ? {slug: 'new-one', setup_chat: 'c9'}
       : path === '/projects/p1/competitions/fig/start' ? {started: true, pid: 5}
       : path === '/projects/p1/competitions/fig/stop' ? {stopping: true}
@@ -179,6 +181,13 @@ const press = async (r: R, label: string) => {
   await ReactTestRenderer.act(async () => all[all.length - 1].props.onPress());
   await flush();
 };
+/** Send a message in the chat on screen (the new competition's page 2). */
+const say = async (r: R, text: string) => {
+  const chat = r.root.findAll(n => typeof n.props.onSend === 'function' && Array.isArray(n.props.items));
+  await ReactTestRenderer.act(async () => { await chat[chat.length - 1].props.onSend({text, attachments: []}); });
+  await flush();
+};
+
 const mount = async (el: React.ReactElement) => {
   let r!: R;
   await ReactTestRenderer.act(async () => {
@@ -513,9 +522,6 @@ test('a new competition: the form, its defaults, and what Create sends', async (
     const f = r.root.findAll(n => n.props.accessibilityLabel === label && typeof n.props.onChangeText === 'function');
     await ReactTestRenderer.act(async () => f[f.length - 1].props.onChangeText(v));
   };
-  await type('Title', 'Human model');
-  await type('What to build', 'The body the viewer draws.');
-  await type('How to judge it', 'smoothness, accuracy');
   await press(r, 'Add a competitor');
   await press(r, 'Competitor P3: Claude sonnet');
   await press(r, 'Claude haiku');
@@ -524,6 +530,15 @@ test('a new competition: the form, its defaults, and what Create sends', async (
   await ReactTestRenderer.act(async () => sw[sw.length - 1].props.onValueChange(true));
   await press(r, 'Researcher: Claude opus');
   await press(r, 'A local model with a rather long label');
+  // Page 2: a chat drafts the title, what to build and how to judge.
+  await press(r, 'Next');
+  expect(texts(r)).toContain('Describe it');
+  await say(r, 'A competition for the body the viewer draws');
+  const asked = posts.find(p => p.path === '/projects/p1/competitions/draft');
+  expect(asked?.body.messages).toEqual([{role: 'user', text: 'A competition for the body the viewer draws'}]);
+  expect(asked?.body.settings.judge).toBe('Claude fable');
+  expect(texts(r)).toContain('Drafted it. Create it or keep refining.');
+  expect(texts(r)).toContain('Human model');                     // the draft's title, as the subtitle
   await press(r, 'Create');
   const sent = posts.find(p => p.path === '/projects/p1/competitions');
   expect(sent?.body).toEqual({
@@ -1188,8 +1203,6 @@ test('the picker groups models by provider; a Codex or Gemini competitor is sent
     const f = r.root.findAll(n => n.props.accessibilityLabel === label && typeof n.props.onChangeText === 'function');
     await ReactTestRenderer.act(async () => f[f.length - 1].props.onChangeText(v));
   };
-  await type('Title', 'Mixed');
-  await type('What to build', 'Something.');
   await press(r, 'Competitor P1: Claude opus');
   const s = texts(r);
   for (const g of ['|Claude|', '|Codex|', '|Gemini|', '|Local|']) expect(s).toContain(g);
@@ -1201,6 +1214,8 @@ test('the picker groups models by provider; a Codex or Gemini competitor is sent
   const sw = r.root.findAll(n => n.props.accessibilityLabel === 'Start automatically when setup is done' && typeof n.props.onValueChange === 'function');
   expect(sw[sw.length - 1].props.value).toBe(true);
   await ReactTestRenderer.act(async () => sw[sw.length - 1].props.onValueChange(false));
+  await press(r, 'Next');
+  await say(r, 'Something.');
   await press(r, 'Create');
   const sent = posts.filter(p => p.path === '/projects/p1/competitions').pop();
   expect(sent?.body.competitors.length).toBe(12);

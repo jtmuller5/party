@@ -273,6 +273,9 @@ export type NewCompetition = {
   games_per_round?: number;
 };
 
+/** The setup conversation's draft (POST …/competitions/draft): what Create sends. */
+export type CompetitionDraft = {title: string; build: string; judge_by: string; ready: boolean};
+
 export type JoinNote = {
   /** "joins next season (season 4)", "joins after round 2", "joins from round 5". */
   when: string;
@@ -648,6 +651,9 @@ export const competitionsApi = {
       `/projects/${enc(projectId)}/competitions/${enc(slug)}/feedback/${note.index}?ts=${enc(note.ts)}`,
     ),
   options: (projectId: string) => call<CompetitionOptions>('GET', `/projects/${enc(projectId)}/competitions-options`),
+  /** One turn of the setup conversation: the model's reply and the draft rewritten. */
+  draft: (projectId: string, body: {messages: {role: 'user' | 'assistant'; text: string}[]; draft: CompetitionDraft | null; settings: Record<string, unknown>}) =>
+    call<{reply: string; draft: CompetitionDraft; model: string}>('POST', `/projects/${enc(projectId)}/competitions/draft`, body),
   create: (projectId: string, body: NewCompetition) =>
     call<{slug: string; setup_chat: string | null}>('POST', `/projects/${enc(projectId)}/competitions`, body),
   start: (projectId: string, slug: string) => call<{started: boolean; pid: number; competition?: Competition}>('POST', `/projects/${enc(projectId)}/competitions/${enc(slug)}/start`),
