@@ -4,6 +4,7 @@ import {useEffect, useState} from 'react';
 import type {QuestionAnswers} from 'chatkit';
 
 import {mockDeliverFile, mockFetch} from './mock';
+import {widgetConnection} from '../widget';
 import type {
   Agent,
   Card,
@@ -46,6 +47,7 @@ export async function loadConnection(): Promise<Connection | null> {
   } catch {
     conn = null;
   }
+  widgetConnection(conn);
   listeners.forEach(l => l(conn));
   return conn;
 }
@@ -54,6 +56,7 @@ export async function saveConnection(c: Connection | null) {
   conn = c;
   if (c) await AsyncStorage.setItem(KEY, JSON.stringify(c));
   else await AsyncStorage.removeItem(KEY);
+  widgetConnection(c);
   listeners.forEach(l => l(c));
 }
 

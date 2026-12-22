@@ -1,7 +1,7 @@
 import React, {useState} from 'react';
 import {ActivityIndicator, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from '../safeArea';
-import {ChevronRight, Cpu, LogOut, RefreshCw, Star} from 'lucide-react-native';
+import {ChevronRight, Cpu, LayoutGrid, LogOut, RefreshCw, Star} from 'lucide-react-native';
 
 import {api, Connection, errorText, normaliseUrl, saveConnection, useConnection} from '../api/client';
 import {Sheet, SheetRow} from '../components/Sheet';
@@ -13,6 +13,7 @@ import ModelsScreen, {useChoices} from './ModelsScreen';
 import {patchLocalSettings, refresh, resetData, usePartyData} from '../store';
 import {useTheme} from '../theme';
 import {SheetHeading} from '../units/sheets';
+import {hasWidget, pinWidget} from '../widget';
 
 export const APP_VERSION = '0.1.0';
 
@@ -162,6 +163,18 @@ export default function SettingsScreen() {
           detail={`${d.settings.chat_model ? chatLabel(d.settings.chat_model) : 'Claude Code default'}. Every model on your plans and servers.`}
           onPress={() => nav.push('models', () => <ModelsScreen />)}
         />
+
+        {hasWidget() && (
+          <SheetRow
+            icon={LayoutGrid}
+            label="Add the home screen widget"
+            detail="Every project's icon. Tap one to send it a message."
+            disabled={!!conn?.demo}
+            onPress={async () => {
+              if (!(await pinWidget())) toast('Add it from your home screen: long-press, Widgets, Party');
+            }}
+          />
+        )}
 
         <SheetHeading text="About" />
         <Text style={{color: t.muted, paddingHorizontal: 16}}>

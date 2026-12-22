@@ -16,6 +16,7 @@ import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import com.facebook.react.uimanager.ViewManager
+import dev.party.app.widget.WidgetModule
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -167,7 +168,7 @@ class SelfUpdateModule(private val ctx: ReactApplicationContext) : ReactContextB
 
 class PartyPackage : ReactPackage {
     override fun createNativeModules(ctx: ReactApplicationContext): List<NativeModule> =
-        listOf(SelfUpdateModule(ctx), ReceiveContentModule(ctx))
+        listOf(SelfUpdateModule(ctx), ReceiveContentModule(ctx), WidgetModule(ctx))
 
     override fun createViewManagers(ctx: ReactApplicationContext): List<ViewManager<*, *>> =
         emptyList()

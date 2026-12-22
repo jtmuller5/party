@@ -10,6 +10,8 @@ jest.useFakeTimers();
 test('party:// links name a chat or a project', () => {
   expect(parseLink('party://chat/c_12ab?title=x')).toEqual({kind: 'chat', id: 'c_12ab'});
   expect(parseLink('party://project/p_party')).toEqual({kind: 'project', id: 'p_party'});
+  expect(parseLink('party://new/p_party?text=Fix%20this%3F%20%26%20that')).toEqual({kind: 'new', id: 'p_party', text: 'Fix this? & that'});
+  expect(parseLink('party://new/p_party?text=')).toEqual({kind: 'new', id: 'p_party'});
   expect(parseLink('https://example.com')).toBeNull();
   expect(parseLink(null)).toBeNull();
 });
@@ -29,5 +31,10 @@ test('a link opens the chat it names, and one Party was started from does too', 
   await ReactTestRenderer.act(async () => handler!({url: 'party://project/p_party'}));
   await settle();
   expect(texts(r)).toContain('Release settings');
+  const before = mockDb().chats.length;
+  await ReactTestRenderer.act(async () => handler!({url: 'party://new/p_party?text=Make%20it%20teal'}));
+  await settle();
+  expect(r.root.findAll(n => n.props.value === 'Make it teal' || n.props.defaultValue === 'Make it teal').length).toBeGreaterThan(0);
+  expect(mockDb().chats.length).toBe(before); // in the box, not sent
   await ReactTestRenderer.act(async () => r.unmount());
 });

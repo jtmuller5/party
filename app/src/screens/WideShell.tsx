@@ -36,7 +36,8 @@ type Dest = 'projects' | 'competitions' | 'chats' | 'settings';
 /** The chat the page pane shows: one that exists, or a new one in a project. */
 type Sel =
   | {kind: 'chat'; id: string; projectId: string; projectName: string; title: string; draft?: string}
-  | {kind: 'new'; projectId: string; projectName: string}
+  /** [at] tells one link's new chat from the next in the same project. */
+  | {kind: 'new'; projectId: string; projectName: string; draft?: string; at?: number}
   | {kind: 'loop'; id: string; name: string}
   | {kind: 'competition'; id: string; projectId: string; name: string}
   | {kind: 'model'; id: string; model: ModelStats; all: ModelStats[]; view: ModelView}
@@ -111,9 +112,14 @@ export default function WideShell() {
 
   useDeepLinks(async target => {
     try {
-      if (target.kind === 'project') {
+      if (target.kind !== 'chat') {
         const p = project(target.id) ?? (await api.project(target.id)).project;
-        await openProject(p);
+        if (target.kind === 'new') {
+          setDest('projects');
+          setProjectId(p.id);
+          setListOpen(true);
+          setSel({kind: 'new', projectId: p.id, projectName: p.name, draft: target.text, at: Date.now()});
+        } else await openProject(p);
         return;
       }
       const {chat} = await api.chat(target.id);
@@ -138,7 +144,7 @@ export default function WideShell() {
 
   const grid = dest === 'projects' && !projectId;
   const list = (dest === 'projects' && !!projectId) || dest === 'competitions' || dest === 'chats';
-  const selKey = sel ? `${sel.kind}-${sel.kind === 'new' ? sel.projectId : sel.id}` : `none-${dest}`;
+  const selKey = sel ? `${sel.kind}-${sel.kind === 'new' ? `${sel.projectId}-${sel.at ?? ''}` : sel.id}` : `none-${dest}`;
   const page =
     dest === 'settings' ? (
       <SettingsScreen />
@@ -159,7 +165,7 @@ export default function WideShell() {
     ) : sel?.kind === 'competition' ? (
       <CompetitionScreen projectId={sel.projectId} slug={sel.id} title={sel.name} />
     ) : sel?.kind === 'new' ? (
-      <ChatScreen projectId={sel.projectId} projectName={sel.projectName} />
+      <ChatScreen projectId={sel.projectId} projectName={sel.projectName} initialDraft={sel.draft} />
     ) : dest === 'competitions' || dest === 'chats' ? (
       <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24}}>
         <Text style={{color: t.muted, textAlign: 'center'}}>

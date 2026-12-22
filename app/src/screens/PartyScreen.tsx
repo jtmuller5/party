@@ -89,11 +89,13 @@ export default function PartyScreen() {
     nav.push(`competition-${c.slug}`, () => <CompetitionScreen projectId={c.project_id!} slug={c.slug} title={c.title} />);
 
   // party://chat/<id> and party://project/<id>: a message in Gus leads back here.
+  // party://new/<project id>: the widget's message box, carried on here.
   useDeepLinks(async target => {
     try {
-      if (target.kind === 'project') {
+      if (target.kind !== 'chat') {
         const p = partyData().projects.find(x => x.id === target.id) ?? (await api.project(target.id)).project;
-        openProject(p);
+        if (target.kind === 'new') openChat(nav, p, undefined, target.text);
+        else openProject(p);
         return;
       }
       const {chat} = await api.chat(target.id);

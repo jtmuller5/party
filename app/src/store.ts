@@ -3,6 +3,7 @@ import {AppState} from 'react-native';
 
 import {api, errorText} from './api/client';
 import type {Model, Project, Settings} from './api/types';
+import {widgetProjects} from './widget';
 
 /**
  * What every screen reads: the projects and the server's settings, fetched together and
@@ -57,6 +58,7 @@ export function refresh(): Promise<void> {
         api.modelList().catch(() => ({models: data.models, gateway: data.gateway})),
       ]);
       set({projects, settings, models: models.models, gateway: models.gateway, loaded: true, error: null});
+      widgetProjects(projects);
     } catch (e) {
       set({error: errorText(e), loaded: data.loaded});
     } finally {

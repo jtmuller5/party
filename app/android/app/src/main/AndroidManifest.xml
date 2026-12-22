@@ -28,8 +28,8 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
-        <!-- party://chat/<id> and party://project/<id>: the link back from what a Party chat
-             sends Joe in Gus's Messages (src/deepLinks.ts). -->
+        <!-- party://chat/<id>, party://project/<id> and party://new/<project id>: the links back
+             from what a Party chat sends Joe in Gus's Messages, and from the widget (src/deepLinks.ts). -->
         <intent-filter>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.DEFAULT" />
@@ -37,6 +37,28 @@
             <data android:scheme="party" />
         </intent-filter>
       </activity>
+      <!-- The home screen widget and the message box its tiles open (widget/). -->
+      <activity
+        android:name=".widget.ComposeActivity"
+        android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize"
+        android:excludeFromRecents="true"
+        android:exported="false"
+        android:taskAffinity="dev.party.app.compose"
+        android:theme="@style/ComposeTheme"
+        android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+      <receiver
+        android:name=".widget.ProjectsWidget"
+        android:exported="false"
+        android:label="@string/widget_name">
+        <intent-filter>
+          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+        </intent-filter>
+        <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_projects_info" />
+      </receiver>
+      <service
+        android:name=".widget.ProjectsWidgetService"
+        android:exported="false"
+        android:permission="android.permission.BIND_REMOTEVIEWS" />
       <receiver android:name=".InstallResultReceiver" android:exported="false" />
       <receiver android:name=".UpdatedReceiver" android:exported="false">
         <intent-filter>

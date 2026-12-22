@@ -23,6 +23,15 @@ minutes), offers a newer build in a bar above the tabs, downloads it with progre
 checks its sha256 and hands it to the package installer (`src/selfUpdate.ts`,
 `android/.../SelfUpdate.kt`). Settings shows the installed build and Check for updates.
 
+**The home screen widget** (Android, `android/.../widget/`, `src/widget.ts`) is every
+project's icon in a scrolling grid. It fills itself from `GET /projects` (pinned first, then
+by name), so a new project appears without anyone adding it: when the app sees the list
+change, and every hour. A tap opens `ComposeActivity`, a message box over the home screen;
+Send is one `POST /chats` with the text. All of it is Kotlin, so nothing waits for React
+Native to start. An unsent message is kept per project, and Continue in Party carries it to
+the app's new chat (`party://new/<project id>?text=`). Settings has a button that adds the
+widget. Its picker preview (`drawable/widget_preview.png`) is drawn with made-up names.
+
 **Demo mode** (Settings, or "Try the demo" on the first screen) answers every call from an
 in-memory party (`src/api/mock.ts`): no server needed, and it is what the tests and the
 screenshots run on.

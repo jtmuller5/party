@@ -1,3 +1,9 @@
 <resources>
     <string name="app_name">Party</string>
+    <string name="widget_name">Message a project</string>
+    <string name="widget_about">Every project\'s icon. Tap one to send it a message.</string>
+    <string name="widget_empty">No projects yet. Tap to open Party.</string>
+    <string name="compose_hint">What should change?</string>
+    <string name="compose_open">Continue in Party</string>
+    <string name="compose_send">Send</string>
 </resources>

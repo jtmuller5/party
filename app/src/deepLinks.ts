@@ -5,13 +5,17 @@ import {Linking} from 'react-native';
  * LINKS INTO PARTY from outside it: `party://chat/<id>` opens a chat and
  * `party://project/<id>` a project's page. What a Party chat sends the user in Gus's Messages
  * ends with the first (the `message` skill reads PARTY_CHAT_ID, which the server sets on
- * every turn), so a message leads back to the chat that sent it.
+ * every turn), so a message leads back to the chat that sent it. `party://new/<project id>?text=`
+ * opens a new chat there with the words in its box, not sent: the widget's Continue in Party.
  */
-export type Target = {kind: 'chat' | 'project'; id: string};
+export type Target = {kind: 'chat' | 'project' | 'new'; id: string; text?: string};
 
 export function parseLink(url: string | null | undefined): Target | null {
-  const m = /^party:\/\/(chat|project)\/([^/?#]+)/i.exec(url ?? '');
-  return m ? {kind: m[1].toLowerCase() as Target['kind'], id: decodeURIComponent(m[2])} : null;
+  const m = /^party:\/\/(chat|project|new)\/([^/?#]+)(?:\?text=([^&#]*))?/i.exec(url ?? '');
+  if (!m) return null;
+  const kind = m[1].toLowerCase() as Target['kind'];
+  const id = decodeURIComponent(m[2]);
+  return kind === 'new' && m[3] ? {kind, id, text: decodeURIComponent(m[3])} : {kind, id};
 }
 
 /** Calls [open] with the link Party was started from, and with every link after. */

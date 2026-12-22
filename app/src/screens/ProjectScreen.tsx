@@ -22,10 +22,10 @@ import {ProjectIcon} from '../units/ProjectIcon';
 import {isWorking, unitLevel} from '../units/stats';
 import ChatScreen from './ChatScreen';
 
-/** Open a chat, or a new one in [project]. */
-export function openChat(nav: ReturnType<typeof useNav>, project: Project, chat?: Chat) {
+/** Open a chat, or a new one in [project], with [draft] in its box. */
+export function openChat(nav: ReturnType<typeof useNav>, project: Project, chat?: Chat, draft?: string) {
   nav.push(`chat-${chat?.id ?? 'new'}`, () => (
-    <ChatScreen chatId={chat?.id} projectId={project.id} projectName={project.name} title={chat?.title} />
+    <ChatScreen chatId={chat?.id} projectId={project.id} projectName={project.name} title={chat?.title} initialDraft={draft} />
   ));
 }
 
