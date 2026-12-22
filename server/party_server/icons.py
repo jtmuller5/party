@@ -18,13 +18,16 @@ from __future__ import annotations
 
 import glob
 import hashlib
+import io
 import os
 import threading
 import time
+from functools import lru_cache
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse, Response
+from PIL import Image
 
 from .state import Party, party
 
@@ -183,9 +186,28 @@ def list_icons(project_id: str, app: Party = Depends(party)):
             "shown": chosen(r["path"], r["icon_path"])}
 
 
+@lru_cache(maxsize=256)
+def _small(full: str, mtime_ns: int, size: int) -> Optional[bytes]:
+    """The picture as a PNG no larger than `size` a side; None when it cannot be read or
+    is that small already. `mtime_ns` is only there to forget a changed file."""
+    try:
+        with Image.open(full) as im:
+            if max(im.size) <= size:
+                return None
+            im = im.convert("RGBA")
+            im.thumbnail((size, size), Image.LANCZOS)
+            out = io.BytesIO()
+            im.save(out, "PNG")
+            return out.getvalue()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
 @router.get("/projects/{project_id}/icon")
-def read_icon(project_id: str, path: str = "", app: Party = Depends(party)):
-    """The project's icon, or with `path` one of the icons `/icons` lists."""
+def read_icon(project_id: str, path: str = "", size: int = Query(0, ge=0, le=1024),
+              app: Party = Depends(party)):
+    """The project's icon, or with `path` one of the icons `/icons` lists. With `size`, a
+    large one comes scaled down to that many pixels a side."""
     r = _project(app, project_id)
     if path:
         # Only what the scan found: never a path the caller made up.
@@ -197,5 +219,9 @@ def read_icon(project_id: str, path: str = "", app: Party = Depends(party)):
     full = os.path.join(r["path"], rel) if rel else ""
     if not rel or not os.path.isfile(full):
         raise HTTPException(404, "this project has no icon")
+    if size:
+        small = _small(full, os.stat(full).st_mtime_ns, size)
+        if small:
+            return Response(small, media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
     return FileResponse(full, media_type=TYPES.get(os.path.splitext(full)[1].lower(), "image/png"),
                         headers={"Cache-Control": "private, max-age=86400"})

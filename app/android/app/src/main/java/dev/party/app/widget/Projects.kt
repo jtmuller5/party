@@ -14,8 +14,10 @@ import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
 
 /** One project as the widget shows it. [drawn] is what its saved icon was made from. */
 data class Tile(val id: String, val name: String, val drawn: String)
@@ -30,7 +32,13 @@ class CallFailed(message: String, val status: Int) : Exception(message)
  */
 object Projects {
     private const val PREFS = "widget"
-    private const val ICON_PX = 144
+    private const val AT_ONCE = 6
+
+    /** An icon is kept at the size it is drawn, so the launcher never scales or carries more. */
+    private var iconPx = 144
+    private fun measure(ctx: Context) {
+        iconPx = (48 * ctx.resources.displayMetrics.density).toInt().coerceIn(96, 192)
+    }
     private val PALETTE =
         listOf("#3b82f6", "#22c55e", "#ef4444", "#f59e0b", "#a855f7", "#14b8a6", "#ec4899", "#6366f1")
 
@@ -44,9 +52,17 @@ object Projects {
         val p = prefs(ctx)
         if (p.getString("url", null) != url) {
             File(ctx.filesDir, "widget").deleteRecursively()
-            p.edit().clear().commit()
+            p.edit().apply { p.all.keys.filterNot { it.startsWith("columns.") }.forEach(::remove) }.commit()
         }
         if (url != null) p.edit().putString("url", url).putString("token", token ?: "").commit()
+    }
+
+    /** A widget's own column count; 0 fits as many as its width holds. */
+    fun columns(ctx: Context, widgetId: Int): Int = prefs(ctx).getInt("columns.$widgetId", 0)
+    fun setColumns(ctx: Context, widgetId: Int, n: Int) {
+        val e = prefs(ctx).edit()
+        if (n == 0) e.remove("columns.$widgetId") else e.putInt("columns.$widgetId", n)
+        e.apply()
     }
 
     // A message not sent yet, kept per project: leaving the compose sheet loses nothing.
@@ -70,15 +86,18 @@ object Projects {
 
     /**
      * Blocking. The projects as the app's grid has them by default: pinned, then by name.
-     * [listed] is called when the list can be shown and new pictures are still coming.
+     * [changed] is called when there is something new to show: the list at once, with
+     * letters for pictures still to come, then the pictures.
      */
     @Synchronized
-    fun refresh(ctx: Context, listed: () -> Unit) {
+    fun refresh(ctx: Context, changed: () -> Unit) {
+        measure(ctx)
         val got = JSONArray(String(call(ctx, "GET", "/projects")))
         val shown = (0 until got.length()).map { got.getJSONObject(it) }
             .filter { !it.optBoolean("archived") && !it.optBoolean("missing") }
             .sortedWith(compareBy({ !it.optBoolean("pinned") }, { it.getString("name").lowercase() }))
-        val had = list(ctx).associateBy { it.id }
+        val before = list(ctx)
+        val had = before.associateBy { it.id }
         val waiting = mutableListOf<Pair<Int, JSONObject>>()
         val tiles = shown.mapIndexed { i, p ->
             val id = p.getString("id")
@@ -94,26 +113,44 @@ object Projects {
             if (!same) saveIcon(ctx, id, draw(id, name, p.optString("color"), null))
             Tile(id, name, want)
         }.toMutableList()
-        save(ctx, tiles)
+        if (tiles != before) save(ctx, tiles)
         (had.keys - tiles.map { it.id }.toSet()).forEach { iconFile(ctx, it).delete() }
-        if (waiting.isEmpty()) return
-        listed()
-        for ((i, p) in waiting) {
-            val id = tiles[i].id
-            // One that does not come is asked for again next time.
-            val picture = try {
-                decode(call(ctx, "GET", "/projects/${Uri.encode(id)}/icon?v=${Uri.encode(version(p))}"))
-            } catch (e: Exception) {
-                null
-            } ?: continue
-            saveIcon(ctx, id, draw(id, tiles[i].name, p.optString("color"), picture))
-            tiles[i] = tiles[i].copy(drawn = face(p))
+        if (tiles != before || !fetched(ctx)) {
+            prefs(ctx).edit().putBoolean("fetched", true).commit()
+            changed()
         }
-        save(ctx, tiles)
+        if (waiting.isEmpty()) return
+        val pool = Executors.newFixedThreadPool(AT_ONCE)
+        val came = try {
+            waiting.map { (i, p) ->
+                pool.submit<Boolean> {
+                    val id = tiles[i].id
+                    // One that does not come is asked for again next time.
+                    val picture = try {
+                        decode(call(ctx, "GET", "/projects/${Uri.encode(id)}/icon?size=$iconPx&v=${Uri.encode(version(p))}"))
+                    } catch (e: Exception) {
+                        null
+                    }
+                    if (picture != null) saveIcon(ctx, id, draw(id, tiles[i].name, p.optString("color"), picture))
+                    picture != null
+                }
+            }.map { it.get() }
+        } finally {
+            pool.shutdown()
+        }
+        waiting.forEachIndexed { k, (i, p) -> if (came[k]) tiles[i] = tiles[i].copy(drawn = face(p)) }
+        if (came.any { it }) {
+            save(ctx, tiles)
+            changed()
+        }
     }
 
+    /** Whether this server's list has ever come: an empty one is then really empty. */
+    fun fetched(ctx: Context) = prefs(ctx).getBoolean("fetched", false)
+    fun connected(ctx: Context) = prefs(ctx).getString("url", null) != null
+
     private fun version(p: JSONObject) = if (p.isNull("icon")) "" else p.optString("icon")
-    private fun face(p: JSONObject) = "${version(p)}|${p.optString("color")}|${initials(p.getString("name"))}"
+    private fun face(p: JSONObject) = "${version(p)}|${p.optString("color")}|${initials(p.getString("name"))}|$iconPx"
 
     private fun saveIcon(ctx: Context, id: String, bmp: Bitmap) {
         val f = iconFile(ctx, id)
@@ -157,23 +194,25 @@ object Projects {
             val said = c.errorStream?.use { String(it.readBytes()) } ?: ""
             val why = try { JSONObject(said).optString("detail") } catch (e: Exception) { "" }
             throw CallFailed(why.ifEmpty { "Failed ($status)" }, status)
-        } finally {
+        } catch (e: IOException) {
             c.disconnect()
+            throw e
         }
+        // Read to its end and not disconnected: the next call reuses the connection.
     }
 
     private fun decode(bytes: ByteArray): Bitmap? {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
         var sample = 1
-        while (minOf(o.outWidth, o.outHeight) / (sample * 2) >= ICON_PX) sample *= 2
+        while (minOf(o.outWidth, o.outHeight) / (sample * 2) >= iconPx) sample *= 2
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
     }
 
     /** The project's face, as src/units/ProjectIcon.tsx draws it. */
     private fun draw(id: String, name: String, color: String, picture: Bitmap?): Bitmap {
-        val size = ICON_PX.toFloat()
-        val out = Bitmap.createBitmap(ICON_PX, ICON_PX, Bitmap.Config.ARGB_8888)
+        val size = iconPx.toFloat()
+        val out = Bitmap.createBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         val round = RectF(0f, 0f, size, size)

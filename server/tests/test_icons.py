@@ -70,3 +70,22 @@ def test_the_flutter_template_icon_is_not_an_icon(tmp_path, monkeypatch):
     put(tmp_path, "ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-1024x1024@1x.png", template)
     put(tmp_path, "web/favicon.png", b"\x89PNG" + b"g" * 100)       # the same size, not the same file
     assert icons.scan(str(tmp_path)) == ["web/favicon.png"]
+
+
+def test_a_large_icon_comes_small_when_asked(client, env, project):
+    import io
+
+    from PIL import Image
+    url = f"/projects/{project['id']}/icon"
+    buf = io.BytesIO()
+    Image.new("RGB", (1024, 1024), "teal").save(buf, "PNG")
+    put(env.project_dir, "icon.png", buf.getvalue())
+    client.get(f"/projects/{project['id']}/icons")     # looks again
+    r = client.get(url, params={"size": 144})
+    assert r.headers["content-type"] == "image/png"
+    assert Image.open(io.BytesIO(r.content)).size == (144, 144)
+    assert client.get(url).content == buf.getvalue()
+    assert client.get(url, params={"size": 1024}).content == buf.getvalue()     # small enough as it is
+    assert client.get(url, params={"size": 9999}).status_code == 422
+    put(env.project_dir, "icon.png")                   # not a picture: sent as it is
+    assert client.get(url, params={"size": 144}).content == PNG

@@ -10,9 +10,10 @@
     android:paddingVertical="6dp">
     <ImageView
         android:id="@+id/tile_icon"
-        android:layout_width="48dp"
+        android:layout_width="match_parent"
         android:layout_height="48dp"
-        android:importantForAccessibility="no" />
+        android:importantForAccessibility="no"
+        android:scaleType="fitCenter" />
     <TextView
         android:id="@+id/tile_name"
         android:layout_width="match_parent"

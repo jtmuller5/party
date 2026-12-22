@@ -3,6 +3,14 @@
     <string name="widget_name">Message a project</string>
     <string name="widget_about">Every project\'s icon. Tap one to send it a message.</string>
     <string name="widget_empty">No projects yet. Tap to open Party.</string>
+    <string name="widget_loading">Loading projects…</string>
+    <string name="widget_connect">Tap to connect Party to your server.</string>
+    <string name="widget_problem">%1$s. Tap to open Party.</string>
+    <string name="columns_title">Columns</string>
+    <string name="columns_about">Auto fits as many as the widget\'s width holds.</string>
+    <string name="columns_auto">Auto</string>
+    <string name="columns_auto_long">Automatic columns</string>
+    <string name="columns_n">%1$d columns</string>
     <string name="compose_hint">What should change?</string>
     <string name="compose_open">Continue in Party</string>
     <string name="compose_send">Send</string>

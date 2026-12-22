@@ -568,7 +568,8 @@ over the icon a new Flutter app is generated with. Nothing is uploaded or copied
 
 - `GET /projects/{id}/icon` → the image, with the token like any other call. 404 when the
   project has none. Fetch it again when the project's `icon` changes
-  (`/icon?v=<icon>` makes a cache key).
+  (`/icon?v=<icon>` makes a cache key). `?size=144` scales a larger one down to that many
+  pixels a side, as a PNG (at most 1024); older servers ignore it.
 - `GET /projects/{id}/icon?path=<path>` → one of the icons found, for a chooser. 404 for a
   path the scan did not find.
 - `GET /projects/{id}/icons` → `{"icons": [{"path": "ios/Runner/.../Icon-App-1024x1024@1x.png"}],

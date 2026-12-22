@@ -30,7 +30,10 @@ change, and every hour. A tap opens `ComposeActivity`, a message box over the ho
 Send is one `POST /chats` with the text. All of it is Kotlin, so nothing waits for React
 Native to start. An unsent message is kept per project, and Continue in Party carries it to
 the app's new chat (`party://new/<project id>?text=`). Settings has a button that adds the
-widget. Its picker preview (`drawable/widget_preview.png`) is drawn with made-up names.
+widget. Each widget's column count (Auto, or 3 to 8) is its own setting: long-press it, then
+the launcher's settings button (`WidgetSettingsActivity`). On Android 12 and later every tile
+is handed to the launcher up front (`RemoteCollectionItems`), so scrolling never waits for
+this app; icons are fetched at the size they are drawn (`/icon?size=`), six at a time. Its picker preview (`drawable/widget_preview.png`) is drawn with made-up names.
 
 **Demo mode** (Settings, or "Try the demo" on the first screen) answers every call from an
 in-memory party (`src/api/mock.ts`): no server needed, and it is what the tests and the

@@ -1,6 +1,7 @@
 <resources>
     <!-- src/theme.ts, for the widget and its compose sheet. -->
     <color name="party_surface">#ffffff</color>
+    <color name="party_surface_high">#eeeeea</color>
     <color name="party_text">#18191c</color>
     <color name="party_muted">#5c6068</color>
     <color name="party_accent">#2f5fae</color>

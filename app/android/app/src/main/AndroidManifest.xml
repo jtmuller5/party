@@ -46,6 +46,16 @@
         android:taskAffinity="dev.party.app.compose"
         android:theme="@style/ComposeTheme"
         android:windowSoftInputMode="stateAlwaysVisible|adjustResize" />
+      <activity
+        android:name=".widget.WidgetSettingsActivity"
+        android:excludeFromRecents="true"
+        android:exported="false"
+        android:taskAffinity="dev.party.app.widgetsettings"
+        android:theme="@style/ComposeTheme">
+        <intent-filter>
+          <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+        </intent-filter>
+      </activity>
       <receiver
         android:name=".widget.ProjectsWidget"
         android:exported="false"
