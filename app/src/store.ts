@@ -1,7 +1,7 @@
 import {useEffect, useState} from 'react';
 import {AppState} from 'react-native';
 
-import {api, errorText} from './api/client';
+import {api, currentConnection, errorText} from './api/client';
 import type {Model, Project, Settings} from './api/types';
 import {widgetProjects} from './widget';
 
@@ -48,6 +48,9 @@ export const partyData = () => data;
 /** Fetch everything now. Keeps what shows when a poll fails. */
 export function refresh(): Promise<void> {
   if (inFlight) return inFlight;
+  // The app's root reads this data before the saved server is loaded: nothing to ask yet,
+  // and not an error. The first screen asks again once there is one.
+  if (!currentConnection()) return Promise.resolve();
   inFlight = (async () => {
     try {
       const [projects, settings, models] = await Promise.all([
