@@ -34,10 +34,10 @@ object Projects {
     private const val PREFS = "widget"
     private const val AT_ONCE = 6
 
-    /** An icon is kept at the size it is drawn, so the launcher never scales or carries more. */
-    private var iconPx = 144
+    /** Icons are kept large enough for a few wide columns; the widget scales them down to its own. */
+    private var iconPx = 256
     private fun measure(ctx: Context) {
-        iconPx = (48 * ctx.resources.displayMetrics.density).toInt().coerceIn(96, 192)
+        iconPx = (112 * ctx.resources.displayMetrics.density).toInt().coerceIn(160, 384)
     }
     private val PALETTE =
         listOf("#3b82f6", "#22c55e", "#ef4444", "#f59e0b", "#a855f7", "#14b8a6", "#ec4899", "#6366f1")
@@ -82,7 +82,19 @@ object Projects {
         emptyList()
     }
 
-    fun icon(ctx: Context, id: String): Bitmap? = BitmapFactory.decodeFile(iconFile(ctx, id).path)
+    /** The project's saved icon, no larger than [px] a side. */
+    fun icon(ctx: Context, id: String, px: Int = Int.MAX_VALUE): Bitmap? {
+        val full = BitmapFactory.decodeFile(iconFile(ctx, id).path) ?: return null
+        return if (full.width <= px) full else Bitmap.createScaledBitmap(full, px, px, true)
+    }
+
+    /** The icon size a widget was last drawn with. */
+    fun drawnPx(ctx: Context, widgetId: Int): Int = prefs(ctx).getInt("px.$widgetId", 0)
+    fun setDrawnPx(ctx: Context, widgetId: Int, px: Int) {
+        val e = prefs(ctx).edit()
+        if (px == 0) e.remove("px.$widgetId") else e.putInt("px.$widgetId", px)
+        e.apply()
+    }
 
     /**
      * Blocking. The projects as the app's grid has them by default: pinned, then by name.

@@ -8,12 +8,22 @@
     android:orientation="vertical"
     android:paddingHorizontal="2dp"
     android:paddingVertical="6dp">
-    <ImageView
-        android:id="@+id/tile_icon"
+    <!-- Three quarters of the column, and square: fewer columns, larger icons. -->
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:importantForAccessibility="no"
-        android:scaleType="fitCenter" />
+        android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
+        android:orientation="horizontal"
+        android:weightSum="4">
+        <ImageView
+            android:id="@+id/tile_icon"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="3"
+            android:adjustViewBounds="true"
+            android:importantForAccessibility="no"
+            android:scaleType="fitCenter" />
+    </LinearLayout>
     <TextView
         android:id="@+id/tile_name"
         android:layout_width="match_parent"

@@ -7,8 +7,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.util.Log
+import android.util.SizeF
 import android.widget.GridView
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
@@ -19,12 +22,14 @@ import com.facebook.react.bridge.ReactMethod
 import dev.party.app.MainActivity
 import dev.party.app.R
 import kotlin.concurrent.thread
+import kotlin.math.sqrt
 
 /**
  * THE HOME SCREEN WIDGET: every project's icon in a grid that fills whatever size it is
  * given and scrolls. Nobody arranges it: it is the server's project list, so a new project
  * appears by itself. Tapping one opens ComposeActivity, a message box over the home screen.
- * How many columns is each widget's own setting (WidgetSettingsActivity).
+ * How many columns is each widget's own setting (WidgetSettingsActivity); an icon is as large
+ * as its column allows.
  *
  * On Android 12 and later every tile goes to the launcher with the widget, so scrolling never
  * comes back to this process and the grid is there after a restart. Before that, and for a
@@ -47,7 +52,22 @@ class ProjectsWidget : AppWidgetProvider() {
         }
     }
 
-    override fun onDeleted(ctx: Context, ids: IntArray) = ids.forEach { Projects.setColumns(ctx, it, 0) }
+    /** Resized: the layout follows by itself, only the pictures may need to be sharper. */
+    override fun onAppWidgetOptionsChanged(ctx: Context, manager: AppWidgetManager, id: Int, options: Bundle) {
+        val pending = goAsync()
+        thread {
+            try {
+                if (iconPx(ctx, id, Projects.list(ctx).size) > Projects.drawnPx(ctx, id)) draw(ctx, intArrayOf(id))
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    override fun onDeleted(ctx: Context, ids: IntArray) = ids.forEach {
+        Projects.setColumns(ctx, it, 0)
+        Projects.setDrawnPx(ctx, it, 0)
+    }
 
     companion object {
         /** Tiles handed over in one go; their pictures count towards the launcher's limit. */
@@ -56,35 +76,64 @@ class ProjectsWidget : AppWidgetProvider() {
         fun ids(ctx: Context): IntArray =
             AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, ProjectsWidget::class.java))
 
+        /**
+         * How large to hand over a widget's icons: as wide as they are drawn (three quarters of
+         * a column, res/layout/widget_project.xml) at the widest the widget gets, within half
+         * of what Android lets one widget's pictures take (six bytes per screen pixel).
+         */
+        fun iconPx(ctx: Context, id: Int, tiles: Int): Int {
+            val screen = ctx.resources.displayMetrics
+            val o = AppWidgetManager.getInstance(ctx).getAppWidgetOptions(id)
+            @Suppress("DEPRECATION")
+            val sizes = if (Build.VERSION.SDK_INT >= 31) {
+                o.getParcelableArrayList<SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+            } else null
+            val widest = maxOf(sizes?.maxOfOrNull { it.width.toInt() } ?: 0, o.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH))
+            val inside = (if (widest > 0) widest else 360) - 16
+            val columns = Projects.columns(ctx, id).takeIf { it > 0 } ?: (inside / 68).coerceAtLeast(1)
+            val drawn = inside * screen.density / columns * 0.75
+            val room = sqrt(3.0 * screen.widthPixels * screen.heightPixels / (4 * tiles.coerceAtLeast(1)))
+            return minOf(drawn, room).toInt().coerceAtLeast(48)
+        }
+
         /** Off the main thread: it reads every icon. */
         @Synchronized
         fun draw(ctx: Context, ids: IntArray = ids(ctx), problem: String? = null) {
             if (ids.isEmpty()) return
             val manager = AppWidgetManager.getInstance(ctx)
             val tiles = Projects.list(ctx)
-            val items = if (Build.VERSION.SDK_INT >= 31 && tiles.size <= MOST_AT_ONCE) {
-                RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true).setViewTypeCount(1).apply {
-                    tiles.forEach { addItem(it.id.hashCode().toLong(), tile(ctx, it, Projects.icon(ctx, it.id))) }
-                }.build()
-            } else null
             for (id in ids) {
-                val v = frame(ctx, id, problem)
-                if (Build.VERSION.SDK_INT >= 31 && items != null) v.setRemoteAdapter(R.id.widget_grid, items)
-                else @Suppress("DEPRECATION") v.setRemoteAdapter(R.id.widget_grid, Intent(ctx, ProjectsWidgetService::class.java))
+                val px = iconPx(ctx, id, tiles.size)
+                val v = frame(ctx, id, tiles.isEmpty(), problem)
+                val atOnce = Build.VERSION.SDK_INT >= 31 && tiles.size <= MOST_AT_ONCE
+                if (atOnce) {
+                    val items = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true).setViewTypeCount(1)
+                    tiles.forEach { items.addItem(it.id.hashCode().toLong(), tile(ctx, it, Projects.icon(ctx, it.id, px))) }
+                    v.setRemoteAdapter(R.id.widget_grid, items.build())
+                } else {
+                    // The data makes it this widget's own: extras alone do not tell two apart.
+                    val service = Intent(ctx, ProjectsWidgetService::class.java)
+                        .setData(Uri.parse("party-widget://$id"))
+                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    @Suppress("DEPRECATION") v.setRemoteAdapter(R.id.widget_grid, service)
+                }
                 manager.updateAppWidget(id, v)
+                Projects.setDrawnPx(ctx, id, px)
+                @Suppress("DEPRECATION")
+                if (!atOnce) manager.notifyAppWidgetViewDataChanged(id, R.id.widget_grid)
             }
-            @Suppress("DEPRECATION")
-            if (items == null) manager.notifyAppWidgetViewDataChanged(ids, R.id.widget_grid)
         }
 
         /** The widget around its tiles. */
-        private fun frame(ctx: Context, id: Int, problem: String?) = RemoteViews(ctx.packageName, R.layout.widget_projects).apply {
+        private fun frame(ctx: Context, id: Int, empty: Boolean, problem: String?) = RemoteViews(ctx.packageName, R.layout.widget_projects).apply {
             val columns = Projects.columns(ctx, id)
             setInt(R.id.widget_grid, "setNumColumns", if (columns > 0) columns else GridView.AUTO_FIT)
             setEmptyView(R.id.widget_grid, R.id.widget_empty)
             setTextViewText(
                 R.id.widget_empty,
                 when {
+                    // Shown for a moment while the launcher puts the tiles in: say nothing.
+                    !empty -> ""
                     !Projects.connected(ctx) -> ctx.getString(R.string.widget_connect)
                     Projects.fetched(ctx) -> ctx.getString(R.string.widget_empty)
                     problem != null -> ctx.getString(R.string.widget_problem, problem)
@@ -136,9 +185,10 @@ class ProjectsWidget : AppWidgetProvider() {
 }
 
 class ProjectsWidgetService : RemoteViewsService() {
-    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory = Factory(applicationContext)
+    override fun onGetViewFactory(intent: Intent): RemoteViewsFactory =
+        Factory(applicationContext, intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, 0))
 
-    private class Factory(val ctx: Context) : RemoteViewsFactory {
+    private class Factory(val ctx: Context, val widget: Int) : RemoteViewsFactory {
         private var tiles = emptyList<Tile>()
         /** Read once per change, not each time a tile scrolls into view. */
         private var icons = emptyMap<String, Bitmap?>()
@@ -146,7 +196,8 @@ class ProjectsWidgetService : RemoteViewsService() {
         override fun onDestroy() {}
         override fun onDataSetChanged() {
             tiles = Projects.list(ctx)
-            icons = tiles.associate { it.id to Projects.icon(ctx, it.id) }
+            val px = ProjectsWidget.iconPx(ctx, widget, tiles.size)
+            icons = tiles.associate { it.id to Projects.icon(ctx, it.id, px) }
         }
         override fun getCount() = tiles.size
         override fun getViewAt(i: Int): RemoteViews? = tiles.getOrNull(i)?.let { ProjectsWidget.tile(ctx, it, icons[it.id]) }

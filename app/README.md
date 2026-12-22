@@ -33,7 +33,10 @@ the app's new chat (`party://new/<project id>?text=`). Settings has a button tha
 widget. Each widget's column count (Auto, or 3 to 8) is its own setting: long-press it, then
 the launcher's settings button (`WidgetSettingsActivity`). On Android 12 and later every tile
 is handed to the launcher up front (`RemoteCollectionItems`), so scrolling never waits for
-this app; icons are fetched at the size they are drawn (`/icon?size=`), six at a time. Its picker preview (`drawable/widget_preview.png`) is drawn with made-up names.
+this app; icons are fetched six at a time (`/icon?size=`), and each widget is
+handed them at the size it draws them: three quarters of a column, so fewer columns means
+larger icons. An app update or a restart puts the widget back to its initial layout until the
+next draw, so that layout says "Loading projects…", never "No projects yet". Its picker preview (`drawable/widget_preview.png`) is drawn with made-up names.
 
 **Demo mode** (Settings, or "Try the demo" on the first screen) answers every call from an
 in-memory party (`src/api/mock.ts`): no server needed, and it is what the tests and the
