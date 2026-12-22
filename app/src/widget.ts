@@ -11,7 +11,7 @@ import type {Project} from './api/types';
 type Native = {
   connect: (url: string | null, token: string | null) => void;
   refresh: () => void;
-  pin: () => Promise<boolean>;
+  pin: (which: 'projects' | 'new') => Promise<boolean>;
 };
 const native = (): Native | undefined => NativeModules.PartyWidget;
 
@@ -36,4 +36,4 @@ export function widgetProjects(projects: Project[]) {
 }
 
 /** The launcher's "Add to home screen" prompt; false when it cannot show one. */
-export const pinWidget = async () => (await native()?.pin()) ?? false;
+export const pinWidget = async (which: 'projects' | 'new') => (await native()?.pin(which)) ?? false;

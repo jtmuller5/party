@@ -1,7 +1,7 @@
 import React, {useState} from 'react';
 import {ActivityIndicator, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from '../safeArea';
-import {ChevronRight, Cpu, LayoutGrid, LogOut, RefreshCw, Star} from 'lucide-react-native';
+import {ChevronRight, Cpu, LayoutGrid, LogOut, Plus, RefreshCw, Star} from 'lucide-react-native';
 
 import {api, Connection, errorText, normaliseUrl, saveConnection, useConnection} from '../api/client';
 import {Sheet, SheetRow} from '../components/Sheet';
@@ -165,15 +165,26 @@ export default function SettingsScreen() {
         />
 
         {hasWidget() && (
-          <SheetRow
-            icon={LayoutGrid}
-            label="Add the home screen widget"
-            detail="Every project's icon. Tap one to send it a message."
-            disabled={!!conn?.demo}
-            onPress={async () => {
-              if (!(await pinWidget())) toast('Add it from your home screen: long-press, Widgets, Party');
-            }}
-          />
+          <>
+            <SheetHeading text="Home screen widgets" />
+            {(
+              [
+                ['projects', LayoutGrid, 'Add the projects widget', "Every project's icon. Tap one to send it a message."],
+                ['new', Plus, 'Add the New app widget', 'Say what app you want. An agent builds it and sends it here.'],
+              ] as const
+            ).map(([which, icon, label, detail]) => (
+              <SheetRow
+                key={which}
+                icon={icon}
+                label={label}
+                detail={detail}
+                disabled={!!conn?.demo}
+                onPress={async () => {
+                  if (!(await pinWidget(which))) toast('Add it from your home screen: long-press, Widgets, Party');
+                }}
+              />
+            ))}
+          </>
         )}
 
         <SheetHeading text="About" />

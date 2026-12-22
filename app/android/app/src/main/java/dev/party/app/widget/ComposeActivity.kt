@@ -25,6 +25,9 @@ import kotlin.concurrent.thread
  * up and Send, which starts a new chat in the project (the server's default model) and
  * closes. Plain Android, not React Native, so it is there at once. The arrow carries on in
  * Party's own new chat, for a picture or another model.
+ *
+ * Opened by the New app widget it has no project: Send asks the server to make one from the
+ * words, and an agent builds the app there.
  */
 class ComposeActivity : Activity() {
     private lateinit var box: EditText
@@ -32,8 +35,11 @@ class ComposeActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        id = intent.getStringExtra(ID) ?: return finish()
-        val name = intent.getStringExtra(NAME) ?: id
+        val making = intent.getBooleanExtra(NEW, false)
+        id = if (making) NEW_DRAFT else intent.getStringExtra(ID) ?: return finish()
+        val name = if (making) getString(R.string.new_app) else intent.getStringExtra(NAME) ?: id
+        // Any tap on a widget is a good time to bring the project list up to date.
+        if (ProjectsWidget.ids(this).isNotEmpty()) ProjectsWidget.fetch(applicationContext)
         WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.compose)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.compose_root)) { v, insets ->
@@ -46,13 +52,19 @@ class ComposeActivity : Activity() {
         }
         findViewById<View>(R.id.compose_root).setOnClickListener { finish() }
         findViewById<TextView>(R.id.compose_name).text = name
-        findViewById<ImageView>(R.id.compose_icon).setImageBitmap(Projects.icon(this, id))
+        findViewById<ImageView>(R.id.compose_icon).apply {
+            if (making) setImageResource(R.drawable.new_app_icon) else setImageBitmap(Projects.icon(context, this@ComposeActivity.id))
+        }
 
         val send = findViewById<View>(R.id.compose_send)
         val busy = findViewById<View>(R.id.compose_busy)
         val open = findViewById<View>(R.id.compose_open)
         val error = findViewById<TextView>(R.id.compose_error)
         box = findViewById(R.id.compose_text)
+        if (making) {
+            open.visibility = View.GONE
+            box.setHint(R.string.new_app_hint)
+        }
         fun ready() {
             send.isEnabled = box.text.isNotBlank()
             send.alpha = if (send.isEnabled) 1f else 0.4f
@@ -80,8 +92,13 @@ class ComposeActivity : Activity() {
             Projects.saveDraft(this, id, text)
             val app = applicationContext
             thread {
+                var done = "Sent to $name"
                 val failed = try {
-                    Projects.send(app, id, text)
+                    if (making) {
+                        done = "Building ${Projects.create(app, text)}. Coming to this phone."
+                        // Its tile is there at once; its icon when the agent has drawn it.
+                        ProjectsWidget.fetch(app)
+                    } else Projects.send(app, id, text)
                     null
                 } catch (e: CallFailed) {
                     e.message
@@ -94,10 +111,10 @@ class ComposeActivity : Activity() {
                     if (failed == null) {
                         Projects.saveDraft(app, id, "")
                         box.setText("")
-                        Toast.makeText(app, "Sent to $name", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(app, done, if (making) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
                         finish()
                     } else if (isFinishing || isDestroyed) {
-                        Toast.makeText(app, "Not sent to $name: $failed", Toast.LENGTH_LONG).show()
+                        Toast.makeText(app, if (making) "App not started: $failed" else "Not sent to $name: $failed", Toast.LENGTH_LONG).show()
                     } else {
                         error.text = failed
                         error.visibility = View.VISIBLE
@@ -125,6 +142,9 @@ class ComposeActivity : Activity() {
     companion object {
         const val ID = "project_id"
         const val NAME = "project_name"
+        /** True from the New app widget, in place of a project. */
+        const val NEW = "new_app"
+        private const val NEW_DRAFT = "+new"
         private const val TEXT = "text"
     }
 }

@@ -231,11 +231,12 @@ class WidgetModule(private val ctx: ReactApplicationContext) : ReactContextBaseJ
 
     /** The launcher's own "Add to home screen" prompt; false when it has none. */
     @ReactMethod
-    fun pin(promise: Promise) {
+    fun pin(which: String, promise: Promise) {
+        val widget = if (which == "new") NewAppWidget::class.java else ProjectsWidget::class.java
         val m = AppWidgetManager.getInstance(ctx)
         promise.resolve(
             Build.VERSION.SDK_INT >= 26 && m.isRequestPinAppWidgetSupported &&
-                m.requestPinAppWidget(ComponentName(ctx, ProjectsWidget::class.java), null, null),
+                m.requestPinAppWidget(ComponentName(ctx, widget), null, null),
         )
     }
 }

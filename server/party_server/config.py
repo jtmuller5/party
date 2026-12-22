@@ -22,6 +22,9 @@
 | loops               | PARTY_LOOPS               | false: run the loops' clocks here (the scheduler, mail, check scripts). One server only, or every loop runs twice |
 | trust_local         | PARTY_TRUST_LOCAL         | false: requests from this machine need no token (a loop's run calls the API with plain curl) |
 | owner_email         | PARTY_OWNER_EMAIL         | none: your address; loops mail you here, and only your replies count as answers |
+| new_app_skill       | PARTY_NEW_APP_SKILL       | none: the instructions (a SKILL.md) a new app asked for from the home screen is built by; without it `POST /new-app` is off |
+| new_app_dir         | PARTY_NEW_APP_DIR         | ~/projects: the folder new apps' folders go in |
+| new_app_namer       | PARTY_NEW_APP_NAMER       | none: a gateway model id that names a new app; else its name comes from the request's words |
 | [[mailbox]]         | (file only)               | none: mailboxes a project's inbox reads: id, name, address, policy (open/filtered), cred_key (a variable in mail.env) |
 
 `PARTY_CONFIG` points at another config file (the token file then sits beside it).
@@ -69,6 +72,10 @@ class Config:
     trust_local: bool = False
     owner_email: str = ""
     mailboxes: list = field(default_factory=list)
+    # New apps from one sentence (new_app.py).
+    new_app_skill: str = ""
+    new_app_dir: str = ""
+    new_app_namer: str = ""
     config_path: str = ""
     token_path: str = ""
     # The token apps send with a screenshot report (reports.py), apart from the owner's: it
@@ -153,6 +160,9 @@ def load(generate_token: bool = True, announce=_stderr) -> Config:
         trust_local=pick("trust_local", _bool, False),
         owner_email=(pick("owner_email", str, "") or "").strip(),
         mailboxes=[m for m in data.get("mailbox", []) if isinstance(m, dict) and m.get("id")],
+        new_app_skill=os.path.expanduser((pick("new_app_skill", str, "") or "").strip()),
+        new_app_dir=os.path.expanduser(pick("new_app_dir", str, "") or "~/projects"),
+        new_app_namer=(pick("new_app_namer", str, "") or "").strip(),
         config_path=str(path),
         token_path=str(path.parent / "token"),
         reports_token=(pick("reports_token", str, "") or "").strip(),

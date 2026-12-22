@@ -38,6 +38,12 @@ handed them at the size it draws them: three quarters of a column, so fewer colu
 larger icons. An app update or a restart puts the widget back to its initial layout until the
 next draw, so that layout says "Loading projects…", never "No projects yet". Its picker preview (`drawable/widget_preview.png`) is drawn with made-up names.
 
+**The New app widget** (`NewAppWidget.kt`) is a second widget: one tap opens the same message
+box, and Send posts the text to `POST /new-app`. The server names the app, makes a project for
+it and starts an agent on it, following the instructions file in its `new_app_skill` setting.
+The new project's tile is in the projects widget as soon as it is made, with its icon once the
+agent has drawn one. Settings can add either widget.
+
 **Demo mode** (Settings, or "Try the demo" on the first screen) answers every call from an
 in-memory party (`src/api/mock.ts`): no server needed, and it is what the tests and the
 screenshots run on.

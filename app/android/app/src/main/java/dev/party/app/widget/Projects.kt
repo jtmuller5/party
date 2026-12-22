@@ -187,6 +187,12 @@ object Projects {
         call(ctx, "POST", "/chats", JSONObject().put("project_id", projectId).put("text", text))
     }
 
+    /** Blocking. A new project made from [text]: the server names it and starts building.
+     * Its name. */
+    fun create(ctx: Context, text: String): String =
+        JSONObject(String(call(ctx, "POST", "/new-app", JSONObject().put("text", text))))
+            .getJSONObject("project").getString("name")
+
     private fun call(ctx: Context, method: String, path: String, body: JSONObject? = null): ByteArray {
         val url = prefs(ctx).getString("url", null) ?: throw CallFailed("Open Party to connect first", 0)
         val c = URL(url + path).openConnection() as HttpURLConnection

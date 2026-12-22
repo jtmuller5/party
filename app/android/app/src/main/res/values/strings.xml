@@ -11,6 +11,10 @@
     <string name="columns_auto">Auto</string>
     <string name="columns_auto_long">Automatic columns</string>
     <string name="columns_n">%1$d columns</string>
+    <string name="new_app">New app</string>
+    <string name="new_app_about">Say what app you want. An agent builds it and sends it to this phone.</string>
+    <string name="new_app_box">Describe a new app…</string>
+    <string name="new_app_hint">What should the app do?</string>
     <string name="compose_hint">What should change?</string>
     <string name="compose_open">Continue in Party</string>
     <string name="compose_send">Send</string>
