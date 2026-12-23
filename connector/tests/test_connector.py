@@ -203,6 +203,146 @@ def test_a_request_is_answered_in_its_types(calls):
         run(pc.answer_question(["maybe", "blue", "", "3"], project="Lantern", request_id="r_1"))
 
 
+CHOICES = [{"kind": k, "model": m, "label": l} for k, m, l in [
+    ("claude", "opus", "Opus (latest)"), ("claude", "sonnet", "Sonnet (latest)"),
+    ("codex", "sol", "GPT Sol · Codex"), ("codex", "astra", "GPT Astra · Codex"),
+    ("antigravity", "pro", "Gemini Pro · Antigravity"), ("antigravity", "flash", "Gemini Flash · Antigravity"),
+    ("gateway", "local", "Local (GLM, all Sparks)"), ("gateway", "local:qwen", "Local (Qwen4 35B)")]]
+OPTIONS = {"competitors": CHOICES, "games": [],
+           "judges": [{"model": "opus", "label": "Opus (latest)"}, {"model": "fable", "label": "Fable (latest)"},
+                      {"model": "human", "label": "Me (I'll rank them)"}],
+           "defaults": {"judge": "fable", "rounds": 3, "target": 9.0, "minutes": 60}}
+TANKS = {"name": "tanks", "title": "Tanks", "summary": "", "max_players": 8}
+CHESS = {"name": "chess", "title": "Chess", "summary": "", "max_players": 2}
+
+
+@pytest.fixture
+def arena(calls):
+    """Lantern has two games and Orbit has none; the other projects do not answer."""
+    calls.answers["GET /projects/p_0/competitions-options"] = OPTIONS
+    calls.answers["GET /projects/p_2/competitions-options"] = {**OPTIONS, "games": [TANKS, CHESS]}
+    for p in ("p_0", "p_2"):
+        calls.answers[f"POST /projects/{p}/competitions"] = {"slug": "s", "setup_chat": "c_5" if p == "p_0" else None}
+    return calls
+
+
+def kinds(picked):
+    return [c["model"] for c in picked]
+
+
+@pytest.mark.parametrize("said,model", [
+    ("Opus", "opus"), ("claude sonnet", "sonnet"), ("GPT Sol", "sol"), ("OpenAI Astra", "astra"),
+    ("Gemini Pro", "pro"), ("google flash", "flash"), ("qwen", "local:qwen"), ("local", "local"), ("GLM", "local")])
+def test_a_spoken_model(said, model):
+    assert pc.pick_model(CHOICES, said)["model"] == model
+
+
+@pytest.mark.parametrize("said,error", [("gemini", "could be: Gemini Pro.*Gemini Flash"), ("claude", "could be"),
+                                        ("llama", "No competitor called"), ("", "No competitor called"),
+                                        ("opus 4", "No competitor called")])
+def test_an_unclear_model_starts_nothing(said, error):
+    with pytest.raises(ToolError, match=error + ".*Nothing was started"):
+        pc.pick_model(CHOICES, said)
+
+
+def test_lineup():
+    assert kinds(pc.lineup(CHOICES, ["opus", "opus"], 0, 4)) == ["opus", "opus"]
+    assert kinds(pc.lineup(CHOICES, ["opus", "sonnet"], 5, 4)) == ["opus", "sonnet", "opus", "sonnet", "opus"]
+    assert kinds(pc.lineup(CHOICES, [], 0, 4)) == ["opus", "sol", "pro", "local"]
+    assert kinds(pc.lineup(CHOICES, [], 5, 4)) == ["opus", "sol", "pro", "local", "sonnet"]
+    assert len(pc.lineup(CHOICES, [], 12, 4)) == 12
+    for said, n in ((["opus"], 0), (["opus", "sonnet", "sol"], 2)):
+        with pytest.raises(ToolError, match="Nothing was started"):
+            pc.lineup(CHOICES, said, n, 4)
+
+
+def test_a_bracket_from_one_sentence(arena):
+    out = run(pc.start_bracket(game="tank", competitors=["opus", "sonnet"], best_of=5))
+    assert (out["project"], out["game"], out["competitors"]) == ("Lantern", "Tanks", ["Opus (latest)", "Sonnet (latest)"])
+    assert arena.seen[-1] == ("POST", "/projects/p_2/competitions", {
+        "title": "Tanks bracket", "build": "", "judge_by": "", "judge": "fable", "rounds": 1, "target": 10,
+        "minutes": 60, "format": "bracket", "game": "tanks", "best_of": 5, "review_minutes": 30, "auto_start": True,
+        "competitors": [{"kind": "claude", "model": "opus"}, {"kind": "claude", "model": "sonnet"}]})
+
+
+def test_an_arena_finds_the_only_free_for_all(arena):
+    out = run(pc.start_arena(how_many=6))
+    body = arena.seen[-1][2]
+    assert out["game"] == "Tanks" and len(body["competitors"]) == 6
+    assert (body["format"], body["rounds"], body["games_per_round"]) == ("arena", 3, 4)
+
+
+@pytest.mark.parametrize("call,error", [
+    (lambda: pc.start_bracket(), "Which game.*Tanks in Lantern, Chess in Lantern"),
+    (lambda: pc.start_bracket(game="poker"), "No bracket game"),
+    (lambda: pc.start_arena(game="chess"), "No arena game"),
+    (lambda: pc.start_bracket(project="Orbit"), "Orbit has no game"),
+    (lambda: pc.start_bracket(game="tanks", best_of=4), "best of 1, 3, 5 or 7"),
+    (lambda: pc.start_competition("banana", "T", "Build"), "No project"),
+    (lambda: pc.start_competition("Orbit", "T", " "), "needs a title and a task"),
+    (lambda: pc.start_competition("Orbit", "T", "Build", judge="astra"), "No judge called"),
+])
+def test_an_unclear_competition_starts_nothing(arena, call, error):
+    with pytest.raises(ToolError, match=error):
+        run(call())
+    assert not [c for c in arena.seen if c[0] == "POST"]
+
+
+def test_a_judged_competition(arena):
+    out = run(pc.start_competition("orbit", "Best home", "Redesign the home screen", "Looks", judge="me"))
+    assert out["setup_chat_id"] == "c_5" and out["judge"] == "the user"
+    assert arena.seen[-1] == ("POST", "/projects/p_0/competitions", {
+        "title": "Best home", "build": "Redesign the home screen", "judge_by": "Looks", "judge": "human", "rounds": 3,
+        "target": 9.0, "minutes": 60, "auto_start": True,
+        "competitors": [{"kind": "claude", "model": "opus"}, {"kind": "codex", "model": "sol"}]})
+
+
+def comp(**kw):
+    return {"slug": "tank-duel", "title": "Tank duel", "project_id": "p_2", "project_name": "Lantern",
+            "format": "bracket", "status": "running", "round": 1, "max_rounds": 2, "updated": "2026-12-13T22:16:44Z",
+            "setup_chat": None, "top": None, "winner": None, "arena": None,
+            "bracket": {"phase": "playing", "level_name": "Final"}, **kw}
+
+
+def test_standings(calls):
+    done = comp(status="done", winner="P1")
+    calls.answers["GET /competitions"] = [done, comp(slug="x", title="Best home", format="standard", bracket=None)]
+    calls.answers["GET /projects/p_2/competitions/tank-duel"] = {
+        **{k: v for k, v in done.items() if not k.startswith("project")}, "live": [],
+        "spec": {"roster": [{"label": "P1", "model": "opus"}]},
+        "leaderboard": {"entries": [{"label": "P1", "score": 10.0, "dq": False, "summary": "Champion"}]}}
+    out = run(pc.check_competitions("the tanks bracket"))
+    assert out["winner"] == "opus (P1)" and out["standings"][0]["score"] == 10.0
+    # The ones going on come first.
+    assert [c["title"] for c in run(pc.check_competitions())["competitions"]] == ["Best home", "Tank duel"]
+
+
+@pytest.mark.parametrize("status,now,path", [
+    ("running", False, "/projects/p_2/competitions/tank-duel/stop"),
+    ("running", True, "/projects/p_2/competitions/tank-duel/end"),
+    ("ready", False, "/projects/p_2/competitions/tank-duel/end"),
+    ("setup", True, "/chats/c_5/stop")])
+def test_stop_a_competition(calls, status, now, path):
+    calls.answers["GET /competitions"] = [comp(status=status, setup_chat="c_5")]
+    calls.answers[f"POST {path}"] = {}
+    run(pc.stop_competition("tank duel", right_now=now))
+    assert [c[1] for c in calls.seen if c[0] == "POST"] == [path]
+
+
+@pytest.mark.parametrize("name", ["", "duel", "chess"])
+def test_an_unclear_stop_stops_nothing(calls, name):
+    calls.answers["GET /competitions"] = [comp(), comp(slug="tank-duel-2", title="Tank duel two")]
+    with pytest.raises(ToolError, match="Nothing was stopped"):
+        run(pc.stop_competition(name))
+    assert not [c for c in calls.seen if c[0] == "POST"]
+
+
+def test_limits_are_in_the_schema():
+    tools = {t.name: t.input_schema for t in run(pc.server.list_tools())}
+    assert tools["start_arena"].get("required", []) == [] and tools["start_bracket"].get("required", []) == []
+    assert tools["start_arena"]["properties"]["how_many"]["maximum"] == 12
+
+
 def door(headers, allowed=()):
     async def inner(scope, receive, send):
         await send({"type": "http.response.start", "status": 200, "headers": []})

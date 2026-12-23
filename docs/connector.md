@@ -13,6 +13,11 @@ lag", then later "how is Lantern doing?".
 | `check_status` | Recent work, one project's work, or one chat's last reply |
 | `answer_question` | Passes on your answer to a question an agent asked |
 | `stop_work` | Stops the run in one chat |
+| `start_competition` | Several agents do the same task in one project, and a judge scores them |
+| `start_bracket` | Agents write bots for a game, which play a 1v1 knockout |
+| `start_arena` | The same, with every bot in every game, for points |
+| `check_competitions` | What is going on, or one competition's standings and winner |
+| `stop_competition` | Stops one after its round, or at once |
 
 **Routing.** The connector matches the project by name, ignoring case, spaces and
 punctuation. When a name is unknown or could mean several projects it sends nothing and
@@ -28,12 +33,24 @@ are always the latest of their kind, so "Opus 4" is refused rather than run on a
 New app widget, so it needs `new_app_skill` set on the server ([api.md](api.md)). Put a name
 in the request ("a stopwatch called Lap Dog") or Party picks one.
 
+**Competitions.** The three start tools call `POST /projects/{id}/competitions`, as the app's
+New competition screen does, with `auto_start` on.
+
+- *Models* are matched by name ("opus", "GPT Sol", "Gemini Pro", "Qwen"). A name that fits
+  several, such as "Gemini", starts nothing and returns the choices. With no names you get a
+  mix, one from each provider first: 4 competitors in a bracket or arena, 2 in a judged one.
+- *Games* are the `games/<name>/` folders of your projects. The connector looks through them
+  all, so you only name a game when there is more than one.
+- *A judged competition* first gets a setup chat that writes the brief and the scoring, then
+  starts by itself.
+- *Stopping* one that is still being set up stops its setup chat.
+
 **Replies.** `send_instruction` and `create_project` return at once. A connector cannot make Claude speak up
 later, so ask for the status when you want it.
 
 ## Security
 
-Whoever holds the connector's token can create projects and start agents that act on your machine with
+Whoever holds the connector's token can create projects, start agents and run competitions of up to 12 agents that act on your machine with
 whatever permissions your chats have (`skip_permissions`). So:
 
 - It is a separate process on `127.0.0.1`. Point the public tunnel at it, only at `/mcp`,
