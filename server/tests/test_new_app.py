@@ -44,6 +44,15 @@ def test_off_without_instructions_and_nothing_is_made(env, on):
     assert list(apps.iterdir()) == []
 
 
+def test_it_is_built_on_the_model_asked_for(env, on):
+    cfg, apps, _ = on
+    c = env.client(**cfg)
+    assert c.post("/new-app", json={"text": "a timer", "model": "m_gone"}).status_code == 400
+    assert list(apps.iterdir()) == []
+    assert c.post("/new-app", json={"text": "a timer", "model": "claude:sonnet"}).json()["chat"]["model"] == "claude:sonnet"
+    assert c.post("/new-app", json={"text": "a timer"}).json()["chat"]["model"] == ""
+
+
 def test_names():
     assert new_app.clean_name('"Tip Split"\n') == "Tip Split"
     assert new_app.clean_name("Here is a long sentence instead of a name") == ""

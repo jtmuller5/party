@@ -69,6 +69,83 @@ def test_follow_up_goes_to_the_same_chat(calls):
         run(pc.send_instruction("Also this", project="Orbit", chat_id="c_1"))
 
 
+def row(id, label, short="", **kw):
+    return {"id": id, "label": label, "short": short, "provider": id.split(":")[0], **kw}
+
+
+LISTED = [row("role:smart", "GLM · the smart role", "GLM"), row("claude", "Claude plan (default)", "Claude"),
+          row("claude:opus", "Opus (latest)", "Opus"), row("claude:sonnet", "Sonnet (latest)", "Sonnet"),
+          row("local", "Local (GLM, all Sparks)", "GLM"), row("local:qwen", "Local (Qwen4 35B)", "Qwen"),
+          row("local:qwen38", "Local (Qwen 3.8 Flash)", "Qwen 3.8", unavailable="Not being served"),
+          row("gemini:pro", "Gemini Pro · Antigravity", "Gemini Pro"),
+          row("gemini:flash", "Gemini Flash · Antigravity", "Gemini Flash"),
+          row("codex:sol", "GPT Sol · Codex", "Sol")]
+
+
+@pytest.fixture
+def models(calls, monkeypatch):
+    """`calls` with a gateway behind it. `gw.up` False is the gateway being down."""
+    calls.answers["GET /models"] = {"gateway": "http://gw", "models": [
+        {"id": "", "label": "Claude Code default", "builtin": True}, {"id": "opus", "label": "Opus", "builtin": True},
+        {"id": "gw:local", "label": "Local", "builtin": True, "gateway": True},
+        {"id": "m_1", "label": "My Box", "builtin": False}]}
+    calls.answers["GET /settings"] = {"chat_model": ""}
+    calls.up = True
+
+    def gateway(req):
+        assert str(req.url) == "http://gw/models" and "authorization" not in req.headers
+        return httpx.Response(200, json={"models": LISTED}) if calls.up else httpx.Response(502)
+    real = httpx.AsyncClient
+    monkeypatch.setattr(pc.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(gateway), **kw))
+    return calls
+
+
+def test_the_models_are_the_pickers(models):
+    out = run(pc.list_models())
+    assert [m["model"] for m in out["models"]] == [m["id"] for m in LISTED[1:]] + ["m_1"]
+    assert out["default"] == "Claude plan (default)" and "note" not in out
+    assert [m["model"] for m in out["models"] if m.get("unavailable")] == ["local:qwen38"]
+    models.up = False
+    out = run(pc.list_models())
+    assert [m["model"] for m in out["models"]] == ["claude", "opus", "m_1"] and out["note"]
+
+
+@pytest.mark.parametrize("said,id", [
+    ("Sonnet", "claude:sonnet"), ("the latest Opus model", "claude:opus"), ("claude opus", "claude:opus"),
+    ("GLM", "local"), ("qwen", "local:qwen"), ("GPT Sol", "codex:sol"), ("gemini flash", "gemini:flash"),
+    ("local:qwen", "local:qwen"), ("my box", "m_1"), ("default", ""),
+])
+def test_a_named_model_is_the_one_used(models, said, id):
+    assert "model" in run(pc.send_instruction("Fix it", project="lantern", model=said))
+    assert models.seen[-1] == ("POST", "/chats", {"project_id": "p_2", "text": "Fix it", "model": id})
+
+
+@pytest.mark.parametrize("said", ["Gemini", "banana", "Opus 4", "qwen 3.8", "the model"])
+def test_an_unclear_model_sends_nothing(models, said):
+    for call in (pc.send_instruction("Fix it", project="lantern", model=said), pc.create_project("A timer", model=said)):
+        with pytest.raises(ToolError, match="Nothing was sent"):
+            run(call)
+    assert not [c for c in models.seen if c[0] == "POST"]
+
+
+def test_a_follow_up_can_change_the_model(models):
+    models.answers["GET /chats/c_1"] = {"chat": chat(model="claude:opus"), "messages": [], "steps": []}
+    models.answers["PATCH /chats/c_1"] = {}
+    models.answers["POST /chats/c_1/messages"] = {}
+    run(pc.send_instruction("Go on", chat_id="c_1", model="sonnet"))
+    assert [c[2] for c in models.seen[-2:]] == [{"model": "claude:sonnet"}, {"text": "Go on"}]
+    del models.answers["POST /chats/c_1/messages"]      # refused: the chat is left as it was
+    with pytest.raises(ToolError, match="refused"):
+        run(pc.send_instruction("Go on", chat_id="c_1", model="sonnet"))
+    assert models.seen[-1] == ("PATCH", "/chats/c_1", {"model": "claude:opus"})
+
+
+def test_a_new_project_can_be_built_on_a_model(models):
+    models.answers["POST /new-app"] = {"project": {"id": "p_9", "name": "T", "path": "/x/t"}, "chat": chat(id="c_9")}
+    assert run(pc.create_project("A timer", model="sonnet"))["model"] == "Sonnet (latest)"
+    assert models.seen[-1][2] == {"text": "A timer", "model": "claude:sonnet"}
+
+
 def test_a_new_project_is_made_by_the_widgets_route(calls):
     calls.answers["POST /new-app"] = {"project": {"id": "p_9", "name": "Lap Dog", "path": "/x/lap-dog"},
                                       "chat": chat(id="c_9", project_id="p_9", busy=True)}

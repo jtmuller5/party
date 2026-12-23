@@ -1,6 +1,6 @@
 """A new app from one sentence: the "New app" home screen widget.
 
-`POST /new-app {text}` makes a project and starts a chat in it whose first message is the
+`POST /new-app {text, model?}` makes a project and starts a chat in it whose first message is the
 request, followed by a pointer to the instructions to build it by. What an app is made of,
 how it is built and how it reaches the phone are not Party's business: they are in the file
 `new_app_skill` names (a Claude Code skill's SKILL.md, or any instructions). Without that
@@ -22,7 +22,7 @@ import urllib.request
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from . import chats, projects
+from . import chats, models, projects
 from .gateway import APP
 from .state import Party, party
 
@@ -84,6 +84,8 @@ def _free(parent: str, name: str) -> tuple[str, str]:
 
 class NewAppIn(BaseModel):
     text: str
+    # What builds it, as a chat's `model`. '' follows the chat_model setting.
+    model: str = ""
 
 
 @router.post("/new-app")
@@ -98,12 +100,16 @@ def new_app(body: NewAppIn, app: Party = Depends(party)):
         raise HTTPException(400, "text: say what the app should do")
     if len(text) > TEXT_MAX:
         raise HTTPException(400, f"text: at most {TEXT_MAX} characters")
+    # Before the folder is made: the chat would refuse it after.
+    with app.conn() as conn:
+        if not models.known(conn, body.model.strip()):
+            raise HTTPException(400, "model: no such model")
     name = ask_name(cfg.gateway, cfg.new_app_namer, text) or from_words(text)
     with _lock:
         name, path = _free(cfg.new_app_dir, name)
         project = projects.create_project(
             projects.ProjectIn(path=path, name=name, kind="app", create=True, git=True), app)
-    chat = chats.create_chat(chats.ChatIn(project_id=project["id"], text=(
+    chat = chats.create_chat(chats.ChatIn(project_id=project["id"], model=body.model, text=(
         f"{text}\n\n(This is a new app, asked for from the home screen. Its folder is this empty project, "
         f"called \"{name}\". Build it by following {cfg.new_app_skill}.)")), app)
     return {"project": project, "chat": chat}

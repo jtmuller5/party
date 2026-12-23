@@ -66,10 +66,10 @@ Code's transcripts on its machine already show (`claude_dir` in the config, else
   the project's open secret cards (see Agents, Cards). `drops`: waiting ones first (oldest
   first), then those closed in the last day (newest first).
 
-**A new app from one sentence.** `POST /new-app` `{text}` → `{"project": Project, "chat": Chat}`:
+**A new app from one sentence.** `POST /new-app` `{text, model?}` → `{"project": Project, "chat": Chat}`:
 names the app, makes its folder in `new_app_dir` (a git repository on `main`) as a project of
 kind `app`, and starts a chat there with the request and a pointer to `new_app_skill`, the
-instructions it is built by. A name already taken gets a number. 501 when the server has no
+instructions it is built by. `model` is what builds it, as for a chat. A name already taken gets a number. 501 when the server has no
 `new_app_skill`, 400 for an empty `text`.
 
 ## Requests (questions from agents)

@@ -7,8 +7,9 @@ lag", then later "how is Lantern doing?".
 | Tool | What it does |
 |---|---|
 | `list_projects` | Names, what is working, what needs you |
-| `send_instruction` | Starts a chat in one project, or continues one by `chat_id` |
-| `create_project` | Makes a project for a new app from a description and starts building it |
+| `list_models` | The models an agent can run on, and the default |
+| `send_instruction` | Starts a chat in one project, or continues one by `chat_id`, on the `model` you name |
+| `create_project` | Makes a project for a new app from a description and starts building it, on the `model` you name |
 | `check_status` | Recent work, one project's work, or one chat's last reply |
 | `answer_question` | Passes on your answer to a question an agent asked |
 | `stop_work` | Stops the run in one chat |
@@ -16,6 +17,12 @@ lag", then later "how is Lantern doing?".
 **Routing.** The connector matches the project by name, ignoring case, spaces and
 punctuation. When a name is unknown or could mean several projects it sends nothing and
 returns the names, so Claude picks the plain match or asks you.
+
+**Models.** Say one ("have Sonnet fix the keyboard lag in Lantern") and that chat runs on it, and
+stays on it. Say none and it is the server's default. The list is the app's own picker: the
+gateway's models, less its roles, and any added in Party. A name that is unknown, unclear or
+not being served sends nothing and says so; it never falls back to the default. Plan models
+are always the latest of their kind, so "Opus 4" is refused rather than run on another.
 
 **New apps.** `create_project` calls `POST /new-app`, the same route as the home screen's
 New app widget, so it needs `new_app_skill` set on the server ([api.md](api.md)). Put a name

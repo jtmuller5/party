@@ -1,5 +1,5 @@
 """Party's connector: a small remote MCP server that lets Claude, voice chat included, hand
-work to the projects in Party. It offers six tools and nothing else of Party's API.
+work to the projects in Party. It offers a few tools and nothing else of Party's API.
 
 It is its own process, on loopback, so the public tunnel in front of it never points at
 Party. Every request needs the connector's own token, which is not Party's token.
@@ -43,6 +43,9 @@ but do not add requirements the user did not give.
 
 For a new app that is not in Party yet, use create_project, not send_instruction. Call it \
 once per app.
+
+When the user names a model, pass it as `model`, as they said it. When they do not, leave \
+it out and the default is used; never choose one for them. list_models has the names.
 
 Work takes minutes or longer. Both return at once and nothing tells you when \
 it is done: say it was sent, do not wait or poll, and call check_status when the user asks. \
@@ -128,6 +131,66 @@ async def find_project(said: str) -> dict:
                     "If one is plainly what they said, misheard, use it; otherwise ask.")
 
 
+# --- Finding the model ----------------------------------------------------------------
+
+async def pickable() -> tuple[list[dict], str, bool]:
+    """(models, the default's id, whether the list is whole). The gateway's list and the models
+    added in Party, as the phone's picker shows them; with no gateway, or a silent one,
+    Party's own. Without the gateway's roles: each reaches a server already on the list."""
+    got = await party("GET", "/models")
+    default = (await party("GET", "/settings")).get("chat_model") or "claude"
+    own = [m for m in got["models"] if not m.get("gateway")]
+    rows, whole = [], True
+    if got.get("gateway"):
+        try:
+            # Not `client`: Party's token is not the gateway's to see.
+            async with httpx.AsyncClient(timeout=5) as c:
+                r = await c.get(got["gateway"].rstrip("/") + "/models")
+                r.raise_for_status()
+                rows = [m for m in r.json()["models"] if m.get("provider") != "role"]
+        except (httpx.HTTPError, ValueError, KeyError):
+            whole = False
+    if rows:
+        own = [m for m in own if not m["builtin"]]
+    models = [{"id": m["id"] or "claude", "name": m.get("label") or m["id"], "short": m.get("short") or "",
+               "group": m.get("group") or ("Claude plan" if m.get("builtin") else "Added in Party"),
+               "unavailable": m.get("unavailable") or ""} for m in rows + own]
+    return models, default, whole
+
+
+def match_model(models: list[dict], said: str) -> list[dict]:
+    """The models `said` may mean, exact names first. Every word must be the model's: "Opus 4"
+    is not Opus, which is whichever is latest."""
+    if any(said == m["id"] for m in models):
+        return [m for m in models if said == m["id"]]
+    asked = [w for w in words(said).split() if w not in ("the", "model", "latest")]
+    squash = "".join(asked)
+    if not squash:
+        return []
+    exact = [m for m in models if squash in [words(m[k]).replace(" ", "") for k in ("id", "short", "name")]]
+    return exact or [m for m in models
+                     if set(asked) <= set(words(f"{m['id']} {m['short']} {m['name']}").split())]
+
+
+async def find_model(said: str) -> dict:
+    """The model `said` names. Party takes any string as a model and only fails when the turn
+    runs, so an unclear one is refused here, before anything is sent."""
+    models, default, whole = await pickable()
+    if words(said) in ("default", "the default"):
+        return {"id": "", "name": next((m["name"] for m in models if m["id"] == default), default)}
+    found = match_model(models, said)
+    if len(found) == 1 and not found[0]["unavailable"]:
+        return found[0]
+    if len(found) == 1:
+        raise ToolError(f"{found[0]['name']} cannot be used now: {found[0]['unavailable']}. Nothing was sent.")
+    names = ", ".join(m["name"] for m in (found or models) if not m["unavailable"])
+    if found:
+        raise ToolError(f"The model “{said}” could be: {names}. Nothing was sent. Ask the user which one.")
+    raise ToolError(f"No model called “{said}”. Nothing was sent. The models are: {names}. Versions cannot be "
+                    "picked: “latest” is all there is. If one is plainly what they said, use it; otherwise ask."
+                    + ("" if whole else " Party's model gateway is not answering, so some are missing."))
+
+
 # --- Shapes --------------------------------------------------------------------------
 
 def ago(t: float) -> str:
@@ -208,13 +271,27 @@ async def list_projects() -> dict:
         for p in await party("GET", "/projects")]}
 
 
+@server.tool(title="List models", annotations=READ)
+async def list_models() -> dict:
+    """The models an agent can run on, for the `model` of send_instruction and create_project.
+    `default` is used when none is given. One marked unavailable cannot be used now."""
+    models, default, whole = await pickable()
+    return {"models": [{"model": m["id"], "name": m["name"], "group": m["group"],
+                        **({"default": True} if m["id"] == default else {}),
+                        **({"unavailable": m["unavailable"]} if m["unavailable"] else {})} for m in models],
+            "default": next((m["name"] for m in models if m["id"] == default), default),
+            **({} if whole else {"note": "Party's model gateway is not answering, so some models are missing."})}
+
+
 @server.tool(title="Send an instruction", annotations=WRITE)
-async def send_instruction(instruction: str, project: str = "", chat_id: str = "") -> dict:
+async def send_instruction(instruction: str, project: str = "", chat_id: str = "", model: str = "") -> dict:
     """Give work, or a question, to the agent of one project. It starts at once and runs on its own.
 
     instruction: the whole request, in words that make sense without this conversation.
     project: the project's name as the user said it. Needed unless chat_id is given.
-    chat_id: continue this earlier piece of work instead of starting a new one."""
+    chat_id: continue this earlier piece of work instead of starting a new one.
+    model: only if the user named one, as they said it (see list_models). With chat_id, the
+    chat stays on it from here; "default" puts it back."""
     text = instruction.strip()
     if not text:
         raise ToolError("The instruction is empty.")
@@ -226,34 +303,46 @@ async def send_instruction(instruction: str, project: str = "", chat_id: str = "
         name = names.get(chat["project_id"], "?")
         if project and chat["project_id"] != (await find_project(project))["id"]:
             raise ToolError(f"That chat belongs to {name}, not {project}. Nothing was sent.")
-        await party("POST", f"/chats/{chat['id']}/messages", json={"text": text})
-        return {"sent_to": name, "chat_id": chat["id"], "queued": chat["busy"]}
+        on = await find_model(model) if model.strip() else None
+        if on:
+            await party("PATCH", f"/chats/{chat['id']}", json={"model": on["id"]})
+        try:
+            await party("POST", f"/chats/{chat['id']}/messages", json={"text": text})
+        except ToolError:
+            if on:
+                await party("PATCH", f"/chats/{chat['id']}", json={"model": chat["model"]})
+            raise
+        return {"sent_to": name, "chat_id": chat["id"], "queued": chat["busy"], **_model(on)}
     if not project:
         raise ToolError("Which project? Nothing was sent. Call list_projects, or ask the user.")
     p = await find_project(project)
-    chat = await party("POST", "/chats", json={"project_id": p["id"], "text": text})
+    on = await find_model(model) if model.strip() else None
+    chat = await party("POST", "/chats", json={
+        "project_id": p["id"], "text": text, **({"model": on["id"]} if on else {})})
     log.info("sent to %s: %s", p["name"], chat["id"])
-    return {"sent_to": p["name"], "chat_id": chat["id"], "queued": False}
+    return {"sent_to": p["name"], "chat_id": chat["id"], "queued": False, **_model(on)}
 
 
 @server.tool(title="Create a project", annotations=CREATE)
-async def create_project(request: str) -> dict:
+async def create_project(request: str, model: str = "") -> dict:
     """Make a new project for a new phone app, and start an agent building it at once. Only
     when the user asks for a new app; it cannot make an empty project or add an existing folder.
 
     request: what the app should do, in the user's words and complete without this
-    conversation. If they gave it a name, include it as: called <Name>. Else Party names it."""
+    conversation. If they gave it a name, include it as: called <Name>. Else Party names it.
+    model: only if the user named one, as they said it (see list_models)."""
     text = request.strip()
     if not text:
         raise ToolError("Nothing was made. Ask the user what the app should do.")
     if len(text) > TEXT_MAX:
         raise ToolError(f"Nothing was made. The request is over {TEXT_MAX} characters.")
+    on = await find_model(model) if model.strip() else None
     # The home screen widget's own route: Party names it, makes the folder and starts the chat.
-    made = await party("POST", "/new-app", json={"text": text}, timeout=60, unsure=(
+    made = await party("POST", "/new-app", json={"text": text, **({"model": on["id"]} if on else {})}, timeout=60, unsure=(
         "The project may still have been made: look in list_projects before trying again."))
     p, chat = made["project"], made["chat"]
     log.info("made %s: %s", p["name"], chat["id"])
-    return {"created": p["name"], "folder": os.path.basename(p["path"]), "chat_id": chat["id"]}
+    return {"created": p["name"], "folder": os.path.basename(p["path"]), "chat_id": chat["id"], **_model(on)}
 
 
 @server.tool(title="Check status", annotations=READ)
@@ -327,6 +416,10 @@ def _id(chat_id: str) -> str:
     if not re.fullmatch(r"c_[0-9a-zA-Z]{1,32}", chat_id):
         raise ToolError("No such chat.")
     return chat_id
+
+
+def _model(on: Optional[dict]) -> dict:
+    return {"model": on["name"]} if on else {}
 
 
 def _count(questions: list, answers: list[str]) -> None:
