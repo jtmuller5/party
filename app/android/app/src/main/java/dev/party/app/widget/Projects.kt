@@ -11,6 +11,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.provider.Settings
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -96,6 +97,19 @@ object Projects {
         e.apply()
     }
 
+    /** What the last draw was, told to the server with the next fetch (its access log keeps it). */
+    fun drew(ctx: Context, what: String) = prefs(ctx).edit().putString("drew", what).apply()
+
+    /** True once for each build of the app and each start of the phone. */
+    fun settling(ctx: Context): Boolean {
+        val build = ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
+        val boot = Settings.Global.getInt(ctx.contentResolver, Settings.Global.BOOT_COUNT, 0)
+        val now = "$build.$boot"
+        if (prefs(ctx).getString("settled", "") == now) return false
+        prefs(ctx).edit().putString("settled", now).apply()
+        return true
+    }
+
     /**
      * Blocking. The projects as the app's grid has them by default: pinned, then by name.
      * [changed] is called when there is something new to show: the list at once, with
@@ -104,7 +118,7 @@ object Projects {
     @Synchronized
     fun refresh(ctx: Context, changed: () -> Unit) {
         measure(ctx)
-        val got = JSONArray(String(call(ctx, "GET", "/projects")))
+        val got = JSONArray(String(call(ctx, "GET", "/projects?widget=${Uri.encode(prefs(ctx).getString("drew", ""))}")))
         val shown = (0 until got.length()).map { got.getJSONObject(it) }
             .filter { !it.optBoolean("archived") && !it.optBoolean("missing") }
             .sortedWith(compareBy({ !it.optBoolean("pinned") }, { it.getString("name").lowercase() }))

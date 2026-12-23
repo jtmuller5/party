@@ -36,7 +36,9 @@ is handed to the launcher up front (`RemoteCollectionItems`), so scrolling never
 this app; icons are fetched six at a time (`/icon?size=`), and each widget is
 handed them at the size it draws them: three quarters of a column, so fewer columns means
 larger icons. An app update or a restart puts the widget back to its initial layout until the
-next draw, so that layout says "Loading projects…", never "No projects yet". Its picker preview (`drawable/widget_preview.png`) is drawn with made-up names.
+next draw, so that layout says "Loading projects…", never "No projects yet". A launcher can lose that draw
+(seen on a Samsung), so it is made again 5 s and a minute later (`RedrawJob`) and when Party first goes
+behind. Each fetch tells the server how the last draw went (`GET /projects?widget=`, in its access log). Its picker preview (`drawable/widget_preview.png`) is drawn with made-up names.
 
 **The New app widget** (`NewAppWidget.kt`) is a second widget: one tap opens the same message
 box, and Send posts the text to `POST /new-app`. The server names the app, makes a project for

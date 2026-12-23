@@ -1,11 +1,17 @@
 package dev.party.app
 
 import com.facebook.react.ReactActivity
+import dev.party.app.widget.ProjectsWidget
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
 import com.facebook.react.defaults.DefaultReactActivityDelegate
 
 class MainActivity : ReactActivity() {
+
+  override fun onStop() {
+    super.onStop()
+    ProjectsWidget.left(applicationContext)
+  }
 
   override fun getMainComponentName(): String = "Party"
 

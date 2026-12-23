@@ -1,6 +1,10 @@
 package dev.party.app.widget
 
 import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
@@ -40,10 +44,11 @@ import kotlin.math.sqrt
  */
 class ProjectsWidget : AppWidgetProvider() {
     override fun onUpdate(ctx: Context, manager: AppWidgetManager, ids: IntArray) {
+        RedrawJob.afterUpdate(ctx)
         val pending = goAsync()
         thread {
             try {
-                draw(ctx, ids)
+                draw(ctx, ids, why = "update")
                 // A broadcast has about ten seconds; a slower fetch carries on while it may.
                 fetch(ctx.applicationContext).join(8_000)
             } finally {
@@ -57,7 +62,7 @@ class ProjectsWidget : AppWidgetProvider() {
         val pending = goAsync()
         thread {
             try {
-                if (iconPx(ctx, id, Projects.list(ctx).size) > Projects.drawnPx(ctx, id)) draw(ctx, intArrayOf(id))
+                if (iconPx(ctx, id, Projects.list(ctx).size) > Projects.drawnPx(ctx, id)) draw(ctx, intArrayOf(id), why = "resized")
             } finally {
                 pending.finish()
             }
@@ -96,32 +101,62 @@ class ProjectsWidget : AppWidgetProvider() {
             return minOf(drawn, room).toInt().coerceAtLeast(48)
         }
 
+        private var left = false
+
+        /**
+         * Party went behind, so the home screen is likely in front: draw once more, the first
+         * time after each start. A draw made while the launcher was away can be lost (seen on
+         * a Samsung after an update of the app: its first layout stayed).
+         */
+        fun left(ctx: Context) {
+            if (left) return
+            left = true
+            thread {
+                Thread.sleep(1_000)
+                NewAppWidget.redraw(ctx)
+                if (ids(ctx).isEmpty()) return@thread
+                draw(ctx, why = "left")
+                fetch(ctx)
+            }
+        }
+
         /** Off the main thread: it reads every icon. */
         @Synchronized
-        fun draw(ctx: Context, ids: IntArray = ids(ctx), problem: String? = null) {
+        fun draw(ctx: Context, ids: IntArray = ids(ctx), problem: String? = null, why: String = "changed") {
             if (ids.isEmpty()) return
             val manager = AppWidgetManager.getInstance(ctx)
             val tiles = Projects.list(ctx)
             for (id in ids) {
                 val px = iconPx(ctx, id, tiles.size)
-                val v = frame(ctx, id, tiles.isEmpty(), problem)
-                val atOnce = Build.VERSION.SDK_INT >= 31 && tiles.size <= MOST_AT_ONCE
-                if (atOnce) {
-                    val items = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true).setViewTypeCount(1)
-                    tiles.forEach { items.addItem(it.id.hashCode().toLong(), tile(ctx, it, Projects.icon(ctx, it.id, px))) }
-                    v.setRemoteAdapter(R.id.widget_grid, items.build())
-                } else {
-                    // The data makes it this widget's own: extras alone do not tell two apart.
-                    val service = Intent(ctx, ProjectsWidgetService::class.java)
-                        .setData(Uri.parse("party-widget://$id"))
-                        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-                    @Suppress("DEPRECATION") v.setRemoteAdapter(R.id.widget_grid, service)
+                try {
+                    hand(ctx, manager, id, tiles, px, problem, Build.VERSION.SDK_INT >= 31 && tiles.size <= MOST_AT_ONCE)
+                    Projects.drew(ctx, "$why.${tiles.size}.$px")
+                } catch (e: RuntimeException) {
+                    // Too much for one go on this phone: the launcher asks for the tiles instead.
+                    Log.w("PartyWidget", "not drawn in one go", e)
+                    hand(ctx, manager, id, tiles, px, problem, false)
+                    Projects.drew(ctx, "$why.${tiles.size}.$px.${e.javaClass.simpleName}")
                 }
-                manager.updateAppWidget(id, v)
                 Projects.setDrawnPx(ctx, id, px)
-                @Suppress("DEPRECATION")
-                if (!atOnce) manager.notifyAppWidgetViewDataChanged(id, R.id.widget_grid)
             }
+        }
+
+        private fun hand(ctx: Context, manager: AppWidgetManager, id: Int, tiles: List<Tile>, px: Int, problem: String?, atOnce: Boolean) {
+            val v = frame(ctx, id, tiles.isEmpty(), problem)
+            if (atOnce && Build.VERSION.SDK_INT >= 31) {
+                val items = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true).setViewTypeCount(1)
+                tiles.forEach { items.addItem(it.id.hashCode().toLong(), tile(ctx, it, Projects.icon(ctx, it.id, px))) }
+                v.setRemoteAdapter(R.id.widget_grid, items.build())
+            } else {
+                // The data makes it this widget's own: extras alone do not tell two apart.
+                val service = Intent(ctx, ProjectsWidgetService::class.java)
+                    .setData(Uri.parse("party-widget://$id"))
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                @Suppress("DEPRECATION") v.setRemoteAdapter(R.id.widget_grid, service)
+            }
+            manager.updateAppWidget(id, v)
+            @Suppress("DEPRECATION")
+            if (!atOnce) manager.notifyAppWidgetViewDataChanged(id, R.id.widget_grid)
         }
 
         /** The widget around its tiles. */
@@ -179,6 +214,43 @@ class ProjectsWidget : AppWidgetProvider() {
             } catch (e: Exception) {
                 Log.w("PartyWidget", "projects not refreshed: ${e.message}")
                 if (!Projects.fetched(ctx)) draw(ctx, problem = (e as? CallFailed)?.message ?: "Cannot reach the server")
+            }
+        }
+    }
+}
+
+/**
+ * Draws again a little after Android asked for an update, and once more a minute later: by
+ * then a launcher that was still taking in a new build of Party is ready to show it.
+ */
+class RedrawJob : JobService() {
+    override fun onStartJob(params: JobParameters): Boolean {
+        thread {
+            try {
+                NewAppWidget.redraw(applicationContext)
+                ProjectsWidget.draw(applicationContext, why = "job${params.jobId - FIRST}")
+                ProjectsWidget.fetch(applicationContext).join(30_000)
+            } finally {
+                jobFinished(params, false)
+            }
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters) = false
+
+    companion object {
+        private const val FIRST = 4110
+
+        /** Only for a new build or a restart, not for the hourly update. */
+        fun afterUpdate(ctx: Context) {
+            if (!Projects.settling(ctx)) return
+            val jobs = ctx.getSystemService(JobScheduler::class.java)
+            listOf(5_000L, 60_000L).forEachIndexed { i, wait ->
+                jobs.schedule(
+                    JobInfo.Builder(FIRST + i, ComponentName(ctx, RedrawJob::class.java))
+                        .setMinimumLatency(wait).setOverrideDeadline(wait + 15_000).build(),
+                )
             }
         }
     }
