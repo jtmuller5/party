@@ -1,0 +1,54 @@
+# The connector: Party from a Claude chat
+
+`connector/` is a remote MCP server. Added to Claude as a custom connector, it lets a
+normal chat pass work to the agents in your projects: "tell Lantern to fix the keyboard
+lag", then later "how is Lantern doing?".
+
+| Tool | What it does |
+|---|---|
+| `list_projects` | Names, what is working, what needs you |
+| `send_instruction` | Starts a chat in one project, or continues one by `chat_id` |
+| `check_status` | Recent work, one project's work, or one chat's last reply |
+| `answer_question` | Passes on your answer to a question an agent asked |
+| `stop_work` | Stops the run in one chat |
+
+**Routing.** The connector matches the project by name, ignoring case, spaces and
+punctuation. When a name is unknown or could mean several projects it sends nothing and
+returns the names, so Claude picks the plain match or asks you.
+
+**Replies.** `send_instruction` returns at once. A connector cannot make Claude speak up
+later, so ask for the status when you want it.
+
+## Security
+
+Whoever holds the connector's token can start agents that act on your machine with
+whatever permissions your chats have (`skip_permissions`). So:
+
+- It is a separate process on `127.0.0.1`. Point the public tunnel at it, only at `/mcp`,
+  and never at Party.
+- It has its own token, not Party's. To cut access, replace the file and restart.
+- Set `allowed_ips` to Anthropic's
+  [outbound ranges](https://platform.claude.com/docs/en/api/ip-addresses). The check reads
+  `CF-Connecting-IP`, so it needs a Cloudflare tunnel; leave it empty behind anything else.
+  All Claude users share those addresses, so the token is still the real lock.
+
+## Set up
+
+```bash
+(umask 077; openssl rand -hex 32 > ~/.config/party/connector_token)
+```
+
+`~/.config/party/connector.toml`:
+
+```toml
+party_url = "http://127.0.0.1:8140"
+port = 8142
+allowed_ips = ["160.79.104.0/21", "153.61.216.0/21"]
+```
+
+Run it with `cd connector && uv run python party_connector.py`, route an HTTPS host name to
+it, then in Claude open Customize > Connectors > Add custom connector. The URL is
+`https://<host>/mcp`, sign-in is an API key, the header is `Authorization` and its value is
+`Bearer <token>`.
+
+Tests: `cd connector && uv run pytest`.
