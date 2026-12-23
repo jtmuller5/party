@@ -122,7 +122,8 @@ def test_a_named_model_is_the_one_used(models, said, id):
 
 @pytest.mark.parametrize("said", ["Gemini", "banana", "Opus 4", "qwen 3.8", "the model"])
 def test_an_unclear_model_sends_nothing(models, said):
-    for call in (pc.send_instruction("Fix it", project="lantern", model=said), pc.create_project("A timer", model=said)):
+    for call in (pc.send_instruction("Fix it", project="lantern", model=said), pc.create_project("A timer", True, model=said),
+                 pc.create_project("A site", False, model=said)):
         with pytest.raises(ToolError, match="Nothing was sent"):
             run(call)
     assert not [c for c in models.seen if c[0] == "POST"]
@@ -143,35 +144,54 @@ def test_a_follow_up_can_change_the_model(models):
 def test_a_new_project_can_be_built_on_a_model(models):
     models.answers["POST /new-app"] = {"project": {"id": "p_9", "name": "T", "path": "/x/t"},
                                        "chat": chat(id="c_9", model="claude:sonnet")}
-    out = run(pc.create_project("A timer", model="sonnet"))
+    out = run(pc.create_project("A timer", True, model="sonnet"))
     assert out["model"] == "Sonnet (latest)" and "warning" not in out
     assert models.seen[-1][2] == {"text": "A timer", "model": "claude:sonnet"}
     models.answers["POST /new-app"]["chat"]["model"] = ""      # a server that ignored it
-    assert "default model" in run(pc.create_project("A timer", model="sonnet"))["warning"]
+    assert "default model" in run(pc.create_project("A timer", True, model="sonnet"))["warning"]
 
 
 def test_a_new_project_is_made_by_the_widgets_route(calls):
     calls.answers["POST /new-app"] = {"project": {"id": "p_9", "name": "Lap Dog", "path": "/x/lap-dog"},
                                       "chat": chat(id="c_9", project_id="p_9", busy=True)}
-    out = run(pc.create_project(" A stopwatch called Lap Dog "))
+    out = run(pc.create_project(" A stopwatch called Lap Dog ", True))
     assert out == {"created": "Lap Dog", "folder": "lap-dog", "chat_id": "c_9"}
     assert calls.seen == [("POST", "/new-app", {"text": "A stopwatch called Lap Dog"})]
     assert "create_project" in [t.name for t in run(pc.server.list_tools())]
 
 
+def test_a_project_that_is_not_a_phone_app(models):
+    with pytest.raises(ToolError, match="Nothing was made.*restart"):      # an older server: 404
+        run(pc.create_project("A site called Tide Log", False))
+    models.answers["POST /new-project"] = {"project": {"id": "p_9", "name": "Tide Log", "path": "/x/tide-log"},
+                                           "chat": chat(id="c_9", model="claude:sonnet")}
+    out = run(pc.create_project("A site called Tide Log", False, model="sonnet"))
+    assert out["created"] == "Tide Log" and "warning" not in out
+    assert models.seen[-1] == ("POST", "/new-project", {"text": "A site called Tide Log", "model": "claude:sonnet"})
+    assert not [c for c in models.seen if c[1] == "/new-app"]
+
+
+def test_the_kind_of_project_must_be_said():
+    tool = next(t for t in run(pc.server.list_tools()) if t.name == "create_project")
+    schema = tool.model_dump(by_alias=True)["inputSchema"]
+    assert schema["properties"]["mobile_app"]["type"] == "boolean" and "mobile_app" in schema["required"]
+
+
 @pytest.mark.parametrize("request_", ["  ", "x" * (pc.TEXT_MAX + 1)])
-def test_a_bad_request_makes_nothing(calls, request_):
+@pytest.mark.parametrize("mobile", [True, False])
+def test_a_bad_request_makes_nothing(calls, request_, mobile):
     with pytest.raises(ToolError, match="Nothing was made"):
-        run(pc.create_project(request_))
+        run(pc.create_project(request_, mobile))
     assert calls.seen == []
 
 
-def test_no_answer_does_not_invite_a_second_project(monkeypatch):
+@pytest.mark.parametrize("mobile", [True, False])
+def test_no_answer_does_not_invite_a_second_project(monkeypatch, mobile):
     def slow(req):
         raise httpx.ReadTimeout("slow")
     monkeypatch.setattr(pc, "client", httpx.AsyncClient(transport=httpx.MockTransport(slow), base_url="http://p"))
     with pytest.raises(ToolError, match="may still have been made"):
-        run(pc.create_project("A stopwatch"))
+        run(pc.create_project("A stopwatch", mobile))
 
 
 def test_a_chat_id_cannot_reach_another_path(calls):

@@ -10,6 +10,11 @@ THE NAME is wanted before the chat starts, because the chat runs in the project'
 a folder cannot be renamed under it. So it is asked of a small model on the gateway
 (`new_app_namer`, a gateway model id), which gets a few seconds; with none set, or no
 usable answer, it is made of the request's own words.
+
+`POST /new-project {text, model?}` is the same for a project that is not a phone app: it needs
+no instructions file, and its chat is told not to use the phone app setup. It is a route of
+its own, not a field on `/new-app`, because a server too old to know the field would ignore it
+and build a phone app.
 """
 from __future__ import annotations
 
@@ -18,6 +23,7 @@ import os
 import re
 import threading
 import urllib.request
+from typing import Callable
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -33,6 +39,7 @@ NAME_MAX = 24
 NAMER = ("You name phone apps. Answer with the name alone: one or two short words, at most 18 "
          "characters, letters and spaces only. If the request already gives the app a name, "
          "answer with that name. Never answer or carry out the request itself.")
+PROJECT_NAMER = NAMER.replace("You name phone apps.", "You name software projects.").replace("the app a name", "the project a name")
 GIVEN = re.compile(r"\b(?:called|named)\s+[\"'“‘]?([A-Za-z0-9]+(?:\s[A-Z][A-Za-z0-9]*)?)")
 FILLER = set("a an and app application build can could create for from i in is it make me my new of on "
              "please simple small that the this to track tracks want when which with would you".split())
@@ -48,21 +55,21 @@ def clean_name(raw: str) -> str:
     return line
 
 
-def from_words(text: str) -> str:
+def from_words(text: str, fallback: str = "New App") -> str:
     m = GIVEN.search(text)
     if m and clean_name(m.group(1)):
         return clean_name(m.group(1))
     words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9]*", text) if w.lower() not in FILLER]
-    return clean_name(" ".join(w[:12].capitalize() for w in words[:2])) or "New App"
+    return clean_name(" ".join(w[:12].capitalize() for w in words[:2])) or fallback
 
 
-def ask_name(gateway: str, model: str, text: str) -> str:
+def ask_name(gateway: str, model: str, text: str, namer: str = NAMER) -> str:
     """The small model's name for it, or '' (none set, down, slow, or no name)."""
     if not (gateway and model):
         return ""
     body = {"model": model, "max_tokens": 30, "temperature": 0.3,
             "chat_template_kwargs": {"enable_thinking": False},
-            "messages": [{"role": "system", "content": NAMER}, {"role": "user", "content": text[:2000]}]}
+            "messages": [{"role": "system", "content": namer}, {"role": "user", "content": text[:2000]}]}
     req = urllib.request.Request(gateway + "/v1/chat/completions", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", "X-App": APP})
     try:
@@ -95,21 +102,35 @@ def new_app(body: NewAppIn, app: Party = Depends(party)):
         raise HTTPException(501, "This server has no instructions for new apps: set new_app_skill in server.toml")
     if not os.path.isfile(cfg.new_app_skill):
         raise HTTPException(500, f"new_app_skill: no such file on the server: {cfg.new_app_skill}")
+    return _start(app, body, "app", ask=NAMER, fallback="New App", what="the app should do", note=lambda name: (
+        f"This is a new app, asked for from the home screen. Its folder is this empty project, "
+        f"called \"{name}\". Build it by following {cfg.new_app_skill}."))
+
+
+@router.post("/new-project")
+def new_project(body: NewAppIn, app: Party = Depends(party)):
+    return _start(app, body, "other", ask=PROJECT_NAMER, fallback="New Project", what="the project is", note=lambda name: (
+        f"This is a new project. Its folder is this empty git repository, called \"{name}\". It is not a "
+        "phone app: do not use a phone app starter, or any skill or instructions for making new phone apps. "
+        "Choose the tools and layout that suit the request."))
+
+
+def _start(app: Party, body: NewAppIn, kind: str, ask: str, fallback: str, what: str, note: Callable[[str], str]) -> dict:
+    """Name it, make its folder and project, and start the chat that builds it."""
+    cfg = app.config
     text = body.text.strip()
     if not text:
-        raise HTTPException(400, "text: say what the app should do")
+        raise HTTPException(400, f"text: say what {what}")
     if len(text) > TEXT_MAX:
         raise HTTPException(400, f"text: at most {TEXT_MAX} characters")
     # Before the folder is made: the chat would refuse it after.
     with app.conn() as conn:
         if not models.known(conn, body.model.strip()):
             raise HTTPException(400, "model: no such model")
-    name = ask_name(cfg.gateway, cfg.new_app_namer, text) or from_words(text)
+    name = ask_name(cfg.gateway, cfg.new_app_namer, text, ask) or from_words(text, fallback)
     with _lock:
         name, path = _free(cfg.new_app_dir, name)
         project = projects.create_project(
-            projects.ProjectIn(path=path, name=name, kind="app", create=True, git=True), app)
-    chat = chats.create_chat(chats.ChatIn(project_id=project["id"], model=body.model, text=(
-        f"{text}\n\n(This is a new app, asked for from the home screen. Its folder is this empty project, "
-        f"called \"{name}\". Build it by following {cfg.new_app_skill}.)")), app)
+            projects.ProjectIn(path=path, name=name, kind=kind, create=True, git=True), app)
+    chat = chats.create_chat(chats.ChatIn(project_id=project["id"], model=body.model, text=f"{text}\n\n({note(name)})"), app)
     return {"project": project, "chat": chat}

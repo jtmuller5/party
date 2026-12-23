@@ -72,6 +72,10 @@ kind `app`, and starts a chat there with the request and a pointer to `new_app_s
 instructions it is built by. `model` is what builds it, as for a chat. A name already taken gets a number. 501 when the server has no
 `new_app_skill`, 400 for an empty `text`.
 
+**Any other project from one sentence.** `POST /new-project` takes and returns the same. The
+project is of kind `other`, `new_app_skill` is not needed, and the chat is told that this is
+not a phone app.
+
 ## Requests (questions from agents)
 
 An agent asks its user something by writing a file into the project's own folder:

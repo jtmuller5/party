@@ -63,6 +63,27 @@ def test_names():
     assert new_app.from_words("???") == "New App"
 
 
+def test_a_project_that_is_not_a_phone_app(env, on):
+    cfg, apps, skill = on
+    c = env.client(**{**cfg, "new_app_skill": ""})      # it needs no app instructions
+    r = c.post("/new-project", json={"text": "A website called Tide Log", "model": "claude:sonnet"})
+    assert r.status_code == 200, r.text
+    p, chat = r.json()["project"], r.json()["chat"]
+    assert (p["name"], p["path"], p["kind"]) == ("Tide Log", str(apps / "tide-log"), "other")
+    assert (apps / "tide-log" / ".git").is_dir() and chat["model"] == "claude:sonnet"
+    said = c.get(f"/chats/{chat['id']}").json()["messages"][0]["text"]
+    assert said.startswith("A website called Tide Log") and "not a phone app" in said and skill not in said
+    # With the app instructions set, it still does not point at them.
+    c = env.client(**cfg)
+    other = c.post("/new-project", json={"text": "???"}).json()
+    assert other["project"]["name"] == "New Project"
+    assert skill not in c.get(f"/chats/{other['chat']['id']}").json()["messages"][0]["text"]
+    made = len(list(apps.iterdir()))
+    assert c.post("/new-project", json={"text": " "}).status_code == 400
+    assert c.post("/new-project", json={"text": "a site", "model": "m_gone"}).status_code == 400
+    assert len(list(apps.iterdir())) == made
+
+
 def test_a_small_model_names_it(env, on):
     class H(BaseHTTPRequestHandler):
         def do_POST(self):

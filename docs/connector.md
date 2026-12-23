@@ -9,7 +9,7 @@ lag", then later "how is Lantern doing?".
 | `list_projects` | Names, what is working, what needs you |
 | `list_models` | The models an agent can run on, and the default |
 | `send_instruction` | Starts a chat in one project, or continues one by `chat_id`, on the `model` you name |
-| `create_project` | Makes a project for a new app from a description and starts building it, on the `model` you name |
+| `create_project` | Makes a project of any kind from a description and starts building it, on the `model` you name. `mobile_app` says whether it is a phone app |
 | `check_status` | Recent work, one project's work, or one chat's last reply |
 | `answer_question` | Passes on your answer to a question an agent asked |
 | `stop_work` | Stops the run in one chat |
@@ -29,9 +29,13 @@ gateway's models, less its roles, and any added in Party. A name that is unknown
 not being served sends nothing and says so; it never falls back to the default. Plan models
 are always the latest of their kind, so "Opus 4" is refused rather than run on another.
 
-**New apps.** `create_project` calls `POST /new-app`, the same route as the home screen's
-New app widget, so it needs `new_app_skill` set on the server ([api.md](api.md)). Put a name
-in the request ("a stopwatch called Lap Dog") or Party picks one.
+**New projects.** `create_project` has a required input, `mobile_app`. Put a name in the
+request ("a stopwatch called Lap Dog") or Party picks one.
+
+- *True* calls `POST /new-app`, the same route as the home screen's New app widget, so it
+  needs `new_app_skill` set on the server ([api.md](api.md)).
+- *False* calls `POST /new-project`, for a website, a server, a script or anything else. The
+  agent gets an empty git repository and the request, and none of the phone app setup.
 
 **Competitions.** The three start tools call `POST /projects/{id}/competitions`, as the app's
 New competition screen does, with `auto_start` on.

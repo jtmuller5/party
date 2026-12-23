@@ -44,8 +44,9 @@ named none, call list_projects and pick only when one clearly fits; otherwise as
 Write the instruction as a full request, since the agent has not heard this conversation, \
 but do not add requirements the user did not give.
 
-For a new app that is not in Party yet, use create_project, not send_instruction. Call it \
-once per app.
+For something new that is not in Party yet, use create_project, not send_instruction. It \
+makes any kind of project: a phone app, a website, a server, a script, research. Set \
+mobile_app to say whether it is a phone app. Call it once per project.
 
 When the user names a model, pass it as `model`, as they said it. When they do not, leave \
 it out and the default is used; never choose one for them. list_models has the names.
@@ -90,12 +91,15 @@ def load_config() -> dict:
 client: Optional[httpx.AsyncClient] = None   # set by build(); tests put their own here
 
 
-async def party(method: str, path: str, unsure: str = "Nothing is known to have been sent.", **kw):
-    """One call. `unsure` is what to say when no answer came, so it is not known if it worked."""
+async def party(method: str, path: str, unsure: str = "Nothing is known to have been sent.", missing: str = "", **kw):
+    """One call. `unsure` is what to say when no answer came, so it is not known if it worked.
+    `missing` is what to say to a 404, when that means the server is too old for the route."""
     try:
         r = await client.request(method, path, **kw)
     except httpx.HTTPError as e:
         raise ToolError(f"Party did not answer ({type(e).__name__}). {unsure}")
+    if r.status_code == 404 and missing:
+        raise ToolError(missing)
     if r.status_code >= 400:
         try:
             detail = r.json().get("detail")
@@ -334,22 +338,29 @@ async def send_instruction(instruction: str, project: str = "", chat_id: str = "
 
 
 @server.tool(title="Create a project", annotations=CREATE)
-async def create_project(request: str, model: str = "") -> dict:
-    """Make a new project for a new phone app, and start an agent building it at once. Only
-    when the user asks for a new app; it cannot make an empty project or add an existing folder.
+async def create_project(request: str, mobile_app: bool, model: str = "") -> dict:
+    """Make a new project of any kind (a phone app, website, server, script, research) and start
+    an agent building it at once. Only when the user asks for something new; it cannot make an
+    empty project or add an existing folder.
 
-    request: what the app should do, in the user's words and complete without this
-    conversation. If they gave it a name, include it as: called <Name>. Else Party names it.
+    request: what to make, in the user's words and complete without this conversation. If they
+    gave it a name, include it as: called <Name>. Else Party names it.
+    mobile_app: true for an app to install on the user's phone. It is built from the phone app
+    starter, given an icon and sent to the phone. False for anything else, web apps included:
+    a general project with none of that setup. If the user said only "an app" and nothing
+    shows which they mean, ask them.
     model: only if the user named one, as they said it (see list_models)."""
     text = request.strip()
     if not text:
-        raise ToolError("Nothing was made. Ask the user what the app should do.")
+        raise ToolError("Nothing was made. Ask the user what to make.")
     if len(text) > TEXT_MAX:
         raise ToolError(f"Nothing was made. The request is over {TEXT_MAX} characters.")
     on = await find_model(model) if model.strip() else None
-    # The home screen widget's own route: Party names it, makes the folder and starts the chat.
-    made = await party("POST", "/new-app", json={"text": text, **({"model": on["id"]} if on else {})}, timeout=60, unsure=(
-        "The project may still have been made: look in list_projects before trying again."))
+    # Party names it, makes the folder and starts the chat. /new-app is the home screen widget's
+    # own route. A server older than /new-project answers 404, and nothing is made.
+    made = await party("POST", "/new-app" if mobile_app else "/new-project", json={"text": text, **({"model": on["id"]} if on else {})}, timeout=60, unsure=(
+        "The project may still have been made: look in list_projects before trying again."),
+        missing="Nothing was made. The Party server has to restart before it can make projects that are not phone apps.")
     p, chat = made["project"], made["chat"]
     log.info("made %s: %s", p["name"], chat["id"])
     return {"created": p["name"], "folder": os.path.basename(p["path"]), "chat_id": chat["id"], **_model(on),
