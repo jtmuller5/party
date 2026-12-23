@@ -247,7 +247,10 @@ def run(argv=None) -> int:
         if not reqs:
             print(f"no {'' if args.all else 'open '}requests in {project}")
         for r in reqs:
-            print(f"{r.get('id')}  {r.get('status', '?'):<9} {r.get('title', '')}")
+            later = r.get("deferred_until") if r.get("status") == "open" else None
+            on = time.strftime(" (the user put it off until %Y-%m-%d)", time.localtime(later)) if (
+                isinstance(later, (int, float)) and later > time.time()) else ""
+            print(f"{r.get('id')}  {r.get('status', '?'):<9} {r.get('title', '')}{on}")
     elif args.cmd == "secret":
         raw = _read(args.file)
         try:

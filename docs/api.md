@@ -32,6 +32,7 @@ A project is a folder on the server's machine, named.
  "source": "manual|root:r_x", // added by hand, or found under a watched folder
  "missing": false,           // the folder is gone (live; clears when it comes back)
  "requests_open": 0,          // open request files in <path>/.party/requests/
+ "requests_deferred": 0,      // open ones put off to a later day: not in requests_open
  "drops_waiting": 0,          // drops waiting in this project (see Drops)
  "needs_you": false}          // requests_open or drops_waiting > 0, or a session in it is waiting (status needs_you)
 ```
@@ -61,8 +62,9 @@ Code's transcripts on its machine already show (`claude_dir` in the config, else
   becomes `source: "manual"`, is unarchived, takes the given fields, and keeps its id.
   409 when a manual project (archived or not) already has the path.
 - `GET /projects/{id}` → `{"project": Project, "chats": [Chat], "agents": [Agent],
-  "requests": [Request], "secrets": [Card], "drops": [Drop]}`. `requests`: open ones first (oldest first),
-  then answered or dismissed ones updated in the last 7 days (newest first). `secrets`:
+  "requests": [Request], "deferred": [Request], "secrets": [Card], "drops": [Drop]}`. `requests`: open ones first (oldest first),
+  then answered or dismissed ones updated in the last 7 days (newest first). `deferred`: open ones put off to a later day,
+  the first to come back first; they are in neither `requests` nor `requests_open`. `secrets`:
   the project's open secret cards (see Agents, Cards). `drops`: waiting ones first (oldest
   first), then those closed in the last day (newest first).
 
@@ -95,6 +97,7 @@ Request = {"version": 1, "id": "r_1796226098_a1b2c3",   // r_<unix seconds>_<6 h
            "status": "open|answered|dismissed", "answers": {"qid": value}, "note": "",
            "created_at": 0, "updated_at": 0, "answered_at": null | 0,
            "by": "the asking session's name",
+           "deferred_until": null | 0,      // open but hidden until then (unix seconds)
            "project_id": "p_ab12"}       // added by the server; not in the file
 ```
 
@@ -111,7 +114,13 @@ is ignored (logged once).
   number; an optional question left blank is stored as `null`. 422 on a missing or bad
   answer.
 - `POST /projects/{id}/requests/{rid}/dismiss` → Request (`status: "dismissed"`).
-- Both: 404 for an unknown project or request, 409 when the request is not open (or its
+- `POST /projects/{id}/requests/{rid}/defer` `{until: "YYYY-MM-DD"}` → Request. Hides it
+  until the start of that day in the server's time zone. It stays `open`, but leaves
+  `requests`, `requests_open` and `needs_you`, and counts in the project's
+  `requests_deferred`. Again on a deferred one moves the day. 422 unless `until` is after
+  today and at most 366 days ahead.
+- `POST /projects/{id}/requests/{rid}/undefer` → Request, shown again at once.
+- All: 404 for an unknown project or request, 409 when the request is not open (or its
   file is unreadable).
 - `PATCH /projects/{id}` `{name?, kind?, color?, pinned?, archived?, icon_path?}` → Project.
   `icon_path` must be `''`, `'none'` or a path `GET /projects/{id}/icons` lists (400 otherwise). `path` cannot change once the project has chats (409).

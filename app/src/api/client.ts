@@ -291,6 +291,11 @@ export const api = {
     call<Request>('POST', `/projects/${enc(projectId)}/requests/${enc(id)}/answer`, {answers, ...(note ? {note} : {})}),
   dismissRequest: (projectId: string, id: string) =>
     call<Request>('POST', `/projects/${enc(projectId)}/requests/${enc(id)}/dismiss`),
+  /** Hide it until the start of [until], a day as YYYY-MM-DD. */
+  deferRequest: (projectId: string, id: string, until: string) =>
+    call<Request>('POST', `/projects/${enc(projectId)}/requests/${enc(id)}/defer`, {until}),
+  undeferRequest: (projectId: string, id: string) =>
+    call<Request>('POST', `/projects/${enc(projectId)}/requests/${enc(id)}/undefer`),
   /** What your agent loops left you, all or one project's (docs/api.md, Todos). */
   todos: (projectId?: string) => call<TodoList>('GET', `/todos${projectId ? `?project_id=${enc(projectId)}` : ''}`),
   setTodo: (id: string, body: {done?: boolean; answer?: string}) => call<Todo>('PATCH', `/todos/${enc(id)}`, body),

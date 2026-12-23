@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {ActivityIndicator, Linking, Pressable, Text, View} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
-import {ChevronDown, ChevronRight, Copy, Eye, EyeOff, HelpCircle, KeyRound, X} from 'lucide-react-native';
+import {ChevronDown, ChevronRight, Clock, Copy, Eye, EyeOff, HelpCircle, KeyRound, X} from 'lucide-react-native';
 
 import {api, errorText} from '../api/client';
 import type {Agent, Card, Question, Request, SecretBody} from '../api/types';
@@ -37,12 +37,15 @@ export function CardFrame({
   title,
   subtitle,
   onDismiss,
+  onDefer,
   children,
 }: {
   icon: typeof HelpCircle;
   title: string;
   subtitle?: string;
   onDismiss: () => void;
+  /** With it, a clock beside the dismiss. */
+  onDefer?: () => void;
   children: React.ReactNode;
 }) {
   const t = useTheme();
@@ -70,6 +73,11 @@ export function CardFrame({
             </Text>
           )}
         </View>
+        {onDefer && (
+          <Pressable accessibilityRole="button" accessibilityLabel={`Defer ${title}`} hitSlop={4} onPress={onDefer} style={{padding: 6, marginRight: 6}}>
+            <Clock size={18} color={t.muted} />
+          </Pressable>
+        )}
         <Pressable accessibilityRole="button" accessibilityLabel={`Dismiss ${title}`} hitSlop={8} onPress={onDismiss} style={{padding: 6}}>
           <X size={18} color={t.muted} />
         </Pressable>
@@ -79,19 +87,50 @@ export function CardFrame({
   );
 }
 
+const dayText = (d: Date) => d.toLocaleDateString(undefined, {weekday: 'short', month: 'short', day: 'numeric'});
+const isoDay = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** The days a request can be put off to. Next week is its Monday and next month its 1st, as
+ *  the connector takes them (connector/party_connector.py, spoken_day). */
+export function deferDays(now = new Date()): {label: string; day: Date}[] {
+  const on = (days: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
+  return [
+    {label: 'Tomorrow', day: on(1)},
+    {label: 'Next week', day: on(((8 - now.getDay()) % 7) || 7)},
+    {label: 'Next month', day: new Date(now.getFullYear(), now.getMonth() + 1, 1)},
+  ];
+}
+
 /** One open request, answerable here. */
 export function RequestCard({request: r, onChanged}: {request: Request; onChanged: () => void}) {
+  const [deferring, setDeferring] = useState(false);
   return (
     <CardFrame
       icon={HelpCircle}
       title={r.title}
       subtitle={ago(r.created_at) ? `Asked ${ago(r.created_at) === 'now' ? 'just now' : `${ago(r.created_at)} ago`}` : undefined}
-      onDismiss={() => act(() => api.dismissRequest(r.project_id, r.id), onChanged)}>
+      onDismiss={() => act(() => api.dismissRequest(r.project_id, r.id), onChanged)}
+      onDefer={() => setDeferring(true)}>
       <AskForm
         intro={r.intro}
         questions={r.questions}
         submit={reply => act(() => api.answerRequest(r.project_id, r.id, reply.answers, reply.note), onChanged)}
       />
+      <Sheet open={deferring} onClose={() => setDeferring(false)} title="Defer until">
+        {deferDays().map(({label, day}) => (
+          <SheetRow
+            key={label}
+            icon={Clock}
+            label={label}
+            detail={dayText(day)}
+            onPress={() => {
+              setDeferring(false);
+              act(() => api.deferRequest(r.project_id, r.id, isoDay(day)), onChanged, 'Not deferred');
+            }}
+          />
+        ))}
+      </Sheet>
     </CardFrame>
   );
 }
@@ -102,6 +141,48 @@ function answerText(q: Question, v: unknown): string {
   if (Array.isArray(v)) return v.join(', ');
   if (typeof v === 'boolean') return v ? 'Yes' : 'No';
   return String(v);
+}
+
+/** The requests put off to a later day, folded under one line, each with a way back. */
+export function DeferredList({requests, onChanged}: {requests: Request[]; onChanged: () => void}) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  if (!requests.length) return null;
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={open ? 'Hide deferred requests' : 'Show deferred requests'}
+        onPress={() => setOpen(o => !o)}
+        style={{flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 4}}>
+        {open ? <ChevronDown size={18} color={t.muted} /> : <ChevronRight size={18} color={t.muted} />}
+        <Text numberOfLines={1} style={{flex: 1, marginLeft: 6, color: t.muted, fontSize: 14}}>
+          {`Deferred (${requests.length})`}
+        </Text>
+      </Pressable>
+      {open &&
+        requests.map(r => (
+          <View key={r.id} style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingBottom: 12}}>
+            <View style={{flex: 1}}>
+              <Text numberOfLines={2} style={{color: t.text, fontSize: 14, fontWeight: '600'}}>
+                {r.title}
+              </Text>
+              <Text numberOfLines={1} style={{color: t.faint, fontSize: 12, marginTop: 2}}>
+                {`Until ${dayText(new Date((r.deferred_until ?? 0) * 1000))}`}
+              </Text>
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Bring back ${r.title}`}
+              hitSlop={8}
+              onPress={() => act(() => api.undeferRequest(r.project_id, r.id), onChanged)}
+              style={{paddingVertical: 6, paddingLeft: 10}}>
+              <Text numberOfLines={1} style={{color: t.accent, fontSize: 14, fontWeight: '600'}}>Bring back</Text>
+            </Pressable>
+          </View>
+        ))}
+    </View>
+  );
 }
 
 /** The answered and dismissed requests of the last week, folded under one line. */

@@ -157,7 +157,8 @@ def close(project: Path, rid: str, answers: Optional[dict] = None, note: str = "
     they said, so it leaves the app's open list and a `wait` on it ends."""
     req = read(project, rid)
     now = time.time()
-    req.update(status="answered", answers=answers or {}, note=note, answered_at=now, updated_at=now)
+    req.update(status="answered", answers=answers or {}, note=note, answered_at=now, updated_at=now,
+               deferred_until=None)
     return save(project, req)
 
 

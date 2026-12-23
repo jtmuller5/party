@@ -127,7 +127,7 @@ def all_projects(conn, archived: Optional[bool] = None) -> list[dict]:
 
 
 def decorate(app: Party, conn, projects: list[dict]) -> list[dict]:
-    """Add the live fields: the icon, level and XP, chat count, busy, working, last_active, requests_open, needs_you."""
+    """Add the live fields: the icon, level and XP, chat count, busy, working, last_active, requests_open, requests_deferred, needs_you."""
     from .agents import STALE_AFTER, _interactive  # agents imports this module
     if not projects:
         return projects
@@ -144,6 +144,7 @@ def decorate(app: Party, conn, projects: list[dict]) -> list[dict]:
         if p:
             last_agent[p["id"]] = max(last_agent.get(p["id"], 0), a["seen_at"])
     requests_open = app.requests.open_counts()
+    requests_deferred = app.requests.deferred_counts()
     request_change = app.requests.last_change()
     drops_waiting = app.drops.waiting_counts()
     drop_change = app.drops.last_change()
@@ -177,6 +178,7 @@ def decorate(app: Party, conn, projects: list[dict]) -> list[dict]:
         p["last_active"] = max(last_msg.get(p["id"]) or 0, last_agent.get(p["id"]) or 0,
                                request_change.get(p["id"]) or 0, drop_change.get(p["id"]) or 0)
         p["requests_open"] = requests_open.get(p["id"], 0)
+        p["requests_deferred"] = requests_deferred.get(p["id"], 0)   # not in requests_open
         p["drops_waiting"] = drops_waiting.get(p["id"], 0)
         # Something waits on the user: an open request or drop, or a session stuck on a prompt.
         p["needs_you"] = (bool(p["requests_open"]) or bool(p["drops_waiting"])
@@ -318,6 +320,7 @@ def project_page(project_id: str, app: Party = Depends(party)):
     agents = list_agents_for(app, project_id=project_id)
     return {"project": p, "chats": chats, "agents": agents,
             "requests": app.requests.for_project(project_id, refresh=False),
+            "deferred": app.requests.deferred(project_id),
             "secrets": project_secrets(app, project_id),
             "drops": app.drops.list(project_id=project_id)}
 

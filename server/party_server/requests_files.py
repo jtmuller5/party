@@ -13,7 +13,13 @@ refreshed by a poller every `POLL_SECONDS` and on every read of a project.
     {"version": 1, "id": "r_<unix seconds>_<6 hex>", "session_id": "" | uuid,
      "title": "...", "intro"?: "markdown", "questions": [question, ...],
      "status": "open" | "answered" | "dismissed", "answers": {qid: value}, "note": "",
-     "created_at": 0, "updated_at": 0, "answered_at": null | 0, "by": "who asked"}
+     "created_at": 0, "updated_at": 0, "answered_at": null | 0, "by": "who asked",
+     "deferred_until"?: null | unix seconds}
+
+DEFERRED (snoozed): an open request whose `deferred_until` is still to come. It stays
+`open`, so the agent waiting on it is not told anything, but it is not counted, does not
+make its project need you, and is listed apart from the others until that moment. Nothing
+has to run when it passes: every read compares it with the clock.
 
 Questions have the shape ask cards had (agents.check_ask). A file that is not valid JSON,
 does not match its name, or fails that check is ignored, and logged once per version.
@@ -28,6 +34,7 @@ import re
 import tempfile
 import threading
 import time
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -43,6 +50,7 @@ ID = re.compile(r"^r_\d+_[0-9a-f]{6}$")
 STATUSES = ("open", "answered", "dismissed")
 POLL_SECONDS = 2.0
 RECENT = 7 * 86400
+DEFER_DAYS_MAX = 366
 FILE_MAX = 512 * 1024
 
 
@@ -97,7 +105,16 @@ def parse(path: Path) -> dict:
             "note": str(d.get("note") or ""),
             "created_at": float(d.get("created_at") or now),
             "updated_at": float(d.get("updated_at") or now),
-            "answered_at": d.get("answered_at"), "by": str(d.get("by") or "")}
+            "answered_at": d.get("answered_at"), "by": str(d.get("by") or ""),
+            "deferred_until": _seconds(d.get("deferred_until"))}
+
+
+def _seconds(v) -> Optional[float]:
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else None
+
+
+def is_deferred(r: dict, now: Optional[float] = None) -> bool:
+    return r["status"] == "open" and (r.get("deferred_until") or 0) > (now or time.time())
 
 
 class RequestStore:
@@ -164,21 +181,38 @@ class RequestStore:
             self._by_project[pid] = found
 
     def for_project(self, project_id: str, refresh: bool = True) -> list[dict]:
-        """Open first (oldest first), then answered or dismissed in the last 7 days (newest first)."""
+        """Open first (oldest first), then answered or dismissed in the last 7 days (newest first).
+        Without the deferred ones: see `deferred`."""
         if refresh:
             self.refresh(project_id)
         with self._lock:
             reqs = list(self._by_project.get(project_id, {}).values())
-        cutoff = time.time() - RECENT
-        open_ = sorted((r for r in reqs if r["status"] == "open"), key=lambda r: r["created_at"])
+        now = time.time()
+        cutoff = now - RECENT
+        open_ = sorted((r for r in reqs if r["status"] == "open" and not is_deferred(r, now)), key=lambda r: r["created_at"])
         closed = sorted((r for r in reqs if r["status"] != "open" and r["updated_at"] >= cutoff),
                         key=lambda r: -r["updated_at"])
         return open_ + closed
 
-    def open_counts(self) -> dict[str, int]:
-        self.refresh()
+    def deferred(self, project_id: str) -> list[dict]:
+        """The deferred ones, the first to come back first. As of the last refresh."""
+        now = time.time()
         with self._lock:
-            return {pid: sum(r["status"] == "open" for r in reqs.values())
+            reqs = list(self._by_project.get(project_id, {}).values())
+        return sorted((r for r in reqs if is_deferred(r, now)), key=lambda r: r["deferred_until"])
+
+    def open_counts(self) -> dict[str, int]:
+        """Open requests by project, without the deferred ones."""
+        self.refresh()
+        now = time.time()
+        with self._lock:
+            return {pid: sum(r["status"] == "open" and not is_deferred(r, now) for r in reqs.values())
+                    for pid, reqs in self._by_project.items()}
+
+    def deferred_counts(self) -> dict[str, int]:
+        now = time.time()
+        with self._lock:
+            return {pid: sum(is_deferred(r, now) for r in reqs.values())
                     for pid, reqs in self._by_project.items()}
 
     def last_change(self) -> dict[str, float]:
@@ -239,12 +273,36 @@ def answer(project_id: str, rid: str, body: AnswerIn, app: Party = Depends(party
     path, req = _locate(app, project_id, rid)
     now = time.time()
     req.update(status="answered", answers=check_answers(req, body.answers),
-               note=body.note.strip()[:TEXT_MAX], answered_at=now, updated_at=now)
+               note=body.note.strip()[:TEXT_MAX], answered_at=now, updated_at=now, deferred_until=None)
     return _write(app, project_id, path, req)
 
 
 @router.post("/projects/{project_id}/requests/{rid}/dismiss")
 def dismiss(project_id: str, rid: str, app: Party = Depends(party)):
     path, req = _locate(app, project_id, rid)
-    req.update(status="dismissed", updated_at=time.time())
+    req.update(status="dismissed", updated_at=time.time(), deferred_until=None)
+    return _write(app, project_id, path, req)
+
+
+class DeferIn(BaseModel):
+    until: date
+
+
+@router.post("/projects/{project_id}/requests/{rid}/defer")
+def defer(project_id: str, rid: str, body: DeferIn, app: Party = Depends(party)):
+    """Hide it until the start of that day, in this machine's time zone. `updated_at` stays:
+    putting a question off is not activity in the project."""
+    path, req = _locate(app, project_id, rid)
+    today = date.today()
+    if not today < body.until <= today + timedelta(days=DEFER_DAYS_MAX):
+        raise HTTPException(422, f"until: a day after today ({today}), at most a year ahead")
+    req["deferred_until"] = datetime(body.until.year, body.until.month, body.until.day).timestamp()
+    return _write(app, project_id, path, req)
+
+
+@router.post("/projects/{project_id}/requests/{rid}/undefer")
+def undefer(project_id: str, rid: str, app: Party = Depends(party)):
+    """Show it again now. One that is not deferred stays as it is."""
+    path, req = _locate(app, project_id, rid)
+    req["deferred_until"] = None
     return _write(app, project_id, path, req)

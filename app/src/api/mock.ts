@@ -604,16 +604,18 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
     }
   };
 
+  const deferred = (r: Request) => r.status === 'open' && (r.deferred_until ?? 0) > Date.now() / 1000;
   const withRequests = (p: Project): Project => ({
     ...p,
     working:
       d.chats.filter(c => c.project_id === p.id && c.busy).length +
       d.agents.filter(a => a.project_id === p.id && a.status === 'working').length,
-    requests_open: d.requests.filter(r => r.project_id === p.id && r.status === 'open').length,
+    requests_open: d.requests.filter(r => r.project_id === p.id && r.status === 'open' && !deferred(r)).length,
+    requests_deferred: d.requests.filter(r => r.project_id === p.id && deferred(r)).length,
     drops_waiting: d.drops.filter(x => x.project_id === p.id && x.status === 'waiting').length,
     chats_failed: d.chats.filter(c => c.project_id === p.id && !c.archived && !c.busy && !!c.error && c.error_unseen).length,
     needs_you:
-      d.requests.some(r => r.project_id === p.id && r.status === 'open') ||
+      d.requests.some(r => r.project_id === p.id && r.status === 'open' && !deferred(r)) ||
       d.drops.some(x => x.project_id === p.id && x.status === 'waiting') ||
       d.agents.some(a => a.project_id === p.id && a.status === 'needs_you'),
   });
@@ -758,6 +760,10 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
         } else if (parts[4] === 'dismiss') {
           Object.assign(r, {status: 'dismissed', updated_at: now, answered_at: now, by: 'app'});
         }
+        if (parts[4] === 'defer' || parts[4] === 'undefer') {
+          r.deferred_until = parts[4] === 'defer' ? new Date(`${body.until}T00:00:00`).getTime() / 1000 : null;
+          return r;
+        }
         const a = d.agents.find(x => x.session_id === r.session_id);
         if (a && a.status === 'needs_you') {
           a.status = 'working';
@@ -775,11 +781,12 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
       return {
         project: withRequests(p),
         requests: [
-          ...reqs.filter(r => r.status === 'open').sort((x, y) => x.created_at - y.created_at),
+          ...reqs.filter(r => r.status === 'open' && !deferred(r)).sort((x, y) => x.created_at - y.created_at),
           ...reqs
             .filter(r => r.status !== 'open' && (r.answered_at ?? r.updated_at ?? 0) > week)
             .sort((x, y) => (y.answered_at ?? 0) - (x.answered_at ?? 0)),
         ],
+        deferred: reqs.filter(deferred).sort((x, y) => (x.deferred_until ?? 0) - (y.deferred_until ?? 0)),
         drops: [
           ...d.drops.filter(x => x.project_id === p.id && x.status === 'waiting').sort((x, y) => x.created_at - y.created_at),
           ...d.drops.filter(x => x.project_id === p.id && x.status !== 'waiting'),

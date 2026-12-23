@@ -92,6 +92,13 @@ test('project page: requests, answered, secrets, sessions; the editor', async ()
   await settle();
   expect(texts(r)).toContain('Release settings');
   await check(r, 'project page with a long request');
+  await press(r, 'Defer Release settings');
+  await check(r, 'the defer sheet');
+  await press(r, 'Next month');
+  await settle();
+  await press(r, 'Show deferred requests');
+  expect(texts(r)).toContain('Bring back');
+  await check(r, 'deferred requests');
   await press(r, 'Change icon');
   await settle();
   await check(r, 'icon chooser');

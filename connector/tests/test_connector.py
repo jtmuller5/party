@@ -2,6 +2,7 @@ import asyncio
 import ipaddress
 import json
 import time
+from datetime import date, datetime
 
 import httpx
 import pytest
@@ -225,6 +226,93 @@ def test_a_request_is_answered_in_its_types(calls):
     assert calls.seen[-1][2] == {"answers": {"q1": True, "q2": "Red one", "q3": ["X", "Y"], "q4": 3}}
     with pytest.raises(ToolError, match="takes yes or no"):
         run(pc.answer_question(["maybe", "blue", "", "3"], project="Lantern", request_id="r_1"))
+
+
+def request(id, **kw):
+    return {"id": id, "title": f"Title {id}", "status": "open", "questions": [{"id": "q1", "label": "Go?", "type": "yes_no"}], **kw}
+
+
+@pytest.fixture
+def asking(calls):
+    """Lantern has two open requests and one deferred, PetPal one open."""
+    until = datetime(2027, 1, 4).timestamp()
+    counts = {"p_2": (2, 1), "p_5": (1, 0)}
+    calls.answers["GET /projects"] = [
+        {**p, "requests_open": counts.get(p["id"], (0, 0))[0], "requests_deferred": counts.get(p["id"], (0, 0))[1],
+         "needs_you": p["id"] in counts} for p in PROJECTS]
+    calls.answers["GET /projects/p_2"] = {"requests": [request("r_1"), request("r_2"), request("r_9", status="answered")],
+                                          "deferred": [request("r_3", deferred_until=until)]}
+    calls.answers["GET /projects/p_5"] = {"requests": [request("r_5")], "deferred": []}
+    calls.answers["GET /chats"] = []
+    for p, r in (("p_2", "r_1"), ("p_2", "r_2"), ("p_2", "r_3"), ("p_5", "r_5")):
+        for action in ("defer", "undefer"):
+            calls.answers[f"POST /projects/{p}/requests/{r}/{action}"] = {}
+    calls.posts = lambda: [(path, body) for method, path, body in calls.seen if method == "POST"]
+    return calls
+
+
+def test_deferred_requests_are_shown_only_when_asked_for(asking):
+    out = run(pc.check_status())
+    assert [(r["project"], r["request_id"]) for r in out["open_requests"]] == [("Lantern", "r_1"), ("Lantern", "r_2"), ("PetPal", "r_5")]
+    assert "r_3" not in json.dumps(out) and "deferred" not in json.dumps(out)
+    out = run(pc.check_status(include_deferred=True))
+    assert [(r["project"], r["request_id"], r["deferred_until"]) for r in out["deferred_requests"]] == [
+        ("Lantern", "r_3", "Monday 2027-01-04")]
+    assert "deferred" not in json.dumps(run(pc.check_status(project="lantern")))
+    assert len(run(pc.check_status(project="lantern", include_deferred=True))["deferred_requests"]) == 1
+    assert "deferred" not in json.dumps(run(pc.list_projects()))
+    assert [p["name"] for p in run(pc.list_projects(include_deferred=True))["projects"] if p.get("deferred_requests")] == ["Lantern"]
+
+
+def test_defer_and_bring_back(asking):
+    day = {"until": pc.spoken_day("next week").isoformat()}
+    out = run(pc.defer_requests("next week", ["r_1", "r_5", "r_1"]))
+    assert asking.posts() == [("/projects/p_2/requests/r_1/defer", day), ("/projects/p_5/requests/r_5/defer", day)]
+    assert out["deferred_until"] == f"Monday {day['until']}" and [r["title"] for r in out["requests"]] == ["Title r_1", "Title r_5"]
+    asking.seen.clear()
+    run(pc.defer_requests("next month", project="lantern"))        # the open ones, not the deferred
+    assert [p for p, _ in asking.posts()] == ["/projects/p_2/requests/r_1/defer", "/projects/p_2/requests/r_2/defer"]
+    asking.seen.clear()
+    run(pc.undefer_requests(project="lantern"))
+    run(pc.undefer_requests(["r_3"]))
+    assert asking.posts() == [("/projects/p_2/requests/r_3/undefer", None)] * 2
+
+
+def test_an_unclear_defer_changes_nothing(asking):
+    for call, error in [(pc.defer_requests("next week"), "Give request_ids"), (pc.undefer_requests(), "Give request_ids"),
+                        (pc.defer_requests("next week", ["r_1", "r_9"]), "No open request with the id r_9"),
+                        (pc.defer_requests("whenever", ["r_1"]), "YYYY-MM-DD"),
+                        (pc.undefer_requests(project="petpal"), "no deferred requests")]:
+        with pytest.raises(ToolError, match=error):
+            run(call)
+    asking.answers["GET /projects"] = PROJECTS                     # a server older than this
+    with pytest.raises(ToolError, match="restart"):
+        run(pc.defer_requests("next week", ["r_1"]))
+    assert asking.posts() == []
+
+
+def test_a_half_done_defer_says_so(asking):
+    del asking.answers["POST /projects/p_2/requests/r_2/defer"]
+    out = run(pc.defer_requests("tomorrow", project="lantern"))
+    assert [r["request_id"] for r in out["requests"]] == ["r_1"] and out["failed"][0]["title"] == "Title r_2"
+
+
+@pytest.mark.parametrize("said,day", [
+    ("tomorrow", "2026-12-23"), ("until next week", "2026-12-28"), ("Next month", "2027-01-01"), ("friday", "2026-12-25"),
+    ("Tuesday", "2026-12-29"), ("next Friday", "2027-01-01"), ("this friday", "2026-12-25"), ("3 days", "2026-12-25"),
+    ("in two weeks", "2027-01-05"), ("a week from now", "2026-12-29"), ("a couple of weeks", "2027-01-05"),
+    ("a month", "2027-01-22"), ("two months", "2027-02-22"), ("next year", "2027-01-01"), ("2027-01-10", "2027-01-10")])
+def test_a_spoken_day(said, day):
+    assert pc.spoken_day(said, date(2026, 12, 22)).isoformat() == day     # a Tuesday
+
+
+def test_days_at_the_edges():
+    assert pc.spoken_day("next week", date(2026, 12, 28)) == date(2027, 1, 4)      # said on a Monday
+    assert pc.spoken_day("next week", date(2026, 12, 27)) == date(2026, 12, 28)    # said on a Sunday
+    assert pc.spoken_day("a month", date(2027, 1, 31)) == date(2027, 2, 28)
+    for bad in ("today", "", "someday", "2026-12-22", "2020-01-01", "2027-02-30", "0 days", "banana weeks"):
+        with pytest.raises(ToolError, match="Nothing was deferred"):
+            pc.spoken_day(bad, date(2026, 12, 22))
 
 
 CHOICES = [{"kind": k, "model": m, "label": l} for k, m, l in [

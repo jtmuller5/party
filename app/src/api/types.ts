@@ -46,6 +46,8 @@ export type Project = {
   missing?: boolean;
   /** Open requests from agents (`<project>/.party/requests/*.json`): what needs you. */
   requests_open?: number;
+  /** Open requests put off to a later day: not in requests_open, and not a reason to need you. */
+  requests_deferred?: number;
   /** Drops waiting for a secret or a file from you (see Drop). */
   drops_waiting?: number;
   /** requests_open or drops_waiting > 0, or a session in it is waiting (status needs_you). */
@@ -70,6 +72,8 @@ export type Request = {
   created_at: number;
   updated_at?: number;
   answered_at?: number | null;
+  /** Put off until then (unix seconds): still open, but hidden. */
+  deferred_until?: number | null;
   /** The asking session's name. */
   by?: string | null;
 };
@@ -264,6 +268,8 @@ export type ProjectDetail = {
   agents: Agent[];
   /** Open first, then answered or dismissed in the last 7 days. */
   requests?: Request[];
+  /** Open requests put off to a later day (deferred_until), left out of `requests`. */
+  deferred?: Request[];
   /** Secret cards for this project (server memory only). */
   secrets?: Card[];
   /** Waiting first (oldest first), then closed in the last day. */

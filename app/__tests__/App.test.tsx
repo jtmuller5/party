@@ -7,6 +7,7 @@ import ReactTestRenderer from 'react-test-renderer';
 
 import {mockDb} from '../src/api/mock';
 import {layout, press, settle, startApp, texts, type} from './helpers';
+import {deferDays} from '../src/requests/Sections';
 
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => {
@@ -74,6 +75,36 @@ test('a request is answered in place on the project page, then folds under Answe
   expect(texts(r)).toContain('Which store first? → ');
   expect(texts(r)).toContain('Play Store');
   await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('a deferred request leaves the page and the count until it is brought back', async () => {
+  const r = await startApp();
+  await press(r, 'Level 14 Party');
+  await settle();
+  expect(texts(r)).toContain('Requests · 1 open');
+  await press(r, 'Defer Release settings');
+  await press(r, 'Next week');
+  await settle();
+  const req = () => mockDb().requests.find(x => x.id === 'release-settings')!;
+  const until = new Date(req().deferred_until! * 1000);
+  expect([until.getDay(), until.getHours(), req().status]).toEqual([1, 0, 'open']);
+  expect(until.getTime()).toBeGreaterThan(Date.now());
+  expect(texts(r)).not.toContain('Which store first?');
+  expect(texts(r)).toContain('Deferred (1)');
+  await press(r, 'Show deferred requests');
+  await press(r, 'Bring back Release settings');
+  await settle();
+  expect(req().deferred_until).toBeNull();
+  expect(texts(r)).toContain('Which store first?');
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('next week is a Monday and next month a 1st, from any day', () => {
+  const days = (y: number, m: number, d: number) => deferDays(new Date(y, m, d, 23, 30)).map(x => x.day.toDateString());
+  expect(days(2026, 11, 22)).toEqual(['Wed Dec 23 2026', 'Mon Dec 28 2026', 'Fri Jan 01 2027']);
+  expect(days(2026, 11, 28)[1]).toBe('Mon Jan 04 2027'); // a Monday: the one after
+  expect(days(2026, 11, 27)[1]).toBe('Mon Dec 28 2026'); // a Sunday
+  expect(days(2027, 0, 31)[2]).toBe('Mon Feb 01 2027');
 });
 
 test('an answered request shows each question with its answer', async () => {

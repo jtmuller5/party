@@ -1,6 +1,7 @@
 import json
 import os
 import time
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -152,3 +153,50 @@ def test_needs_you_sorts_first(client, env, project):
     client.post("/agents/hook", json={"session_id": "s", "hook_event_name": "Notification",
                                       "cwd": str(env.project_dir / "sub"), "message": "permission"})
     assert client.get(f"/projects/{other['id']}").json()["project"]["needs_you"] is True
+
+
+def test_a_deferred_request_is_hidden_until_its_day(client, env, project, monkeypatch):
+    rid = write(env.project_dir)
+    other = write(env.project_dir, created_at=time.time() - 60)
+    url = f"/projects/{project['id']}/requests/{rid}"
+    day = date.today() + timedelta(days=7)
+    before = client.get("/projects").json()[0]["last_active"]
+    r = client.post(f"{url}/defer", json={"until": day.isoformat()})
+    assert r.status_code == 200 and r.json()["status"] == "open"
+    until = datetime(day.year, day.month, day.day).timestamp()
+    f = env.project_dir / ".party" / "requests" / f"{rid}.json"
+    assert r.json()["deferred_until"] == until == json.loads(f.read_text())["deferred_until"]
+    p = page(client, project)
+    assert [x["id"] for x in p["requests"]] == [other] and [x["id"] for x in p["deferred"]] == [rid]
+    client.post(f"/projects/{project['id']}/requests/{other}/dismiss")
+    listed = client.get("/projects").json()[0]
+    assert (listed["requests_open"], listed["requests_deferred"], listed["needs_you"]) == (0, 1, False)
+    client.post(f"{url}/defer", json={"until": (day + timedelta(days=1)).isoformat()})      # and moved
+    client.post(f"{url}/defer", json={"until": day.isoformat()})
+
+    # Its day comes: nothing runs, no file changes, and it is back.
+    clock = time.time
+    monkeypatch.setattr(rf.time, "time", lambda: clock() + 8 * 86400)
+    listed = client.get("/projects").json()[0]
+    assert (listed["requests_open"], listed["requests_deferred"], listed["needs_you"]) == (1, 0, True)
+    assert page(client, project)["deferred"] == []
+    monkeypatch.undo()
+
+    assert client.get("/projects").json()[0]["needs_you"] is False
+    assert client.post(f"{url}/undefer").json()["deferred_until"] is None
+    assert client.post(f"{url}/undefer").status_code == 200
+    assert client.get("/projects").json()[0]["needs_you"] is True
+    assert before <= client.get("/projects").json()[0]["last_active"]
+
+
+def test_defer_takes_only_a_day_to_come(client, env, project):
+    rid = write(env.project_dir, deferred_until="soon")       # nonsense in the file: not deferred
+    url = f"/projects/{project['id']}/requests/{rid}"
+    assert [r["id"] for r in page(client, project)["requests"]] == [rid]
+    today = date.today()
+    for bad in (today.isoformat(), "2020-01-01", (today + timedelta(days=400)).isoformat(), "next week", ""):
+        assert client.post(f"{url}/defer", json={"until": bad}).status_code == 422
+    assert client.post(f"{url}/defer", json={"until": (today + timedelta(days=1)).isoformat()}).status_code == 200
+    # A deferred one can still be answered, and one that is closed cannot be deferred.
+    assert client.post(f"{url}/dismiss").json()["deferred_until"] is None
+    assert client.post(f"{url}/defer", json={"until": (today + timedelta(days=1)).isoformat()}).status_code == 409

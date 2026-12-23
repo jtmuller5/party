@@ -12,6 +12,8 @@ lag", then later "how is Lantern doing?".
 | `create_project` | Makes a project of any kind from a description and starts building it, on the `model` you name. `mobile_app` says whether it is a phone app |
 | `check_status` | Recent work, one project's work, or one chat's last reply |
 | `answer_question` | Passes on your answer to a question an agent asked |
+| `defer_requests` | Hides open requests until a day you name: "next week", "Friday", a date |
+| `undefer_requests` | Brings deferred requests back now |
 | `stop_work` | Stops the run in one chat |
 | `start_competition` | Several agents do the same task in one project, and a judge scores them |
 | `start_bracket` | Agents write bots for a game, which play a 1v1 knockout |
@@ -36,6 +38,13 @@ request ("a stopwatch called Lap Dog") or Party picks one.
   needs `new_app_skill` set on the server ([api.md](api.md)).
 - *False* calls `POST /new-project`, for a website, a server, a script or anything else. The
   agent gets an empty git repository and the request, and none of the phone app setup.
+
+**Deferring.** "Defer these until next week" hides those requests until then: they leave
+`check_status`, `list_projects` and the app, and come back by themselves. "Next week" is its
+Monday, "next month" its 1st, "Friday" the coming one and "next Friday" the one in next
+week; the reply says the day it picked. Ask what is deferred and `check_status` and
+`list_projects` take `include_deferred`. It covers requests only, not todos, drops or a
+session waiting on a prompt, so a project can still need you for one of those.
 
 **Competitions.** The three start tools call `POST /projects/{id}/competitions`, as the app's
 New competition screen does, with `auto_start` on.

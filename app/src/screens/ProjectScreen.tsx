@@ -5,7 +5,7 @@ import {EllipsisVertical, MessageSquarePlus, Plus} from 'lucide-react-native';
 
 import {api, errorText} from '../api/client';
 import type {Agent, Card, Chat, Project, Request, Todo} from '../api/types';
-import {AnsweredList, RequestCard, SecretCard, SessionRow} from '../requests/Sections';
+import {AnsweredList, DeferredList, RequestCard, SecretCard, SessionRow} from '../requests/Sections';
 import {AddTodoSheet, TodoRow, TodoSheet, useTodos} from '../todos/Todos';
 import type {Loop} from '../api/loops';
 import {LoopsSection, useProjectLoops} from '../loops/LoopsSection';
@@ -78,6 +78,7 @@ export default function ProjectScreen({
   const [project, setProject] = useState<Project | null>(partyData().projects.find(p => p.id === projectId) ?? null);
   const [chats, setChats] = useState<Chat[] | null>(null);
   const [requests, setRequests] = useState<Request[]>([]);
+  const [deferred, setDeferred] = useState<Request[]>([]);
   const [secrets, setSecrets] = useState<Card[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -100,6 +101,7 @@ export default function ProjectScreen({
       setProject(d.project);
       setChats(d.chats);
       setRequests(d.requests ?? []);
+      setDeferred(d.deferred ?? []);
       setSecrets((d.secrets ?? []).filter(c => (c.status ?? 'open') === 'open'));
       setAgents((d.agents ?? []).filter(a => a.status !== 'ended'));
       setError(null);
@@ -229,12 +231,13 @@ export default function ProjectScreen({
         )}
         <LoopsSection projectId={p.id} projectName={p.name} state={loops} onOpenLoop={onOpenLoop} />
         <CompetitionsSection projectId={p.id} state={competitions} onOpen={onOpenCompetition} />
-        {(open.length > 0 || closed.length > 0) && (
+        {(open.length > 0 || deferred.length > 0 || closed.length > 0) && (
           <View style={{paddingHorizontal: 12, paddingTop: 12}}>
             <Heading text={open.length ? `Requests · ${open.length} open` : 'Requests'} />
             {open.map(r => (
               <RequestCard key={`req-${r.id}`} request={r} onChanged={changed} />
             ))}
+            <DeferredList requests={deferred} onChanged={changed} />
             <AnsweredList requests={closed} />
           </View>
         )}
