@@ -8,6 +8,7 @@ lag", then later "how is Lantern doing?".
 |---|---|
 | `list_projects` | Names, what is working, what needs you |
 | `send_instruction` | Starts a chat in one project, or continues one by `chat_id` |
+| `create_project` | Makes a project for a new app from a description and starts building it |
 | `check_status` | Recent work, one project's work, or one chat's last reply |
 | `answer_question` | Passes on your answer to a question an agent asked |
 | `stop_work` | Stops the run in one chat |
@@ -16,12 +17,16 @@ lag", then later "how is Lantern doing?".
 punctuation. When a name is unknown or could mean several projects it sends nothing and
 returns the names, so Claude picks the plain match or asks you.
 
-**Replies.** `send_instruction` returns at once. A connector cannot make Claude speak up
+**New apps.** `create_project` calls `POST /new-app`, the same route as the home screen's
+New app widget, so it needs `new_app_skill` set on the server ([api.md](api.md)). Put a name
+in the request ("a stopwatch called Lap Dog") or Party picks one.
+
+**Replies.** `send_instruction` and `create_project` return at once. A connector cannot make Claude speak up
 later, so ask for the status when you want it.
 
 ## Security
 
-Whoever holds the connector's token can start agents that act on your machine with
+Whoever holds the connector's token can create projects and start agents that act on your machine with
 whatever permissions your chats have (`skip_permissions`). So:
 
 - It is a separate process on `127.0.0.1`. Point the public tunnel at it, only at `/mcp`,

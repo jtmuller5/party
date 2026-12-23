@@ -69,6 +69,30 @@ def test_follow_up_goes_to_the_same_chat(calls):
         run(pc.send_instruction("Also this", project="Orbit", chat_id="c_1"))
 
 
+def test_a_new_project_is_made_by_the_widgets_route(calls):
+    calls.answers["POST /new-app"] = {"project": {"id": "p_9", "name": "Lap Dog", "path": "/x/lap-dog"},
+                                      "chat": chat(id="c_9", project_id="p_9", busy=True)}
+    out = run(pc.create_project(" A stopwatch called Lap Dog "))
+    assert out == {"created": "Lap Dog", "folder": "lap-dog", "chat_id": "c_9"}
+    assert calls.seen == [("POST", "/new-app", {"text": "A stopwatch called Lap Dog"})]
+    assert "create_project" in [t.name for t in run(pc.server.list_tools())]
+
+
+@pytest.mark.parametrize("request_", ["  ", "x" * (pc.TEXT_MAX + 1)])
+def test_a_bad_request_makes_nothing(calls, request_):
+    with pytest.raises(ToolError, match="Nothing was made"):
+        run(pc.create_project(request_))
+    assert calls.seen == []
+
+
+def test_no_answer_does_not_invite_a_second_project(monkeypatch):
+    def slow(req):
+        raise httpx.ReadTimeout("slow")
+    monkeypatch.setattr(pc, "client", httpx.AsyncClient(transport=httpx.MockTransport(slow), base_url="http://p"))
+    with pytest.raises(ToolError, match="may still have been made"):
+        run(pc.create_project("A stopwatch"))
+
+
 def test_a_chat_id_cannot_reach_another_path(calls):
     for bad in ("../projects", "c_1/stop", "c_1?x=1"):
         with pytest.raises(ToolError, match="No such chat"):

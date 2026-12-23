@@ -1,5 +1,5 @@
 """Party's connector: a small remote MCP server that lets Claude, voice chat included, hand
-work to the projects in Party. It offers five tools and nothing else of Party's API.
+work to the projects in Party. It offers six tools and nothing else of Party's API.
 
 It is its own process, on loopback, so the public tunnel in front of it never points at
 Party. Every request needs the connector's own token, which is not Party's token.
@@ -41,7 +41,10 @@ named none, call list_projects and pick only when one clearly fits; otherwise as
 Write the instruction as a full request, since the agent has not heard this conversation, \
 but do not add requirements the user did not give.
 
-Work takes minutes or longer. send_instruction returns at once and nothing tells you when \
+For a new app that is not in Party yet, use create_project, not send_instruction. Call it \
+once per app.
+
+Work takes minutes or longer. Both return at once and nothing tells you when \
 it is done: say it was sent, do not wait or poll, and call check_status when the user asks. \
 To follow up on work already sent, pass its chat_id.
 
@@ -74,11 +77,12 @@ def load_config() -> dict:
 client: Optional[httpx.AsyncClient] = None   # set by build(); tests put their own here
 
 
-async def party(method: str, path: str, **kw):
+async def party(method: str, path: str, unsure: str = "Nothing is known to have been sent.", **kw):
+    """One call. `unsure` is what to say when no answer came, so it is not known if it worked."""
     try:
         r = await client.request(method, path, **kw)
     except httpx.HTTPError as e:
-        raise ToolError(f"Party did not answer ({type(e).__name__}). Nothing is known to have been sent.")
+        raise ToolError(f"Party did not answer ({type(e).__name__}). {unsure}")
     if r.status_code >= 400:
         try:
             detail = r.json().get("detail")
@@ -191,6 +195,7 @@ def coerce(q: dict, given: str):
 server = MCPServer("party", instructions=INSTRUCTIONS)
 READ = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=False)
+CREATE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
 
 
 @server.tool(title="List projects", annotations=READ)
@@ -229,6 +234,26 @@ async def send_instruction(instruction: str, project: str = "", chat_id: str = "
     chat = await party("POST", "/chats", json={"project_id": p["id"], "text": text})
     log.info("sent to %s: %s", p["name"], chat["id"])
     return {"sent_to": p["name"], "chat_id": chat["id"], "queued": False}
+
+
+@server.tool(title="Create a project", annotations=CREATE)
+async def create_project(request: str) -> dict:
+    """Make a new project for a new phone app, and start an agent building it at once. Only
+    when the user asks for a new app; it cannot make an empty project or add an existing folder.
+
+    request: what the app should do, in the user's words and complete without this
+    conversation. If they gave it a name, include it as: called <Name>. Else Party names it."""
+    text = request.strip()
+    if not text:
+        raise ToolError("Nothing was made. Ask the user what the app should do.")
+    if len(text) > TEXT_MAX:
+        raise ToolError(f"Nothing was made. The request is over {TEXT_MAX} characters.")
+    # The home screen widget's own route: Party names it, makes the folder and starts the chat.
+    made = await party("POST", "/new-app", json={"text": text}, timeout=60, unsure=(
+        "The project may still have been made: look in list_projects before trying again."))
+    p, chat = made["project"], made["chat"]
+    log.info("made %s: %s", p["name"], chat["id"])
+    return {"created": p["name"], "folder": os.path.basename(p["path"]), "chat_id": chat["id"]}
 
 
 @server.tool(title="Check status", annotations=READ)
