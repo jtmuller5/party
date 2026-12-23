@@ -352,7 +352,10 @@ async def create_project(request: str, model: str = "") -> dict:
         "The project may still have been made: look in list_projects before trying again."))
     p, chat = made["project"], made["chat"]
     log.info("made %s: %s", p["name"], chat["id"])
-    return {"created": p["name"], "folder": os.path.basename(p["path"]), "chat_id": chat["id"], **_model(on)}
+    return {"created": p["name"], "folder": os.path.basename(p["path"]), "chat_id": chat["id"], **_model(on),
+            # A Party server older than this connector takes no model here, and does not say so.
+            **({"warning": "It was made, but it is being built on the default model, not the one asked for."}
+               if on and chat.get("model") != on["id"] else {})}
 
 
 @server.tool(title="Check status", annotations=READ)

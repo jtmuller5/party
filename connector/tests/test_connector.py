@@ -141,9 +141,13 @@ def test_a_follow_up_can_change_the_model(models):
 
 
 def test_a_new_project_can_be_built_on_a_model(models):
-    models.answers["POST /new-app"] = {"project": {"id": "p_9", "name": "T", "path": "/x/t"}, "chat": chat(id="c_9")}
-    assert run(pc.create_project("A timer", model="sonnet"))["model"] == "Sonnet (latest)"
+    models.answers["POST /new-app"] = {"project": {"id": "p_9", "name": "T", "path": "/x/t"},
+                                       "chat": chat(id="c_9", model="claude:sonnet")}
+    out = run(pc.create_project("A timer", model="sonnet"))
+    assert out["model"] == "Sonnet (latest)" and "warning" not in out
     assert models.seen[-1][2] == {"text": "A timer", "model": "claude:sonnet"}
+    models.answers["POST /new-app"]["chat"]["model"] = ""      # a server that ignored it
+    assert "default model" in run(pc.create_project("A timer", model="sonnet"))["warning"]
 
 
 def test_a_new_project_is_made_by_the_widgets_route(calls):
