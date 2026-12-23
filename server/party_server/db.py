@@ -259,6 +259,8 @@ def init(path: str) -> None:
         conn.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('schema', '1')")
         from . import loops
         loops.init_schema(conn)
+        from .parties import store as party_store
+        conn.executescript(party_store.SCHEMA)
         # 2026-12-02: questions moved to request files in each project
         # (requests_files.py). Ask cards still open then are dismissed, once.
         if not conn.execute("SELECT 1 FROM meta WHERE key = 'asks_to_requests'").fetchone():

@@ -1,0 +1,190 @@
+"""The API of parties (docs/api.md, Parties)."""
+from __future__ import annotations
+
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Header, HTTPException
+from pydantic import BaseModel, Field
+
+from ..state import Party, party
+from . import store, tools
+from .engine import Refused
+from .store import USER
+
+router = APIRouter()
+
+GOAL_MAX = 20_000
+
+
+def _party(conn, party_id: str):
+    p = store.get_party(conn, party_id)
+    if not p:
+        raise HTTPException(404, "no such party")
+    return p
+
+
+def _row(app: Party, party_id: str) -> dict:
+    with app.conn() as conn:
+        return store.party_row(conn, _party(conn, party_id), app.runner.is_busy)
+
+
+@router.get("/parties")
+def list_parties(project_id: str = "", app: Party = Depends(party)):
+    """Those going first, then the rest, newest activity first."""
+    with app.conn() as conn:
+        rows = conn.execute("SELECT * FROM parties WHERE ? IN ('', project_id)"
+                            " ORDER BY status NOT IN ('running', 'stalled'), updated_at DESC", (project_id,)).fetchall()
+        return [store.party_row(conn, p, app.runner.is_busy) for p in rows]
+
+
+@router.get("/parties/defaults")
+def defaults(app: Party = Depends(party)):
+    with app.conn() as conn:
+        return {"models": app.parties.defaults(conn), "max_agents": 4}
+
+
+class PartyIn(BaseModel):
+    goal: str
+    # '' makes a new project, named after the goal.
+    project_id: str = ""
+    title: str = ""
+    # coordinator, engineer, researcher, verifier, checker: a chat's `model` each. What is
+    # left out is the last party's.
+    models: dict[str, str] = {}
+    max_agents: int = Field(4, ge=1, le=12)
+
+
+@router.post("/parties")
+def create(body: PartyIn, app: Party = Depends(party)):
+    from ..new_app import make_project
+    goal = body.goal.strip()
+    if not goal:
+        raise HTTPException(400, "goal: say what the party should achieve")
+    if len(goal) > GOAL_MAX:
+        raise HTTPException(400, f"goal: at most {GOAL_MAX} characters")
+    with app.conn() as conn:
+        app.parties.check_models(conn, body.models)   # before a folder is made for it
+        if body.project_id and not conn.execute("SELECT 1 FROM projects WHERE id = ?", (body.project_id,)).fetchone():
+            raise HTTPException(404, "no such project")
+    project_id = body.project_id or make_project(app, goal)["id"]
+    return _row(app, app.parties.create(project_id, goal, body.title.strip(), body.models, body.max_agents))
+
+
+@router.get("/parties/{party_id}")
+def read(party_id: str, app: Party = Depends(party)):
+    with app.conn() as conn:
+        p = _party(conn, party_id)
+        return {"party": store.party_row(conn, p, app.runner.is_busy),
+                "agents": [store.member_row(m, app.runner.is_busy) for m in store.members(conn, party_id)],
+                "threads": store.thread_rows(conn, party_id)}
+
+
+class PartyPatch(BaseModel):
+    title: Optional[str] = None
+    models: Optional[dict[str, str]] = None
+    max_agents: Optional[int] = Field(None, ge=1, le=12)
+
+
+@router.patch("/parties/{party_id}")
+def patch(party_id: str, body: PartyPatch, app: Party = Depends(party)):
+    _row(app, party_id)
+    app.parties.change(party_id, (body.title or "").strip() or None, body.models, body.max_agents)
+    return _row(app, party_id)
+
+
+@router.post("/parties/{party_id}/stop")
+def stop(party_id: str, app: Party = Depends(party)):
+    if _row(app, party_id)["status"] in ("running", "stalled"):
+        app.parties.stop(party_id)
+    return _row(app, party_id)
+
+
+class ResumeIn(BaseModel):
+    text: str = ""
+
+
+@router.post("/parties/{party_id}/resume")
+def resume(party_id: str, body: Optional[ResumeIn] = None, app: Party = Depends(party)):
+    _row(app, party_id)
+    app.parties.resume(party_id, body.text.strip() if body else "")
+    return _row(app, party_id)
+
+
+@router.delete("/parties/{party_id}")
+def delete(party_id: str, app: Party = Depends(party)):
+    """`kept`: worktrees left on disk because they hold work that was never merged."""
+    _row(app, party_id)
+    return {"kept": app.parties.delete(party_id)}
+
+
+@router.post("/parties/{party_id}/agents/{member_id}/stop")
+def stop_agent(party_id: str, member_id: str, app: Party = Depends(party)):
+    with app.parties._tx() as tx:
+        m = store.get_member(tx.conn, member_id)
+        if not m or m["party_id"] != party_id:
+            raise HTTPException(404, "no such agent")
+        if m["status"] in store.ACTIVE or m["status"] == "waiting":
+            app.parties._stop_member(tx, m)
+            app.parties._event(tx, party_id, f"The user stopped {m['name']} ({m['title']}).")
+            tx.fill.add(party_id)
+    with app.conn() as conn:
+        return store.member_row(store.get_member(conn, member_id), app.runner.is_busy)
+
+
+# --- The forum -------------------------------------------------------------------------
+
+@router.get("/parties/{party_id}/threads/{thread_id}")
+def read_thread(party_id: str, thread_id: int, app: Party = Depends(party)):
+    with app.conn() as conn:
+        _party(conn, party_id)
+        t = store.get_thread(conn, party_id, thread_id)
+        if not t:
+            raise HTTPException(404, "no such thread")
+        summary = next(r for r in store.thread_rows(conn, party_id) if r["id"] == thread_id)
+        return {"thread": {**summary, "body": t["body"]},
+                "comments": [store.post_row(c) for c in store.comments(conn, thread_id)]}
+
+
+class ThreadIn(BaseModel):
+    title: str = ""
+    body: str
+
+
+class CommentIn(BaseModel):
+    body: str
+
+
+@router.post("/parties/{party_id}/threads")
+def new_thread(party_id: str, body: ThreadIn, app: Party = Depends(party)):
+    text = body.body.strip()
+    if not text:
+        raise HTTPException(400, "body: it is empty")
+    with app.parties._tx() as tx:
+        p = _party(tx.conn, party_id)
+        thread = app.parties.add_thread(tx, p, USER, "user", "discussion", body.title.strip() or store.one_line(text, 80), text)
+        app.parties.heard(tx, party_id)
+    return read_thread(party_id, thread, app)
+
+
+@router.post("/parties/{party_id}/threads/{thread_id}/comments")
+def comment(party_id: str, thread_id: int, body: CommentIn, app: Party = Depends(party)):
+    try:
+        with app.parties._tx() as tx:
+            app.parties.add_comment(tx, _party(tx.conn, party_id), USER, "user", thread_id, body.body.strip())
+            app.parties.heard(tx, party_id)
+    except Refused as e:
+        raise HTTPException(404 if "no thread" in str(e) else 400, str(e))
+    return read_thread(party_id, thread_id, app)
+
+
+# --- The agents' own way in --------------------------------------------------------------
+
+@router.post("/party-agent/{tool}")
+def agent_tool(tool: str, args: dict, x_party_agent: str = Header(""), app: Party = Depends(party)):
+    """A tool call from an agent of a party, known by its key (auth.py leaves this path to us)."""
+    try:
+        return {"text": tools.run(app.parties, x_party_agent, tool, args)}
+    except KeyError:
+        raise HTTPException(401, "wrong key")
+    except Refused as e:
+        raise HTTPException(409, str(e))

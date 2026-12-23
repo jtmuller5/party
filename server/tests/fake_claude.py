@@ -37,6 +37,14 @@ concurrent = os.path.exists(lock)
 open(lock, "w").close()
 
 
+def role_of_party():
+    """coordinator, member or checker, for an agent of a party (parties/); else ''."""
+    if "--system-prompt" in argv:
+        return "checker"
+    said = argv[argv.index("--append-system-prompt") + 1] if "--append-system-prompt" in argv else ""
+    return "coordinator" if "You are the Coordinator of a party" in said else "member" if "in a party: a team" in said else ""
+
+
 def out(obj):
     print(obj if isinstance(obj, str) else json.dumps(obj), flush=True)
 
@@ -48,7 +56,7 @@ def record(**kw):
                                 "concurrent": concurrent, "cwd": os.getcwd(),
                                 "env": {k: v for k, v in os.environ.items()
                                         if k.startswith(("ANTHROPIC_", "CLAUDE_CODE_MAX"))},
-                                "party": {k: v for k, v in os.environ.items() if k in ("PARTY_CHAT_ID", "PARTY_PROJECT_ID", "PARTY_LOOP_ID")},
+                                "party": {k: v for k, v in os.environ.items() if k in ("PARTY_CHAT_ID", "PARTY_PROJECT_ID", "PARTY_LOOP_ID", "PARTY_AGENT_ID", "PARTY_AGENT_ROLE")},
                                 **kw}) + "\n")
 
 
@@ -77,6 +85,21 @@ try:
                 {"question": "Which colour?", "header": "Colour", "options": [
                     {"label": "Red", "description": "Warm"}, {"label": "Blue"}]}])}}]}})
     reply = "" if "ask me" in prompt else f"echo: {prompt}"
+    # A party's agent holds its turn until the test lets it go: one file
+    # <FAKE_CLAUDE_PARTY>/<role>-<n> is one turn's reply, taken by whoever renames it first.
+    turns = os.environ.get("FAKE_CLAUDE_PARTY")
+    if turns and role_of_party():
+        reply = None
+        while reply is None:
+            for name in sorted(n for n in os.listdir(turns) if n.startswith(role_of_party() + "-")):
+                taken = os.path.join(turns, f"taken-{os.getpid()}-{name}")
+                try:
+                    os.rename(os.path.join(turns, name), taken)
+                except OSError:
+                    continue
+                reply = open(taken).read()
+                break
+            time.sleep(0.03)
     # Like the real one, keep a transcript in <claude dir>/projects/<folder>/<id>.jsonl.
     home = os.environ.get("FAKE_CLAUDE_HOME")
     if home:

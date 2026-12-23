@@ -1,0 +1,230 @@
+"""A party's tables and rows (see `__init__.py` for what a party is).
+
+`party_posts` is the forum: a row with no `parent_id` is a thread, one with it is a
+comment on that thread. Comments have no comments (`post` refuses), so a thread is one
+layer deep and reads top to bottom on a phone.
+"""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import time
+from typing import Optional
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS parties (
+    id               TEXT PRIMARY KEY,
+    project_id       TEXT NOT NULL,
+    title            TEXT NOT NULL,
+    goal             TEXT NOT NULL,
+    status           TEXT NOT NULL DEFAULT 'running',  -- running | stalled | done | stopped
+    note             TEXT NOT NULL DEFAULT '',         -- why it stalled or stopped
+    summary          TEXT NOT NULL DEFAULT '',         -- the coordinator's, when it finished
+    models           TEXT NOT NULL DEFAULT '{}',       -- JSON: coordinator, engineer, researcher, verifier, checker
+    max_agents       INTEGER NOT NULL DEFAULT 4,       -- working at once
+    coordinator_chat TEXT NOT NULL DEFAULT '',
+    agent_key        TEXT NOT NULL,                    -- the coordinator's, for its tools
+    seen_post        INTEGER NOT NULL DEFAULT 0,       -- the last post the coordinator was told of
+    turns            INTEGER NOT NULL DEFAULT 0,
+    turn_limit       INTEGER NOT NULL DEFAULT 300,
+    nudges           INTEGER NOT NULL DEFAULT 0,
+    created_at       REAL NOT NULL,
+    updated_at       REAL NOT NULL,
+    ended_at         REAL
+);
+CREATE INDEX IF NOT EXISTS parties_project ON parties(project_id);
+
+CREATE TABLE IF NOT EXISTS party_members (
+    id           TEXT PRIMARY KEY,
+    party_id     TEXT NOT NULL,
+    role         TEXT NOT NULL,                -- engineer | researcher | verifier
+    name         TEXT NOT NULL,                -- "Engineer 1"
+    title        TEXT NOT NULL,
+    task         TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'queued',
+    -- queued | starting | working | checking | waiting (on an answer) | done | failed | stopped
+    chat_id      TEXT NOT NULL DEFAULT '',
+    checker_chat TEXT NOT NULL DEFAULT '',
+    agent_key    TEXT NOT NULL,
+    thread_id    INTEGER NOT NULL DEFAULT 0,   -- its task's thread in the forum
+    workdir      TEXT NOT NULL DEFAULT '',     -- its own git worktree, or the project's folder
+    branch       TEXT NOT NULL DEFAULT '',     -- '' when it works in the project's folder
+    base         TEXT NOT NULL DEFAULT '',     -- the commit it started from
+    report       TEXT NOT NULL DEFAULT '',
+    check_state  TEXT NOT NULL DEFAULT '',     -- '' | ok | flag | unclear
+    check_note   TEXT NOT NULL DEFAULT '',
+    rounds       INTEGER NOT NULL DEFAULT 0,   -- times its checker sent it back on this task
+    checked_step INTEGER NOT NULL DEFAULT 0,   -- the last step its checker has seen
+    checked_at   REAL NOT NULL DEFAULT 0,
+    merged_at    REAL,
+    seen_post    INTEGER NOT NULL DEFAULT 0,
+    created_at   REAL NOT NULL,
+    updated_at   REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS party_members_party ON party_members(party_id);
+
+CREATE TABLE IF NOT EXISTS party_posts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    party_id   TEXT NOT NULL,
+    parent_id  INTEGER,                        -- the thread a comment is on; NULL for a thread
+    author     TEXT NOT NULL,                  -- "Engineer 1", "Coordinator", "You"
+    role       TEXT NOT NULL,                  -- engineer | researcher | verifier | coordinator | checker | user
+    kind       TEXT NOT NULL,
+    -- threads: task | question | discussion | progress | result; comments: comment | result | check | flag
+    title      TEXT NOT NULL DEFAULT '',
+    body       TEXT NOT NULL DEFAULT '',
+    to_name    TEXT NOT NULL DEFAULT '',       -- who a question is for: an agent's name, or 'user'
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL                   -- a thread's last activity
+);
+CREATE INDEX IF NOT EXISTS party_posts_party ON party_posts(party_id, parent_id);
+
+-- What the coordinator has not been told yet: delivered together in its next turn.
+CREATE TABLE IF NOT EXISTS party_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    party_id   TEXT NOT NULL,
+    text       TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+"""
+
+ROLES = ("engineer", "researcher", "verifier")
+MODEL_KEYS = ("coordinator",) + ROLES + ("checker",)
+COORDINATOR, USER = "Coordinator", "You"
+ACTIVE = ("queued", "starting", "working", "checking")
+TITLE_MAX, BODY_MAX, PREVIEW = 120, 20_000, 240
+
+
+def new_id(prefix: str) -> str:
+    return prefix + secrets.token_hex(4)
+
+
+def one_line(text: str, limit: int = TITLE_MAX) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+
+def plain(name: str) -> str:
+    """A name as it is compared: "engineer-1", "@Engineer 1" and "Engineer 1" are one."""
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+
+def get_party(conn, party_id: str):
+    return conn.execute("SELECT * FROM parties WHERE id = ?", (party_id,)).fetchone()
+
+
+def get_member(conn, member_id: str):
+    return conn.execute("SELECT * FROM party_members WHERE id = ?", (member_id,)).fetchone()
+
+
+def members(conn, party_id: str) -> list:
+    return conn.execute("SELECT * FROM party_members WHERE party_id = ? ORDER BY rowid", (party_id,)).fetchall()
+
+
+def member_named(conn, party_id: str, name: str):
+    return next((m for m in members(conn, party_id) if plain(m["name"]) == plain(name)), None)
+
+
+def update(conn, table: str, row_id: str, **sets) -> None:
+    sets.setdefault("updated_at", time.time())
+    conn.execute(f"UPDATE {table} SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?", (*sets.values(), row_id))
+
+
+def get_thread(conn, party_id: str, thread_id) -> Optional[object]:
+    return conn.execute("SELECT * FROM party_posts WHERE id = ? AND party_id = ? AND parent_id IS NULL",
+                        (thread_id, party_id)).fetchone()
+
+
+def post(conn, party_id: str, author: str, role: str, kind: str, title: str = "", body: str = "",
+         to: str = "", thread: Optional[int] = None) -> int:
+    """A thread, or a comment on [thread]. A comment on a comment is a LookupError."""
+    if thread is not None and not get_thread(conn, party_id, thread):
+        raise LookupError(f"no thread {thread} in this party's forum (comments go on threads, not on other comments)")
+    now = time.time()
+    pid = conn.execute(
+        "INSERT INTO party_posts (party_id, parent_id, author, role, kind, title, body, to_name, created_at, updated_at)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (party_id, thread, author, role, kind, one_line(title), (body or "").strip()[:BODY_MAX], to, now, now)).lastrowid
+    if thread is not None:
+        conn.execute("UPDATE party_posts SET updated_at = ? WHERE id = ?", (now, thread))
+    conn.execute("UPDATE parties SET updated_at = ? WHERE id = ?", (now, party_id))
+    return pid
+
+
+# A question nobody it was put to has answered. One for the user waits on the user alone.
+UNANSWERED = ("q.kind = 'question' AND q.parent_id IS NULL AND NOT EXISTS (SELECT 1 FROM party_posts a"
+              " WHERE a.parent_id = q.id AND CASE WHEN q.to_name = 'user' THEN a.role = 'user' ELSE a.author != q.author END)")
+
+
+def open_questions(conn, party_id: str, author: str = "", to_user: bool = False) -> list:
+    sql, args = f"SELECT q.* FROM party_posts q WHERE q.party_id = ? AND {UNANSWERED}", [party_id]
+    if author:
+        sql += " AND q.author = ?"
+        args.append(author)
+    if to_user:
+        sql += " AND q.to_name = 'user'"
+    return conn.execute(sql + " ORDER BY q.id", args).fetchall()
+
+
+def projects_waiting(conn) -> set:
+    """The projects with a party that waits on the user: a question for them, or stalled."""
+    return {r[0] for r in conn.execute(
+        "SELECT DISTINCT p.project_id FROM parties p WHERE p.status = 'stalled' OR (p.status = 'running' AND EXISTS"
+        f" (SELECT 1 FROM party_posts q WHERE q.party_id = p.id AND q.to_name = 'user' AND {UNANSWERED}))")}
+
+
+# --- What the API returns --------------------------------------------------------------
+
+def member_row(m, busy) -> dict:
+    return {k: m[k] for k in ("id", "role", "name", "title", "task", "status", "chat_id", "checker_chat", "thread_id",
+                              "branch", "check_state", "check_note", "created_at", "updated_at")} | {
+        "merged": bool(m["merged_at"]), "busy": bool(m["chat_id"]) and busy(m["chat_id"])}
+
+
+def party_row(conn, p, busy) -> dict:
+    team = members(conn, p["id"])
+    project = conn.execute("SELECT name FROM projects WHERE id = ?", (p["project_id"],)).fetchone()
+    return {"id": p["id"], "project_id": p["project_id"], "project_name": project["name"] if project else "",
+            "title": p["title"], "goal": p["goal"], "status": p["status"], "note": p["note"], "summary": p["summary"],
+            "models": json.loads(p["models"]), "max_agents": p["max_agents"], "coordinator_chat": p["coordinator_chat"],
+            "coordinator_busy": busy(p["coordinator_chat"]), "turns": p["turns"],
+            "created_at": p["created_at"], "updated_at": p["updated_at"], "ended_at": p["ended_at"],
+            "agents": len(team), "agents_working": sum(m["status"] in ("starting", "working", "checking") for m in team),
+            "flags": sum(m["check_state"] == "flag" for m in team),
+            "threads": conn.execute("SELECT COUNT(*) FROM party_posts WHERE party_id = ? AND parent_id IS NULL",
+                                    (p["id"],)).fetchone()[0],
+            "questions": len(open_questions(conn, p["id"], to_user=True)) if p["status"] in ("running", "stalled") else 0}
+
+
+def post_row(r) -> dict:
+    return {"id": r["id"], "thread_id": r["parent_id"], "author": r["author"], "role": r["role"], "kind": r["kind"],
+            "title": r["title"], "body": r["body"], "to": r["to_name"], "created_at": r["created_at"],
+            "updated_at": r["updated_at"]}
+
+
+def thread_rows(conn, party_id: str) -> list[dict]:
+    """The forum's threads, the newest activity first, each with its last comment in short."""
+    waiting = {q["id"] for q in open_questions(conn, party_id)}
+    task_of = {m["thread_id"]: m for m in members(conn, party_id)}
+    last = {r["parent_id"]: r for r in conn.execute(
+        "SELECT * FROM party_posts WHERE id IN (SELECT MAX(id) FROM party_posts WHERE party_id = ?"
+        " AND parent_id IS NOT NULL GROUP BY parent_id)", (party_id,))}
+    count = {r["parent_id"]: r["n"] for r in conn.execute(
+        "SELECT parent_id, COUNT(*) n FROM party_posts WHERE party_id = ? AND parent_id IS NOT NULL GROUP BY parent_id",
+        (party_id,))}
+    out = []
+    for r in conn.execute("SELECT * FROM party_posts WHERE party_id = ? AND parent_id IS NULL"
+                          " ORDER BY updated_at DESC, id DESC", (party_id,)):
+        c, m = last.get(r["id"]), task_of.get(r["id"])
+        out.append({**post_row(r), "body": one_line(r["body"], PREVIEW), "comments": count.get(r["id"], 0),
+                    "open": r["id"] in waiting,
+                    "agent": m["name"] if m else "", "agent_status": m["status"] if m else "",
+                    "check_state": m["check_state"] if m else "",
+                    "last": {"author": c["author"], "role": c["role"], "kind": c["kind"],
+                             "text": one_line(c["body"], PREVIEW)} if c else None})
+    return out
+
+
+def comments(conn, thread_id: int) -> list:
+    return conn.execute("SELECT * FROM party_posts WHERE parent_id = ? ORDER BY id", (thread_id,)).fetchall()

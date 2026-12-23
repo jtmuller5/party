@@ -10,6 +10,8 @@ import {AddTodoSheet, TodoRow, TodoSheet, useTodos} from '../todos/Todos';
 import type {Loop} from '../api/loops';
 import {LoopsSection, useProjectLoops} from '../loops/LoopsSection';
 import type {CompetitionSummary} from '../api/competitions';
+import type {Party} from '../api/parties';
+import {PartiesSection, useParties} from '../parties/PartiesSection';
 import {CompetitionsSection, useProjectCompetitions} from '../competitions/CompetitionsSection';
 import {ChatRow} from '../components/ChatRow';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
@@ -57,6 +59,7 @@ export default function ProjectScreen({
   onBack,
   onOpenLoop,
   onOpenCompetition,
+  onOpenParty,
 }: {
   projectId: string;
   /** Where a chat opens (the wide layout's page beside this list); by default it is pushed. */
@@ -69,6 +72,8 @@ export default function ProjectScreen({
   onOpenLoop?: (l: Loop) => void;
   /** Where a competition opens (the wide layout's page); by default it is pushed. */
   onOpenCompetition?: (c: CompetitionSummary) => void;
+  /** Where a party opens (the wide layout's page); by default it is pushed. */
+  onOpenParty?: (p: Party) => void;
 }) {
   const t = useTheme();
   const nav = useNav();
@@ -94,6 +99,8 @@ export default function ProjectScreen({
   const loops = useProjectLoops(projectId);
   // Its competitions: Kaggle-style boards the `compete` skill writes into the folder.
   const competitions = useProjectCompetitions(projectId);
+  // Its parties: a goal worked by a coordinator and its agents, with a forum.
+  const parties = useParties(projectId);
 
   const load = useCallback(async () => {
     try {
@@ -167,7 +174,7 @@ export default function ProjectScreen({
             refreshing={refreshing}
             onRefresh={async () => {
               setRefreshing(true);
-              await Promise.all([load(), loops.load(), competitions.load()]);
+              await Promise.all([load(), loops.load(), parties.load(), competitions.load()]);
               setRefreshing(false);
             }}
           />
@@ -230,6 +237,7 @@ export default function ProjectScreen({
           </View>
         )}
         <LoopsSection projectId={p.id} projectName={p.name} state={loops} onOpenLoop={onOpenLoop} />
+        <PartiesSection projectId={p.id} state={parties} onOpen={onOpenParty} />
         <CompetitionsSection projectId={p.id} state={competitions} onOpen={onOpenCompetition} />
         {(open.length > 0 || deferred.length > 0 || closed.length > 0) && (
           <View style={{paddingHorizontal: 12, paddingTop: 12}}>

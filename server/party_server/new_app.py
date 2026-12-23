@@ -115,6 +115,16 @@ def new_project(body: NewAppIn, app: Party = Depends(party)):
         "Choose the tools and layout that suit the request."))
 
 
+def make_project(app: Party, text: str, kind: str = "other", ask: str = PROJECT_NAMER, fallback: str = "New Project") -> dict:
+    """A new project, in a new folder with a git repository, named after what [text] asks for."""
+    cfg = app.config
+    name = ask_name(cfg.gateway, cfg.new_app_namer, text, ask) or from_words(text, fallback)
+    with _lock:
+        name, path = _free(cfg.new_app_dir, name)
+        return projects.create_project(
+            projects.ProjectIn(path=path, name=name, kind=kind, create=True, git=True), app)
+
+
 def _start(app: Party, body: NewAppIn, kind: str, ask: str, fallback: str, what: str, note: Callable[[str], str]) -> dict:
     """Name it, make its folder and project, and start the chat that builds it."""
     cfg = app.config
@@ -127,10 +137,7 @@ def _start(app: Party, body: NewAppIn, kind: str, ask: str, fallback: str, what:
     with app.conn() as conn:
         if not models.known(conn, body.model.strip()):
             raise HTTPException(400, "model: no such model")
-    name = ask_name(cfg.gateway, cfg.new_app_namer, text, ask) or from_words(text, fallback)
-    with _lock:
-        name, path = _free(cfg.new_app_dir, name)
-        project = projects.create_project(
-            projects.ProjectIn(path=path, name=name, kind=kind, create=True, git=True), app)
+    project = make_project(app, text, kind, ask, fallback)
+    name = project["name"]
     chat = chats.create_chat(chats.ChatIn(project_id=project["id"], model=body.model, text=f"{text}\n\n({note(name)})"), app)
     return {"project": project, "chat": chat}

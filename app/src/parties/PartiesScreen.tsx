@@ -1,0 +1,73 @@
+import React, {useState} from 'react';
+import {RefreshControl, ScrollView, Text, View} from 'react-native';
+import {PartyPopper} from 'lucide-react-native';
+
+import {Party, waitsForYou} from '../api/parties';
+import {ErrorNote, Header, Loading} from '../components/ui';
+import {useNav} from '../nav';
+import {useSafeAreaInsets} from '../safeArea';
+import {usePartyData} from '../store';
+import {useTheme} from '../theme';
+import {ProjectIcon} from '../units/ProjectIcon';
+import NewPartyScreen from './NewPartyScreen';
+import {useParties} from './PartiesSection';
+import {PartyRow} from './PartyRow';
+import PartyRoomScreen from './PartyRoomScreen';
+import {Fab} from './pieces';
+
+/** Every project's parties: those that wait for you first, then those running, then the rest. */
+export default function PartiesScreen({onOpen}: {onOpen?: (p: Party) => void}) {
+  const t = useTheme();
+  const nav = useNav();
+  const insets = useSafeAreaInsets();
+  const {projects} = usePartyData();
+  const {parties, error, load} = useParties();
+  const [refreshing, setRefreshing] = useState(false);
+  const open = onOpen ?? ((p: Party) => nav.push(`party-${p.id}`, () => <PartyRoomScreen id={p.id} title={p.title} onChanged={load} />));
+  const start = () =>
+    nav.push('new-party', () => (
+      <NewPartyScreen
+        onCreated={p => {
+          load();
+          open(p);
+        }}
+      />
+    ));
+  const rank = (p: Party) => (waitsForYou(p) ? 0 : p.status === 'running' ? 1 : 2);
+  const sorted = [...(parties ?? [])].sort((a, b) => rank(a) - rank(b) || b.updated_at - a.updated_at);
+  const running = sorted.filter(p => p.status === 'running').length;
+  const waiting = sorted.filter(waitsForYou).length;
+  const subtitle = parties ? [`${running} running`, waiting ? `${waiting} waiting for you` : null].filter(Boolean).join(' · ') : undefined;
+  return (
+    <View style={{flex: 1, backgroundColor: t.bg}}>
+      <Header title="Parties" subtitle={subtitle} />
+      {!parties ? (
+        error ? <ErrorNote text={error} onRetry={load} /> : <Loading />
+      ) : (
+        <ScrollView
+          contentContainerStyle={{paddingHorizontal: 12, paddingTop: 8, paddingBottom: 96 + insets.bottom}}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={async () => {
+                setRefreshing(true);
+                await load();
+                setRefreshing(false);
+              }}
+            />
+          }>
+          {!sorted.length && (
+            <Text style={{color: t.muted, textAlign: 'center', padding: 24}}>
+              Give a goal to a coordinator. It starts engineers, researchers and verifiers, and they work it out in a forum you can read and join.
+            </Text>
+          )}
+          {sorted.map(p => {
+            const project = projects.find(x => x.id === p.project_id);
+            return <PartyRow key={p.id} party={p} onPress={() => open(p)} avatar={project ? <ProjectIcon project={project} size={40} /> : undefined} />;
+          })}
+        </ScrollView>
+      )}
+      <Fab icon={PartyPopper} label="Start a party" onPress={start} bottom={16 + insets.bottom} />
+    </View>
+  );
+}

@@ -1,0 +1,15 @@
+"""Parties: a goal given to a team of agents in a project.
+
+You state a goal. A COORDINATOR plans and creates agents of three kinds, ENGINEER,
+RESEARCHER and VERIFIER, each with a CHECKER, a second (usually local) model that reads its
+work and flags what does not make sense. They report, ask and answer in the party's FORUM:
+threads with one layer of comments, which you read and write in the app.
+
+  store.py      the tables, the forum, the rows the API returns
+  engine.py     what happens when: turns, checks, wake-ups, restarts
+  tools.py      the agents' tools; forum_mcp.py is the end that runs beside an agent
+  prompts.py    what each agent is told
+  workspace.py  an engineer's git worktree
+  routes.py     the API the app uses
+"""
+from .routes import router  # noqa: F401

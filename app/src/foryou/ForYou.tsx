@@ -28,6 +28,8 @@ import {TodoRow, TodoSheet, useTodos} from '../todos/Todos';
 import {agoText} from '../units/stats';
 import {withTick} from '../haptics';
 import {useNav} from '../nav';
+import {partyOfNote} from '../api/parties';
+import PartyRoomScreen from '../parties/PartyRoomScreen';
 import HumanJudgingScreen from '../competitions/HumanJudging';
 
 /**
@@ -106,6 +108,8 @@ export function ForYou({
   const openNote = (n: LoopNotification) => {
     const j = judging(n);
     if (j) return nav.push(`human-${j.slug}-${j.round}`, () => <HumanJudgingScreen {...j} title={n.loop_name} />);
+    const party = partyOfNote(n.loop_id);
+    if (party) return nav.push(`party-${party}`, () => <PartyRoomScreen id={party} title={n.loop_name} />);
     if (n.chat_id) openChatById(n.chat_id);
   };
   const {projects} = usePartyData();
@@ -193,7 +197,7 @@ export function ForYou({
       <NotificationRow
         note={n}
         fresh={n.id > newSince}
-        onPress={n.chat_id || judging(n) ? () => openNote(n) : undefined}
+        onPress={n.chat_id || judging(n) || partyOfNote(n.loop_id) ? () => openNote(n) : undefined}
         onLongPress={withTick(() => setNoteMenu(n))}
         avatar={face(n.project_id, n.loop_name)}
       />

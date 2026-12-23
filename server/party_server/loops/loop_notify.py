@@ -395,6 +395,8 @@ def recent(limit: int = 30):
         if not r.get("project_id") and str(r.get("loop_id") or "").startswith("competition:"):
             parts = str(r["loop_id"]).split(":")
             r["project_id"] = parts[1] if len(parts) >= 4 else None
+        elif not r.get("project_id") and str(r.get("loop_id") or "").startswith("party:"):
+            r["project_id"] = str(r["loop_id"]).split(":")[1]   # party:<project>:<party> (parties/)
     return out
 
 

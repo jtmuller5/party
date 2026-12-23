@@ -1,0 +1,134 @@
+import React, {useCallback, useEffect, useRef, useState} from 'react';
+import {Pressable, Text, View} from 'react-native';
+import {Bot, Code, Crown, LucideIcon, Search, ShieldCheck, TestTubeDiagonal, User} from 'lucide-react-native';
+
+import {AuthorRole, CheckState, checkText, ModelKey, MODEL_KEYS, canCheck, Party, PartyModels} from '../api/parties';
+import {errorText} from '../api/client';
+import {Heading, Note, Select} from '../loops/loop/form';
+import {modelOptions, useModels} from '../loops/loop/store';
+import {Theme, useTheme} from '../theme';
+
+/** Shared by the party screens: polling, who is who, and the models of the pools. */
+
+/** Reads [get] now and every [ms] while mounted. What was read stays when a read fails. */
+export function usePolled<T>(get: () => Promise<T>, ms: number) {
+  const [data, setData] = useState<T | null>(null);
+  const [error, setError] = useState('');
+  const live = useRef(true);
+  // Only the newest answer counts: a slow read must not undo what a later one brought.
+  const asked = useRef(0);
+  const load = useCallback(async () => {
+    const mine = ++asked.current;
+    try {
+      const got = await get();
+      if (!live.current || mine !== asked.current) return;
+      setData(got);
+      setError('');
+    } catch (e) {
+      if (live.current && mine === asked.current) setError(errorText(e));
+    }
+  }, [get]);
+  const put = useCallback((v: T) => {
+    asked.current++;
+    setData(v);
+  }, []);
+  useEffect(() => {
+    live.current = true;
+    load();
+    const timer = setInterval(load, ms);
+    return () => {
+      live.current = false;
+      clearInterval(timer);
+    };
+  }, [load, ms]);
+  return {data, error, load, put};
+}
+
+const ICONS: Record<AuthorRole, LucideIcon> = {
+  coordinator: Crown,
+  engineer: Code,
+  researcher: Search,
+  verifier: TestTubeDiagonal,
+  checker: ShieldCheck,
+  user: User,
+};
+
+export function roleColor(t: Theme, role: AuthorRole): string {
+  if (role === 'user') return t.ok;
+  if (role === 'checker') return t.review;
+  if (role === 'coordinator') return t.warn;
+  return t.accent;
+}
+
+/** Who wrote it: their role's icon on a round tile. */
+export function RoleFace({role, size = 32}: {role: AuthorRole; size?: number}) {
+  const t = useTheme();
+  const Icon = ICONS[role] ?? Bot;
+  return (
+    <View style={{width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: t.surfaceHigh}}>
+      <Icon color={roleColor(t, role)} size={Math.round(size * 0.55)} strokeWidth={2.25} />
+    </View>
+  );
+}
+
+export function checkColor(t: Theme, s: CheckState | undefined): string {
+  return s === 'ok' ? t.ok : s === 'flag' ? t.error : t.warn;
+}
+
+/** The checker's word as a small tag; nothing before its first check. */
+export function CheckTag({state}: {state?: CheckState}) {
+  const t = useTheme();
+  const text = checkText(state);
+  if (!text) return null;
+  return (
+    <Text numberOfLines={1} style={{color: checkColor(t, state), fontSize: 12, fontWeight: '700', flexShrink: 0, marginLeft: 8}}>
+      {text}
+    </Text>
+  );
+}
+
+export function partyColor(t: Theme, p: Party): string {
+  if (p.questions > 0 || p.status === 'stalled') return t.warn;
+  if (p.status === 'running') return t.accent;
+  if (p.status === 'done') return t.ok;
+  return t.faint;
+}
+
+/** One model for the coordinator and one for each pool of agents. */
+export function ModelFields({models, onChange}: {models: PartyModels; onChange: (key: ModelKey, model: string) => void}) {
+  const known = useModels();
+  return (
+    <>
+      <Heading text="Models" />
+      {MODEL_KEYS.map(({key, label}) => (
+        <View key={key} style={{marginBottom: 12}}>
+          <Select
+            label={label}
+            title={`Model for ${label.toLowerCase()}`}
+            value={models[key] ?? ''}
+            options={modelOptions(known, models[key] ?? '').filter(o => key !== 'checker' || canCheck(o.value))}
+            onChange={m => onChange(key, m)}
+          />
+        </View>
+      ))}
+      <Note text="Every agent gets a checker, which reads its work and flags what does not make sense." />
+    </>
+  );
+}
+
+/** The one FAB of a screen. */
+export function Fab({icon: Icon, label, onPress, bottom = 16}: {icon: LucideIcon; label: string; onPress: () => void; bottom?: number}) {
+  const t = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={{position: 'absolute', right: 16, bottom, flexDirection: 'row', alignItems: 'center', backgroundColor: t.accent, borderRadius: 16, paddingHorizontal: 18, paddingVertical: 14, elevation: 4}}>
+      <Icon color={t.onAccent} size={20} />
+      <Text numberOfLines={1} style={{color: t.onAccent, fontWeight: '700', marginLeft: 8, fontSize: 15}}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}

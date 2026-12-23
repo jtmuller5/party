@@ -13,6 +13,7 @@ from .config import Config
 if TYPE_CHECKING:
     from .agents import SecretStore
     from .chats import ChatRunner
+    from .parties.engine import Engine
 
 
 class Party:
@@ -31,6 +32,8 @@ class Party:
         self.drops = DropStore()   # memory only: lost on restart
         from . import loops
         loops.setup(self)
+        from .parties.engine import Engine
+        self.parties: "Engine" = Engine(self)
         from .drops import attach
         attach(self)
 

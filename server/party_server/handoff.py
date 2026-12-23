@@ -230,6 +230,9 @@ def open_in_claude(app: Party, chat_id: str) -> dict:
             c = _chat(conn, chat_id)
             if c["claude_tmux"]:
                 return _answer(app, chat_id, already=True)
+            if c["source"] == "party":
+                # Its next turn comes from the party, not from the user, and must find it here.
+                raise HTTPException(400, "This chat belongs to a party, which runs it. Write to its agent here or in the party's forum.")
             if app.runner.is_busy(chat_id):
                 raise HTTPException(409, "A turn is running in this chat. Wait for it to finish, or stop it, then open it in the Claude app.")
             if not c["session_id"]:

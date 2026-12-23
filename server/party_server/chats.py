@@ -318,7 +318,12 @@ class ChatRunner:
         if chat["effort"]:
             args += ["--effort", chat["effort"]]
         extra_prompt = loophost.system_prompt(chat)
-        if restricted:
+        resume = True
+        if chat["source"] == "party" and not restricted:
+            # An agent of a party (parties/): its own tools and prompt, and nobody to ask.
+            more, resume = self.app.parties.turn_args(chat, models.harness(runs))
+            args += more
+        elif restricted:
             extra_prompt = "\n\n".join(p for p in (extra_prompt, loophost.RESTRICTED_NOTE) if p)
         elif run:
             with self.app.conn() as conn:
@@ -331,7 +336,7 @@ class ChatRunner:
             args += ["--append-system-prompt", extra_prompt]
         # A session id only resumes in the CLI that made it: after a switch between Claude,
         # Codex and Gemini the chat starts a new session there (its words stay in Party).
-        if chat["session_id"] and (chat["harness"] or "claude") == models.harness(runs):
+        if resume and chat["session_id"] and (chat["harness"] or "claude") == models.harness(runs):
             args += ["--resume", chat["session_id"]]
         return args
 
@@ -390,15 +395,18 @@ class ChatRunner:
         with self.app.conn() as conn:
             note = uploads.prompt_note(self.app, conn, json.loads(msg["attachments"] or "[]"))
             # An unattended run is capped in memory; a chat is someone watching (loops/host.py).
-            cap = loophost.memory_max_for(conn, chat["project_id"]) if run else None
+            cap = loophost.memory_max_for(conn, chat["project_id"]) if run or chat["source"] == "party" else None
             conn.execute("UPDATE chats SET busy = 1, last_model = ? WHERE id = ?", (runs or "", chat_id))
             conn.commit()
+        party_env = self.app.parties.turn_env(chat) if chat["source"] == "party" else {}
         timeout = loopmod.run_timeout_for(chat["model"]) if run else self.app.config.turn_timeout
         began = time.time()
+        command = loophost.capped(self._args(chat, model, runs, msg), cap, chat_id)
+        if self._closing:
+            return   # the server is going down: the message stays queued for the next one
         try:
             proc = subprocess.Popen(
-                loophost.capped(self._args(chat, model, runs, msg), cap, chat_id),
-                cwd=cwd, env=self._env({**extra, **here(chat), **loop_env(chat)}),
+                command, cwd=cwd, env=self._env({**extra, **here(chat), **loop_env(chat), **party_env}),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                 text=True, encoding="utf-8", errors="replace", bufsize=1,
                 start_new_session=True)
@@ -408,10 +416,20 @@ class ChatRunner:
             return
         with self._lock:
             self._procs[chat_id] = proc
+            closing = self._closing
+        if closing:   # it began while `shutdown` was stopping the others
+            _kill_group(proc.pid)
         with self.app.conn() as conn:
             conn.execute("UPDATE chats SET worker_pid = ?, error = '' WHERE id = ?",
                          (proc.pid, chat_id))
             conn.commit()
+            wanted = conn.execute("SELECT pending FROM messages WHERE id = ?", (msg["id"],)).fetchone()
+        if not (wanted and wanted["pending"]):
+            # Taken off the queue (its chat deleted, its party stopped) after this worker read
+            # it and before there was a process for `stop` to find.
+            with self._lock:
+                self._stopped.add(chat_id)
+            _kill_group(proc.pid)
         peaks: dict = {}
         if cap:
             loophost.watch_peak(proc, chat_id, peaks)
@@ -522,6 +540,11 @@ class ChatRunner:
                 loophost.after_turn(chat_id, msg, reply, error, c["session_id"])
             except Exception as e:  # noqa: BLE001 -- the turn is stored; say why the rest failed
                 print(f"loop after-turn failed for chat {chat_id}: {e}", file=sys.stderr, flush=True)
+        elif c and c["source"] == "party":
+            try:
+                self.app.parties.after_turn(chat_id, msg, reply, error)
+            except Exception as e:  # noqa: BLE001 -- as above
+                print(f"party after-turn failed for chat {chat_id}: {e!r}", file=sys.stderr, flush=True)
 
     def _store(self, chat_id: str, msg, reply: Optional[str], error: str,
                step: Optional[tuple[str, str]], questions: Optional[list]) -> None:

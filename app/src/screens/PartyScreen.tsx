@@ -1,6 +1,6 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
-import {Bell, FolderPlus, LayoutGrid, MessagesSquare, Settings as Gear, SlidersHorizontal, Trophy} from 'lucide-react-native';
+import {Bell, FolderPlus, LayoutGrid, MessagesSquare, PartyPopper, Settings as Gear, SlidersHorizontal, Trophy} from 'lucide-react-native';
 
 import {api, currentConnection, errorText} from '../api/client';
 import type {Project} from '../api/types';
@@ -27,6 +27,9 @@ import LoopScreen from '../loops/LoopScreen';
 import {ActiveCompetitions, activeLine, useActiveCompetitions} from '../competitions/ActiveCompetitions';
 import CompetitionScreen from '../competitions/CompetitionScreen';
 import type {CompetitionSummary} from '../api/competitions';
+import {waitsForYou} from '../api/parties';
+import {useParties} from '../parties/PartiesSection';
+import PartiesScreen from '../parties/PartiesScreen';
 import SettingsScreen from './SettingsScreen';
 
 type HomeTab = 'grid' | 'competitions' | 'chats';
@@ -46,6 +49,7 @@ export default function PartyScreen() {
   // A phone that last showed For you, when it was a tab, opens on the grid.
   const tab: HomeTab = storedTab === 'competitions' || storedTab === 'chats' ? storedTab : 'grid';
   const competitions = useActiveCompetitions();
+  const {parties} = useParties();
   const chats = useChats(tab === 'chats');
   const forYou = useForYou();
   const [storedFilter, setFilter] = usePref<UnitFilter>('party.unitFilter.v2', DEFAULT_FILTER);
@@ -119,6 +123,9 @@ export default function PartyScreen() {
         actions={
           <>
             {tab === 'chats' && <IconAction icon={Bell} label="For you" badge={forYou.count} onPress={openForYou} />}
+            {tab === 'grid' && !!parties && (
+              <IconAction icon={PartyPopper} label="Parties" badge={parties.filter(waitsForYou).length} onPress={() => nav.push('parties', () => <PartiesScreen />)} />
+            )}
             {tab === 'grid' && (
               <IconAction icon={SlidersHorizontal} label="Filter and sort" badge={filterActive(filter)} onPress={() => setFiltering(true)} />
             )}

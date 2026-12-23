@@ -1,7 +1,7 @@
 import React, {useMemo, useState} from 'react';
 import {Pressable, Text, useWindowDimensions, View} from 'react-native';
 import {useSafeAreaInsets} from '../safeArea';
-import {Bell, FolderPlus, LayoutGrid, LucideIcon, MessagesSquare, Plus, Settings as Gear, SlidersHorizontal, Trophy} from 'lucide-react-native';
+import {Bell, FolderPlus, LayoutGrid, LucideIcon, MessagesSquare, PartyPopper, Plus, Settings as Gear, SlidersHorizontal, Trophy} from 'lucide-react-native';
 
 import {api, errorText} from '../api/client';
 import type {Chat, Project} from '../api/types';
@@ -25,6 +25,10 @@ import {UnitsGrid} from '../units/UnitsGrid';
 import {PaneContext} from '../wide';
 import LoopScreen from '../loops/LoopScreen';
 import CompetitionScreen from '../competitions/CompetitionScreen';
+import {waitsForYou} from '../api/parties';
+import {useParties} from '../parties/PartiesSection';
+import PartiesScreen from '../parties/PartiesScreen';
+import PartyRoomScreen from '../parties/PartyRoomScreen';
 import ChatScreen from './ChatScreen';
 import {ModelScreen, ModelView} from '../competitions/Models';
 import type {ModelStats} from '../api/competitions';
@@ -32,7 +36,7 @@ import {ActiveCompetitions, activeLine, useActiveCompetitions} from '../competit
 import ProjectScreen from './ProjectScreen';
 import SettingsScreen from './SettingsScreen';
 
-type Dest = 'projects' | 'competitions' | 'chats' | 'settings';
+type Dest = 'projects' | 'parties' | 'competitions' | 'chats' | 'settings';
 /** The chat the page pane shows: one that exists, or a new one in a project. */
 type Sel =
   | {kind: 'chat'; id: string; projectId: string; projectName: string; title: string; draft?: string}
@@ -40,6 +44,7 @@ type Sel =
   | {kind: 'new'; projectId: string; projectName: string; draft?: string; at?: number}
   | {kind: 'loop'; id: string; name: string}
   | {kind: 'competition'; id: string; projectId: string; name: string}
+  | {kind: 'party'; id: string; name: string}
   | {kind: 'model'; id: string; model: ModelStats; all: ModelStats[]; view: ModelView}
   | null;
 
@@ -70,13 +75,14 @@ export default function WideShell() {
   const win = useWindowDimensions();
   const [stored, setDest] = usePref<Dest>('wide.dest', 'projects');
   // A place since removed (Projects & folders, For you) opens the grid.
-  const dest: Dest = (['projects', 'competitions', 'chats', 'settings'] as Dest[]).includes(stored) ? stored : 'projects';
+  const dest: Dest = (['projects', 'parties', 'competitions', 'chats', 'settings'] as Dest[]).includes(stored) ? stored : 'projects';
   const [listOpen, setListOpen] = usePref<boolean>('wide.listOpen', true);
   const chats = useChats(dest === 'chats');
   const forYou = useForYou();
   // Chats' bell: For you in the list instead of the chats.
   const [notes, setNotes] = useState(false);
   const competitions = useActiveCompetitions();
+  const {parties} = useParties();
   const [projectId, setProjectId] = useState<string | null>(null);
   const [sel, setSel] = useState<Sel>(null);
   const [newChat, setNewChat] = useState(false);
@@ -143,7 +149,7 @@ export default function WideShell() {
   };
 
   const grid = dest === 'projects' && !projectId;
-  const list = (dest === 'projects' && !!projectId) || dest === 'competitions' || dest === 'chats';
+  const list = (dest === 'projects' && !!projectId) || dest === 'parties' || dest === 'competitions' || dest === 'chats';
   const selKey = sel ? `${sel.kind}-${sel.kind === 'new' ? `${sel.projectId}-${sel.at ?? ''}` : sel.id}` : `none-${dest}`;
   const page =
     dest === 'settings' ? (
@@ -164,12 +170,14 @@ export default function WideShell() {
       <ModelScreen model={sel.model} all={sel.all} view={sel.view} />
     ) : sel?.kind === 'competition' ? (
       <CompetitionScreen projectId={sel.projectId} slug={sel.id} title={sel.name} />
+    ) : sel?.kind === 'party' ? (
+      <PartyRoomScreen id={sel.id} title={sel.name} onDeleted={() => setSel(null)} />
     ) : sel?.kind === 'new' ? (
       <ChatScreen projectId={sel.projectId} projectName={sel.projectName} initialDraft={sel.draft} />
-    ) : dest === 'competitions' || dest === 'chats' ? (
+    ) : dest === 'parties' || dest === 'competitions' || dest === 'chats' ? (
       <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24}}>
         <Text style={{color: t.muted, textAlign: 'center'}}>
-          {dest === 'competitions' ? 'Pick a competition to see its leaderboard.' : notes ? 'Pick a notification to open its run.' : 'Pick a chat to open it here.'}
+          {dest === 'parties' ? 'Pick a party to see its forum.' : dest === 'competitions' ? 'Pick a competition to see its leaderboard.' : notes ? 'Pick a notification to open its run.' : 'Pick a chat to open it here.'}
         </Text>
       </View>
     ) : (
@@ -183,9 +191,12 @@ export default function WideShell() {
       onOpenChat={openChat}
       onOpenLoop={l => setSel({kind: 'loop', id: l.id, name: l.name})}
       onOpenCompetition={c => setSel({kind: 'competition', id: c.slug, projectId, name: c.title})}
+      onOpenParty={x => setSel({kind: 'party', id: x.id, name: x.title})}
       selectedChat={sel?.kind === 'chat' ? sel.id : undefined}
       onBack={() => go('projects')}
     />
+  ) : dest === 'parties' ? (
+    <PartiesScreen onOpen={x => setSel({kind: 'party', id: x.id, name: x.title})} />
   ) : dest === 'chats' && notes ? (
     <View style={{flex: 1, paddingBottom: insets.bottom}}>
       <ForYouScreen
@@ -240,6 +251,7 @@ export default function WideShell() {
           <Plus color={t.text} size={24} strokeWidth={2.25} />
         </Pressable>
         <RailItem icon={LayoutGrid} label="Projects" active={dest === 'projects'} badge={d.projects.filter(needsYou).length} onPress={() => go('projects')} />
+        <RailItem icon={PartyPopper} label="Parties" active={dest === 'parties'} badge={(parties ?? []).filter(waitsForYou).length} onPress={() => go('parties')} />
         <RailItem icon={Trophy} label="Competitions" active={dest === 'competitions'} badge={competitions.list?.length ?? 0} onPress={() => go('competitions')} />
         <RailItem icon={MessagesSquare} label="Chats" active={dest === 'chats'} onPress={() => go('chats')} />
         <View style={{flex: 1}} />

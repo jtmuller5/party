@@ -1,3 +1,4 @@
+import {mockParties, resetParties} from './mockParties';
 import type {Agent, Card, Chat, Drop, Message, Model, Project, Upload, Request, Root, Settings, Step, Suggestion} from './types';
 
 /**
@@ -380,6 +381,7 @@ export function resetMock() {
   db = null;
   demoPosts = null;
   demoNotes = null;
+  resetParties();
 }
 
 const sentWith = (d: DB, ids?: string[]) => (ids ?? []).map(i => d.uploads[i]).filter(Boolean);
@@ -572,6 +574,9 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
       model('claude/opus', 'Opus (latest)', 'Claude', 1, [7.9, 8.6], 0, 9100000),
       model('gateway/local', 'Local model', 'Local', 0.5, [7.4, 7.1], 0, 700000),
       model('codex/sol', 'GPT Sol · Codex', 'Codex', 0, [6, 0], 1, 2400000)]};
+  }
+  if (parts[0] === 'parties') {
+    return mockParties(method, parts, qs ?? '', body, now, id => d.projects.find(p => p.id === id)?.name ?? '') ?? notFound();
   }
   if (path === '/competitions' && method === 'GET') {
     const {spec: _s, leaderboard: _l, brief: _b, rubric: _r, events: _e, live: _v, rounds: _o, runner: _n, ...summary} = demoCompetition(now);

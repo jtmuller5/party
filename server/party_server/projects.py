@@ -150,6 +150,8 @@ def decorate(app: Party, conn, projects: list[dict]) -> list[dict]:
     drop_change = app.drops.last_change()
     agents_needing = {p["id"] for p in (project_of(a["cwd"], a["machine"], every) for a in conn.execute(
         "SELECT cwd, machine FROM agents WHERE status = 'needs_you'")) if p}
+    from .parties import store as party_store
+    parties_waiting = party_store.projects_waiting(conn)
     busy_chats = app.runner.busy_chats()
     busy_projects: dict[str, int] = {}
     if busy_chats:
@@ -180,9 +182,10 @@ def decorate(app: Party, conn, projects: list[dict]) -> list[dict]:
         p["requests_open"] = requests_open.get(p["id"], 0)
         p["requests_deferred"] = requests_deferred.get(p["id"], 0)   # not in requests_open
         p["drops_waiting"] = drops_waiting.get(p["id"], 0)
-        # Something waits on the user: an open request or drop, or a session stuck on a prompt.
+        # Something waits on the user: an open request or drop, a session stuck on a prompt,
+        # or a party with a question for them.
         p["needs_you"] = (bool(p["requests_open"]) or bool(p["drops_waiting"])
-                          or p["id"] in agents_needing)
+                          or p["id"] in agents_needing or p["id"] in parties_waiting)
     return projects
 
 

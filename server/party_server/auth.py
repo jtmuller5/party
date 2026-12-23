@@ -31,6 +31,9 @@ PREVIEW_OPEN = re.compile(r"^/previews/[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}/")
 # A screenshot report from an app (reports.py): it carries the reports token, not the owner's,
 # which an app built for a phone should never hold. The route checks that token itself.
 REPORTS_OPEN = "/reports"
+# A tool call by an agent of a party (parties/routes.py): it carries that agent's own key,
+# which opens its party's forum and nothing else. The route checks it.
+PARTY_AGENT_OPEN = re.compile(r"^/party-agent/[a-z_]{1,40}$")
 
 
 def _same(given: str, token: str) -> bool:
@@ -54,6 +57,8 @@ def require_token(request: Request) -> None:
     if request.method in ("GET", "HEAD") and PREVIEW_OPEN.match(request.url.path):
         return
     if request.method == "POST" and request.url.path == REPORTS_OPEN:
+        return
+    if request.method == "POST" and PARTY_AGENT_OPEN.match(request.url.path):
         return
     cfg = request.app.state.config
     if cfg.trust_local and request.client and request.client.host in _local_addresses(cfg.host):

@@ -7,7 +7,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from . import __version__, agents, branch, competition_board, competition_control, competition_models, competition_traces, competition_feedback, competition_human, competition_bracket, competition_draft, competitions, loops, chats, drops, fsapi, handoff, icons, models, new_app, projects, releases, reports, requests_files, roots, todos, uploads, xp
+from . import __version__, agents, branch, competition_board, competition_control, competition_models, competition_traces, competition_feedback, competition_human, competition_bracket, competition_draft, competitions, loops, chats, drops, fsapi, handoff, icons, models, new_app, parties, projects, releases, reports, requests_files, roots, todos, uploads, xp
 from .auth import require_token
 from .config import Config
 from .state import Party
@@ -23,6 +23,7 @@ def create_app(config: Config) -> FastAPI:
         with app_state.conn() as conn:
             uploads.prune(app_state, conn)
         app_state.runner.start()
+        app_state.parties.start(tick=bool(config.scan_interval))
         loops.start(app_state)
         app_state.scanner.start()
         app_state.requests.start()
@@ -37,6 +38,7 @@ def create_app(config: Config) -> FastAPI:
         todo_watcher.shutdown()
         app_state.requests.shutdown()
         app_state.scanner.shutdown()
+        app_state.parties.shutdown()   # first: a turn killed below is not a turn that failed
         app_state.runner.shutdown()
 
     app = FastAPI(title="Party", version=__version__, lifespan=lifespan,
@@ -69,6 +71,7 @@ def create_app(config: Config) -> FastAPI:
     app.include_router(models.router)
     app.include_router(icons.router)
     app.include_router(new_app.router)
+    app.include_router(parties.router)
     app.include_router(uploads.router)
     app.include_router(reports.router)
     app.include_router(handoff.router)
