@@ -6,7 +6,7 @@ import ReactTestRenderer from 'react-test-renderer';
 import {Alert, Dimensions, PixelRatio} from 'react-native';
 
 import {canCheck, partiesApi, partyOfNote} from '../src/api/parties';
-import {groupsApi, rosterApi} from '../src/api/roster';
+import {groupsApi, memoryApi, rosterApi} from '../src/api/roster';
 import {formation} from '../src/parties/Formation';
 import {drawnLook, lookFrom, shade} from '../src/parties/look';
 import {mentioned} from '../src/parties/Mentions';
@@ -29,17 +29,88 @@ async function narrow(r: R, where: string) {
   expect({where, unbounded: unboundedRowTexts(r)}).toEqual({where, unbounded: []});
 }
 
-test('the forum: a question for you first, flags shown, and an answer closes it', async () => {
+test('a question is answered where you see it: on Parties, in For you and in its party', async () => {
+  const comment = jest.spyOn(partiesApi, 'comment');
+  const r = await startApp();
+  await press(r, 'Chats');
+  await press(r, 'For you');
+  expect(texts(r)).toContain('Questions · 1');
+  await narrow(r, 'for you');
+  await press(r, 'Something else');
+  await narrow(r, 'answer');
+  await type(r, 'Your answer', ' Only on the phone ');
+  await press(r, 'Send');
+  expect(comment).toHaveBeenCalledWith('pt_demo', 4, 'Only on the phone');
+  await settle(4);
+  expect(texts(r)).not.toContain('Questions · 1');
+  await done(r);
+});
+
+test('an answer on offer is one tap', async () => {
+  const comment = jest.spyOn(partiesApi, 'comment');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Show grey boxes');
+  expect(comment).toHaveBeenCalledWith('pt_demo', 4, 'Show grey boxes');
+  await settle(4);
+  expect(texts(r)).toContain('1 running|');
+  expect(texts(r)).not.toContain('May the splash screen change?');
+  await done(r);
+});
+
+test('the party at a glance: the last update, who works on what, what is done', async () => {
+  const change = jest.spyOn(partiesApi, 'change');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, /^Party Make/);
+  const all = texts(r);
+  for (const x of ['Working · 1 of 3 tasks done · Party', 'Coordinator asks you', 'We know why the start is slow', 'Working now', 'Timing ten cold starts', 'Up next', 'Done · 1']) expect(all).toContain(x);
+  expect(all).not.toContain('First I measure');
+  await press(r, 'Earlier updates');
+  expect(texts(r)).toContain('First I measure');
+  await narrow(r, 'party');
+  await press(r, 'Party settings');
+  await press(r, 'Only at the end');
+  await press(r, 'Off');
+  expect(change.mock.calls).toEqual([['pt_demo', {notify: 'end'}], ['pt_demo', {ask: 'off'}]]);
+  await done(r);
+});
+
+test('what the coordinator remembers is read, written and deleted', async () => {
+  const add = jest.spyOn(memoryApi, 'add');
+  const remove = jest.spyOn(memoryApi, 'remove');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Your agents');
+  await press(r, "Coordinator's memory");
+  expect(texts(r)).toContain('3 notes');
+  expect(texts(r)).toContain('Ada + Max');
+  await narrow(r, 'memory');
+  await press(r, 'Add a note');
+  await type(r, 'Note', 'Keep the tasks small.');
+  await narrow(r, 'note');
+  await press(r, 'Save');
+  expect(add).toHaveBeenCalledWith('Keep the tasks small.', []);
+  await settle(4);
+  expect(texts(r)).toContain('4 notes');
+  await press(r, 'Note on Ada + Max');
+  await press(r, 'Delete note');
+  expect(remove).toHaveBeenCalledWith(1);
+  await done(r);
+});
+
+test('the forum: flags shown, and an answer closes a question', async () => {
   const r = await startApp();
   await press(r, 'Parties');
   expect(texts(r)).toContain('1 running · 1 waiting for you');
   await narrow(r, 'parties');
   await press(r, /^Party Make the app start faster/);
-  expect(texts(r)).toContain('1 question · 4 agents · 1 flagged · Party');
+  await press(r, 'Forum');
+  expect(texts(r)).toContain('5 threads · Make the app start faster');
   expect(texts(r)).toContain('Flagged');
   const rows = r.root.findAll(n => /^Thread /.test(n.props.accessibilityLabel ?? '') && typeof n.props.onPress === 'function');
   expect(rows[0].props.accessibilityLabel).toBe('Thread May the splash screen change?, asks you');
-  await narrow(r, 'room');
+  await narrow(r, 'forum');
 
   await press(r, 'Thread May the splash screen change?, asks you');
   await type(r, 'Comment', 'Yes, half a second is fine.');
@@ -54,7 +125,7 @@ test('a thread shows the result and what its checker flagged', async () => {
   const r = await startApp();
   await press(r, 'Parties');
   await press(r, /^Party Make/);
-  await press(r, 'Thread Load the icons after the first screen');
+  await press(r, /^Task Load the icons after the first screen/);
   expect(texts(r)).toContain('Flag');
   expect(texts(r)).toContain('nothing was measured');
   await narrow(r, 'flagged thread');
@@ -65,7 +136,7 @@ test('the coordinator has a chat of its own, with what the party told it folded 
   const r = await startApp();
   await press(r, 'Parties');
   await press(r, /^Party Make/);
-  await press(r, 'Chat with the coordinator');
+  await press(r, 'Coordinator');
   expect(texts(r)).toContain('Engineer 1 finished "Load the icons after the first screen".');
   expect(texts(r)).not.toContain('Its checker: FLAGGED');
   await narrow(r, 'coordinator chat');
@@ -91,7 +162,7 @@ test('starting one: goal, a new project, and only the models that were picked ar
   expect(Object.keys(sent.models!)).toEqual(['engineer']);
   expect(sent.models!.engineer).toBeTruthy();
   // It opens its room.
-  expect(texts(r)).toContain('The coordinator is planning. Its first threads show up here.');
+  expect(texts(r)).toContain('The coordinator is making a plan. Its first update shows up here.');
   await done(r);
 });
 
@@ -108,11 +179,13 @@ test('agents can be read and stopped; a new thread; models change; delete asks f
   await press(r, 'Stop');
   expect(texts(r)).toContain('Stopped');
 
+  await press(r, 'Forum');
   await press(r, 'New thread');
   await type(r, 'Thread message', 'Also look at the Mac.');
   await press(r, 'Post');
   expect(texts(r)).toContain('Also look at the Mac.');
 
+  await press(r, 'Back');
   await press(r, 'Party settings');
   await press(r, '8');
   expect(change).toHaveBeenCalledWith('pt_demo', {max_agents: 8});
@@ -209,6 +282,7 @@ test('tagging with @, and bringing one in', async () => {
   await settle(4);
   expect(texts(r)).not.toContain('Tap to bring in');
   await narrow(r, 'agents with yours');
+  await press(r, 'Forum');
   await press(r, 'Thread Plan');
   await type(r, 'Comment', 'Have a look @m');
   await narrow(r, 'tagging');

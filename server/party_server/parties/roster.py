@@ -238,4 +238,6 @@ def retire(roster_id: str, app: Party = Depends(party)):
     with app.conn() as conn:
         _one(conn, roster_id)
         store.update(conn, "party_roster", roster_id, archived=1)
+        from . import memory   # it imports this module
+        memory.forget_agent(conn, roster_id)
         conn.commit()

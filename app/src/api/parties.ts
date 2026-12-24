@@ -47,6 +47,11 @@ export type Party = {
   agents_working: number;
   flags: number;
   threads: number;
+  /** The coordinator's last update, in a sentence. */
+  headline?: string;
+  ask?: AskMode;
+  /** When the phone is told of progress: of finished steps too, or only of the end. */
+  notify?: 'steps' | 'end';
   /** Questions for the user nobody has answered. */
   questions: number;
 };
@@ -73,7 +78,31 @@ export type PartyAgent = {
   roster_id?: string;
   look?: Look | null;
   level?: number;
+  /** While it works: what it last said it was doing. */
+  doing?: string;
 };
+
+/** Something an agent wants from you, with the answers it offers. */
+export type PartyQuestion = {
+  /** Its thread. */
+  id: number;
+  party_id: string;
+  party_title: string;
+  project_id: string;
+  project_name: string;
+  author: string;
+  role: AuthorRole;
+  title: string;
+  body: string;
+  options: string[];
+  created_at: number;
+};
+
+/** When the phone is told of a question: at once and again while it waits, at once, or not. */
+export type AskMode = 'remind' | 'once' | 'off';
+
+/** Where the party stands, as the coordinator tells you. */
+export type PartyUpdate = {id: number; headline: string; body: string; /** Something you wait for is done. */ finished: boolean; created_at: number};
 
 export type PartyThread = {
   id: number;
@@ -105,7 +134,7 @@ export type PartyComment = {
   created_at: number;
 };
 
-export type PartyDetail = {party: Party; agents: PartyAgent[]; threads: PartyThread[]};
+export type PartyDetail = {party: Party; agents: PartyAgent[]; threads: PartyThread[]; /** Newest first. */ updates?: PartyUpdate[]; questions?: PartyQuestion[]};
 export type ThreadDetail = {thread: PartyThread; comments: PartyComment[]};
 export type PartyInput = {
   goal: string;
@@ -121,11 +150,12 @@ export type PartyInput = {
 const e = encodeURIComponent;
 
 export const partiesApi = {
+  questions: () => call<PartyQuestion[]>('GET', '/party-questions'),
   list: (projectId = '') => call<Party[]>('GET', `/parties${projectId ? `?project_id=${e(projectId)}` : ''}`),
   defaults: () => call<{models: PartyModels; max_agents: number; crew?: string[]}>('GET', '/parties/defaults'),
   create: (p: PartyInput) => call<Party>('POST', '/parties', p),
   get: (id: string) => call<PartyDetail>('GET', `/parties/${e(id)}`),
-  change: (id: string, c: {title?: string; models?: Partial<PartyModels>; max_agents?: number}) => call<Party>('PATCH', `/parties/${e(id)}`, c),
+  change: (id: string, c: {title?: string; models?: Partial<PartyModels>; max_agents?: number; notify?: 'steps' | 'end'; ask?: AskMode}) => call<Party>('PATCH', `/parties/${e(id)}`, c),
   stop: (id: string) => call<Party>('POST', `/parties/${e(id)}/stop`),
   resume: (id: string) => call<Party>('POST', `/parties/${e(id)}/resume`, {}),
   remove: (id: string) => call<{kept: string[]}>('DELETE', `/parties/${e(id)}`),
@@ -151,9 +181,30 @@ export function partyState(p: Party): string {
   return p.agents_working ? `${p.agents_working} working` : p.coordinator_busy ? 'Coordinating' : 'Running';
 }
 
-/** The room's subtitle: its project, its state, and what the checkers flagged. */
-export function partyLine(p: Party): string {
-  return [partyState(p), n(p.agents, 'agent'), p.flags ? `${p.flags} flagged` : null, p.project_name].filter(Boolean).join(' · ');
+/** A finished party's old questions wait for nobody. */
+export const asksYou = (p: Party, th: PartyThread) => th.open && th.to === 'user' && (p.status === 'running' || p.status === 'stalled');
+
+type Task = {thread: PartyThread; agent?: PartyAgent};
+
+/** The work handed out, by where it is. An agent has one task at a time: a task of its own
+ * that it has moved on from is done. */
+export function tasksOf(d: PartyDetail): {now: Task[]; next: Task[]; done: Task[]} {
+  const all: Task[] = d.threads
+    .filter(th => th.kind === 'task' || th.agent)
+    .map(thread => ({thread, agent: d.agents.find(a => a.thread_id === thread.id)}));
+  const is = (...s: PartyAgent['status'][]) => all.filter(x => !!x.agent && s.includes(x.agent.status));
+  const now = is('starting', 'working', 'checking', 'waiting');
+  const next = is('queued').reverse();
+  const done = all.filter(x => !now.includes(x) && !next.includes(x));
+  return {now, next, done: done.sort((a, b) => (b.agent?.updated_at ?? b.thread.updated_at) - (a.agent?.updated_at ?? a.thread.updated_at))};
+}
+
+/** The room's subtitle: its state, how far it is, and its project. */
+export function roomLine(d: PartyDetail): string {
+  const {now, next, done} = tasksOf(d);
+  const total = now.length + next.length + done.length;
+  const state = d.party.status === 'running' ? (now.length || d.party.coordinator_busy ? 'Working' : 'Waiting') : partyState({...d.party, questions: 0});
+  return [state, total ? `${done.length} of ${total} tasks done` : null, d.party.project_name].filter(Boolean).join(' · ');
 }
 
 const AGENT_STATUS: Record<PartyAgent['status'], string> = {

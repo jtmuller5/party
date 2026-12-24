@@ -156,6 +156,14 @@ CREATE TABLE IF NOT EXISTS dismissed_suggestions (
 
 # Columns added after the first release: (table, column definition). Append only.
 COLUMNS: list[tuple[str, str]] = [
+    # 2026-12-24: when a party tells the user's phone: steps | end.
+    ("parties", "notify TEXT NOT NULL DEFAULT 'steps'"),
+    # 2026-12-24: questions for the user (parties/questions.py): remind | once | off, the
+    # answers on offer, when it was closed unanswered, and how often the phone was told again.
+    ("parties", "ask TEXT NOT NULL DEFAULT 'remind'"),
+    ("party_posts", "options TEXT NOT NULL DEFAULT '[]'"),
+    ("party_posts", "closed_at REAL"),
+    ("party_posts", "reminded INTEGER NOT NULL DEFAULT 0"),
     # 2026-12-24: what the coordinator is told without being woken for it (parties/).
     ("party_events", "quiet INTEGER NOT NULL DEFAULT 0"),
     # 2026-12-24: the user's own agent this one is (parties/roster.py), '' for one the coordinator made.
@@ -265,6 +273,8 @@ def init(path: str) -> None:
         loops.init_schema(conn)
         from .parties import store as party_store
         conn.executescript(party_store.SCHEMA)
+        from .parties import memory as party_memory
+        conn.executescript(party_memory.SCHEMA)
         party_store.migrate(conn)
         # 2026-12-02: questions moved to request files in each project
         # (requests_files.py). Ask cards still open then are dismissed, once.

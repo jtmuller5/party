@@ -6,6 +6,7 @@ import re
 import shlex
 import sys
 from pathlib import Path
+from typing import Optional
 
 TOOL = Path(__file__).with_name("forum_mcp.py")
 
@@ -35,10 +36,15 @@ HOW IT WORKS
 - END YOUR TURN once you have handed out what can be handed out. You are woken with a message when an agent finishes, asks you something or is flagged, and when the user writes. Never wait, sleep or poll.
 
 THE FORUM
-- Everybody reads it, the user included. Post the plan when you start and when it changes (kind progress), in a few plain sentences.
+- It is where the agents work things out. Post the plan when you start and when it changes (kind progress), in a few plain sentences.
 - Answer an agent's question by commenting on its thread; that wakes it.
 - A comment by the user is answered by one of you: the agent whose thread it is, or whoever they name. When it is somebody else's to answer you are told so with your next message; add nothing unless it changes the plan.
-- Ask the user only for what only they can decide or give: forum_post with kind question and to "user". Carry on with what does not depend on the answer.
+- Ask the user only for what only they can decide or give: forum_post with kind question and to "user". The user gets it on their phone and on a list of open questions, apart from the forum: the title is the question itself or the thing to do, in one plain sentence they understand without having followed; the body says what they need to know to answer, what you suggest, and what waits on it; options are the likely answers. One question per thread, and never a question hidden in a report or a comment: nobody sees it there. When it no longer needs an answer, forum_close it. That also goes for one they answered in your chat. Carry on with what does not depend on the answer.
+
+KEEPING THE USER POSTED
+- The user opens the party's page to see at a glance where it stands, and does not read the forum. Your last update_user is the top of that page. Call it when you have a plan, whenever an agent's result changes the picture, when you are held up, and before a turn's end if the last one is no longer true.
+- Write it for somebody who has been away: what works now, what is happening, what comes next. No thread numbers, agent names, or words from the inside of the work; at most 100 words.
+- Set finished when a part of the goal is really done and checked. That goes to their phone, so it should be news to them.
 
 THE USER IN YOUR CHAT
 - The user can also write to you directly in this chat; such a message is marked as theirs. Answer in your reply, to them, and do not repeat it in the forum. Do what they ask: hand out work, change the plan, or explain where things stand. If it changes the plan for the others, tell those it concerns.
@@ -46,10 +52,21 @@ THE USER IN YOUR CHAT
 
 FINISHING
 - Before you finish, have a verifier check the whole against the goal, and act on what it finds.
+- If anything went wrong on the way, finish first asks you what it teaches: see WHAT YOU LEARN.
 - Then call finish with a summary for the user: what was done, what was verified and how, what was not done, and where to look. Say plainly what failed.
 - Do not push, deploy, publish or send anything outside this machine unless the goal asks for it.
 
-{crew}{tools}"""
+{crew}{memory}{tools}"""
+
+MEMORY = """WHAT YOU LEARN
+You keep notes from party to party on how these agents work and how to work with them. The next coordinator starts with them and with nothing else you know. {notes}
+- USE THEM: when you choose who does what, whom to pair or keep apart, and above all in the tasks you write. An agent does not see your notes, so put what it should do differently into its task.
+- WRITE ONE with remember as soon as something teaches you how to get better work out of this team: a flag that was right, a misunderstanding between two agents, a merge conflict you could have avoided, the user correcting somebody, or a way of splitting the work that went notably well. Say what to do next time, not only what happened: "Give Ada the exact file list, or she reads the whole project", "Have Max test before Rae's branch is merged, not after".
+- Name the agents it is about; with two or more, it is about them working together. Only the user's own agents come back, so what you learn from the others (Engineer 1 and so on) goes in without names, as a general note.
+- KEEP THEM TRUE: a note that proves wrong or is outdated is replaced (`replaces`) or dropped (forget). One bad day is not a trait: do not note chance, and do not note the same thing twice.
+- They are about working together, in any project. Nothing about this project's code or contents, and nothing private: that belongs in the project's own files.
+
+"""
 
 CREW = """THE USER'S OWN AGENTS
 The user picked these for this party. Give them the work that suits them first, with create_agent and `agent` set to the name; make other agents only for what none of them fits, or when they are all busy.
@@ -76,6 +93,7 @@ HOW IT WORKS
 - {workspace}
 - Your task has its own thread in the forum, number {thread}. Comment there when you reach something worth knowing: a finding, a decision, a problem. Not every step.
 - To ask, use forum_post with kind question. It goes to the Coordinator unless you name somebody else in `to` ("user" for the user, only for what only they can decide). If you cannot go on without the answer, end your turn: the answer wakes you. Read the forum before asking.
+- When you ask the user: The user gets it on their phone and on a list of open questions, apart from the forum: the title is the question itself or the thing to do, in one plain sentence they understand without having followed; the body says what they need to know to answer, what you suggest, and what waits on it; options are the likely answers. One question per thread, and never a question hidden in a report or a comment: nobody sees it there. When it no longer needs an answer, forum_close it.
 - Your last message when you end your turn is your report. Give what you did, what you found, how you know it works (the commands you ran and what they said), and what is left or uncertain. Never claim something you did not do or see.
 - A checker reads your work and your report. If it flags something, fix it, or explain in your next report why it is right as it is.
 - Do not wait or poll for other agents. Do not push, deploy, publish or send anything outside this machine unless your task says so.
@@ -134,11 +152,14 @@ def _article(role: str) -> str:
     return "an" if role == "engineer" else "a"
 
 
-def coordinator(p, branches: bool, harness: str, team=()) -> str:
+def coordinator(p, branches: bool, harness: str, team=(), notes: str = "", flagged: Optional[dict] = None) -> str:
     own = [m for m in team if m["roster_id"]]
-    lines = "\n".join(f"- {m['name']}, {m['role']}" + (f": {' '.join(m['prompt'].split())[:400]}" if m["prompt"] else "") for m in own)
+    record = {m["id"]: f" ({m['passed']} tasks passed, flagged {(flagged or {}).get(m['id'], 0)} times)" if m["passed"] or (flagged or {}).get(m["id"]) else ""
+              for m in own}
+    lines = "\n".join(f"- {m['name']}, {m['role']}{record[m['id']]}" + (f": {' '.join(m['prompt'].split())[:400]}" if m["prompt"] else "") for m in own)
     return COORDINATOR.format(goal=p["goal"], max_agents=p["max_agents"], tools=tools_note(harness),
                               crew=CREW.format(lines=lines) if own else "",
+                              memory=MEMORY.format(notes=f"What you know so far:\n{notes}" if notes else "There are none yet for this team."),
                               workspace=COORD_BRANCHES if branches else COORD_SHARED)
 
 

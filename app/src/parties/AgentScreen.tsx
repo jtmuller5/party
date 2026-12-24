@@ -12,6 +12,7 @@ import {useTheme} from '../theme';
 import {Figure} from './Figure';
 import {drawnLook, Look, lookFrom} from './look';
 import {LookSheet} from './LookSheet';
+import {AgentMemory} from './Memory';
 
 /**
  * ONE OF YOUR AGENTS, or a new one. A new one can be described in a sentence: the server
@@ -114,6 +115,12 @@ export default function AgentScreen({agent, onSaved, onRetired}: {agent?: Roster
           options={modelOptions(models, f.model).map(o => (o.value ? o : {...o, label: 'As the party sets for its role'}))}
           onChange={model => set({model})}
         />
+        {agent && (
+          <>
+            <Heading text="What the coordinator remembers" />
+            <AgentMemory agent={agent} />
+          </>
+        )}
         {agent && (
           <View style={{marginTop: 36}}>
             <Button kind="outline" danger label="Retire" onPress={retire} />

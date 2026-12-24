@@ -7,7 +7,7 @@ import os
 import secrets
 import time
 
-from . import store, workspace
+from . import memory, store, workspace
 from .engine import AGENTS_MAX, Engine, Refused
 from .store import COORDINATOR
 
@@ -56,7 +56,8 @@ def forum_read(eng: Engine, tx, p, me, args) -> str:
 
 def forum_post(eng: Engine, tx, p, me, args) -> str:
     name, role = (me["name"], me["role"]) if me else (COORDINATOR, "coordinator")
-    n = eng.add_thread(tx, p, name, role, _str(args, "kind"), _str(args, "title"), _str(args, "body"), _str(args, "to", False))
+    n = eng.add_thread(tx, p, name, role, _str(args, "kind"), _str(args, "title"), _str(args, "body"), _str(args, "to", False),
+                       args.get("options"))
     wait = " If you cannot go on without the answer, end your turn: it will wake you." if args.get("kind") == "question" else ""
     return f"Posted as thread {n}.{wait}"
 
@@ -65,6 +66,18 @@ def forum_comment(eng: Engine, tx, p, me, args) -> str:
     name, role = (me["name"], me["role"]) if me else (COORDINATOR, "coordinator")
     eng.add_comment(tx, p, name, role, _thread(args), _str(args, "body"))
     return "Commented."
+
+
+def forum_close(eng: Engine, tx, p, me, args) -> str:
+    name, role = (me["name"], me["role"]) if me else (COORDINATOR, "coordinator")
+    t = store.get_thread(tx.conn, p["id"], _thread(args))
+    if not t or t["kind"] != "question":
+        raise Refused(f"thread {args.get('thread')} is not a question")
+    if me and t["author"] != name:
+        raise Refused(f"thread {t['id']} is {t['author']}'s question, not yours to close: comment on it instead")
+    eng.add_comment(tx, p, name, role, t["id"], _str(args, "why"))
+    tx.conn.execute("UPDATE party_posts SET closed_at = ? WHERE id = ?", (time.time(), t["id"]))
+    return "Closed: nobody is asked any more."
 
 
 # --- the team -----------------------------------------------------------------------------
@@ -119,6 +132,7 @@ def message_agent(eng: Engine, tx, p, me, args) -> str:
 def stop_agent(eng: Engine, tx, p, me, args) -> str:
     m = _agent(tx.conn, p, args)
     eng._stop_member(tx, m)
+    memory.issue(tx.conn, p["id"], m, "stopped", f"You stopped {m['name']} at \"{m['title']}\"")
     tx.fill.add(p["id"])
     return f"Stopped {m['name']}."
 
@@ -139,6 +153,8 @@ def merge_agent(eng: Engine, p, args) -> str:
         return f"Nothing to merge: {m['name']}'s branch has no commits the project lacks."
     ok, said = workspace.merge(folder, m["branch"], f"Merge {m['name']}: {m['title']}")
     if not ok:
+        with eng._tx() as tx:
+            memory.issue(tx.conn, p["id"], m, "merge", f"{m['name']}'s branch (\"{m['title']}\") did not merge: {said}")
         raise Refused(f"Not merged. {said}\nHave {m['name']} merge the project's current branch into its own, solve the conflicts and "
                       "commit; then try again.")
     with eng._tx() as tx:
@@ -157,6 +173,12 @@ def finish(eng: Engine, tx, p, me, args) -> str:
     loose = [m["name"] for m in team if m["branch"] and workspace.unmerged(folder, m["branch"])]
     if loose and args.get("leave_unmerged") is not True:
         raise Refused(f"not merged into the project: {', '.join(loose)}. Merge them, or call finish with leave_unmerged true and say why in the summary")
+    went = memory.review(tx.conn, p["id"])
+    if went:
+        return ("Not finished yet: first, what does this party teach you? This went wrong or was said on the way:\n" + went
+                + "\n\nLook for what would have prevented it: who got which task, how it was worded, who worked at the same time. Use "
+                  "remember for what helps the next party (and what went notably well), replace notes that proved wrong, and write "
+                  "nothing where it was chance or you noted it already. Then call finish again.")
     now = time.time()
     store.update(tx.conn, "parties", p["id"], status="done", summary=summary, note="", ended_at=now)
     tx.conn.execute("DELETE FROM party_events WHERE party_id = ?", (p["id"],))
@@ -168,8 +190,64 @@ def finish(eng: Engine, tx, p, me, args) -> str:
     return "The party is finished. End your turn."
 
 
-FORUM = {f.__name__: f for f in (forum_list, forum_read, forum_post, forum_comment)}
-TEAM = {f.__name__: f for f in (create_agent, list_agents, message_agent, stop_agent, finish)}
+def update_user(eng: Engine, tx, p, me, args) -> str:
+    headline, body, finished = _str(args, "headline"), _str(args, "body", False), args.get("finished") is True
+    name = " ".join(_str(args, "party_title", False).split())
+    if name and p["title"] == store.one_line(p["goal"], 80):   # never over a title the user gave
+        store.update(tx.conn, "parties", p["id"], title=store.one_line(name, 50))
+        p = store.get_party(tx.conn, p["id"])
+    store.add_update(tx.conn, p["id"], store.plain_line(headline) if "\n" in headline else headline, body, finished)
+    if finished and p["notify"] == "steps":
+        eng._notify(tx, p, store.one_line(headline, 80), store.plain_line(body) or "A step is finished")
+        return "It is on the party's page, and their phone tells them."
+    return "It is on the party's page."
+
+
+def _known(tx, p, value):
+    """The note with this number, if the coordinator can see it."""
+    note = next((r for r in memory.known(tx.conn, store.members(tx.conn, p["id"])) if str(r["id"]) == str(value).strip("[] ")), None)
+    if not note:
+        raise Refused(f"you have no note {value}")
+    return note
+
+
+def remember(eng: Engine, tx, p, me, args) -> str:
+    given = args.get("about") or []
+    names = [given] if isinstance(given, str) else given if isinstance(given, list) else []
+    team, about = store.members(tx.conn, p["id"]), []
+    for name in names:
+        m = store.member_named(tx.conn, p["id"], str(name))
+        if not m:
+            raise Refused(f"about: there is no agent called {name!r}")
+        if not m["roster_id"]:
+            raise Refused(f"about: {m['name']} was made for this party and does not come back. Word it for any {m['role']} and leave `about` out")
+        if m["roster_id"] not in about:
+            about.append(m["roster_id"])
+    if len(about) > memory.ABOUT_MAX:
+        raise Refused(f"about: at most {memory.ABOUT_MAX} agents; for the whole team, leave it out")
+    try:
+        text = memory.clean(_str(args, "note"))
+    except ValueError as e:
+        raise Refused(str(e))
+    if args.get("replaces") not in (None, ""):
+        old = _known(tx, p, args["replaces"])
+        memory.replace(tx.conn, old["id"], about, text, p["id"])
+        return f"Note {old['id']} now says that."
+    same = memory.full(tx.conn, about)
+    if same:
+        own = {m["roster_id"]: m["name"] for m in team if m["roster_id"]}
+        raise Refused("there is no room for another note on this. Merge it into one of these with `replaces`, or forget one:\n" + memory.lines(same, own))
+    return f"Noted as {memory.add(tx.conn, about, text, p['id'])}."
+
+
+def forget(eng: Engine, tx, p, me, args) -> str:
+    note = _known(tx, p, args.get("note"))
+    memory.drop(tx.conn, note["id"])
+    return f"Forgot note {note['id']}."
+
+
+FORUM = {f.__name__: f for f in (forum_list, forum_read, forum_post, forum_comment, forum_close)}
+TEAM = {f.__name__: f for f in (create_agent, list_agents, message_agent, stop_agent, update_user, remember, forget, finish)}
 
 
 def run(eng: Engine, key: str, name: str, args: dict) -> str:

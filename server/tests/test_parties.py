@@ -219,6 +219,7 @@ def test_a_comment_on_a_finished_party_is_answered_by_the_agent(room):
     room.call("create_agent", role="researcher", title="A", task="a")
     room.until("Researcher 1", "working")
     room.call("stop_agent", agent="Researcher 1")
+    assert "You stopped Researcher 1" in room.call("finish", summary="It works.")   # what it teaches, first
     room.call("finish", summary="It works.")
     room.say("coordinator")
     wait_for(lambda: not room.get()["party"]["coordinator_busy"])
@@ -300,6 +301,7 @@ def test_an_engineer_has_a_branch_that_is_merged(env, room):
     commit(dirs[1])
     assert "conflicts in: a.txt" in room.call("merge_agent", code=409, agent="Engineer 2")
     assert workspace.dirty(str(env.project_dir)) == ""
+    assert "did not merge" in room.call("finish", summary="Two is in, three is not", leave_unmerged=True)
     room.call("finish", summary="Two is in, three is not", leave_unmerged=True)
     wait_for(lambda: not dirs[0].exists())
     assert dirs[1].exists()          # it holds work nobody merged
@@ -330,6 +332,7 @@ def test_finish(room, project):
     room.call("create_agent", role="researcher", title="A", task="a")
     assert "still at work: Researcher 1" in room.call("finish", code=409, summary="s")
     room.call("stop_agent", agent="Researcher 1")
+    assert "You stopped Researcher 1" in room.call("finish", summary="It works.")   # what it teaches, first
     room.call("finish", summary="It works.")
     room.say("coordinator")
     p = room.get()["party"]
@@ -418,11 +421,14 @@ def test_a_restart_carries_on(env, client, project):
     room.say("coordinator")
     room.until("Researcher 1", "working")
     wait_for(lambda: room.runs("You are Researcher 1"))
+    # Its turn is over: cut off too, it would start again and wait here for words that never come.
+    wait_for(lambda: not room.get()["party"]["coordinator_busy"])
     client.__exit__(None, None, None)
     env.clients.remove(client)
     room.c = env.client()
     assert room.agent("Researcher 1")["status"] == "working"      # not "failed"
     room.say("member", "back again")
+    room.say("member", "back again")   # the turn cut off by the restart may still take one
     room.say("checker", "OK: fine")
     assert "back again" in room.heard("Coordinator", "Researcher 1 finished")
 
@@ -497,3 +503,40 @@ def test_the_tools_beside_an_agent():
         assert run(["forum_comment", "{oops"]).returncode == 2 and run(["merge_agent"]).returncode == 1
     finally:
         srv.shutdown()
+
+
+def test_the_user_is_kept_posted(env, client, project):
+    room = Room(env, client, project)
+    room.call("update_user", headline="The plan is ready", party_title="Fixing the thing")
+    room.call("update_user", headline="Half of it works", body="**Try it.** More follows.", finished=True, party_title="Again")
+    d = room.get()
+    assert d["party"]["title"] == "Fixing the thing" and d["party"]["headline"] == "Half of it works"
+    assert [(u["headline"], u["finished"]) for u in d["updates"]] == [("Half of it works", True), ("The plan is ready", False)]
+    told = client.get("/notifications").json()
+    assert [(n["title"], n["body"]) for n in told] == [("Half of it works", "Fixing the thing: Try it.")]
+    assert client.patch(f"/parties/{room.id}", json={"notify": "end"}).json()["notify"] == "end"
+    room.call("update_user", headline="More of it works", finished=True)
+    assert len(client.get("/notifications").json()) == 1
+    assert client.patch(f"/parties/{room.id}", json={"notify": "no"}).status_code == 422
+    room.call("create_agent", role="researcher", title="A", task="a")
+    assert "no such tool" in room.call("update_user", who="Researcher 1", code=409, headline="x")
+
+
+def test_what_the_coordinator_only_said_in_its_chat_is_the_update(room):
+    room.call("create_agent", role="researcher", title="A", task="a")
+    room.say("coordinator", "**Started.** One agent looks into it.")
+    wait_for(lambda: room.get()["updates"])
+    assert room.get()["updates"][0]["headline"] == "Started."   # none yet: its last words
+    assert room.db("SELECT COUNT(*) n FROM party_updates")[0]["n"] == 0
+    room.say("member", "It is the cable.")
+    room.say("checker", "OK: read")
+    room.heard("Coordinator", "Researcher 1 finished")
+    room.say("coordinator", "## Found it\n\nThe cable is broken. A new one is next.")
+    wait_for(lambda: room.db("SELECT headline h FROM party_updates") == [{"h": "Found it"}])
+
+
+def test_plain_line():
+    line = store.plain_line
+    assert line("\n## The **bridge** works. It is on.") == "The bridge works."
+    assert line("- see [the page](http://x.y/z) now") == "see the page now"
+    assert line("Version 1.2 is out") == "Version 1.2 is out" and line("") == "" and line("---\nHi") == "Hi"

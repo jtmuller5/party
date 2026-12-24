@@ -42,6 +42,27 @@ export const rosterApi = {
   retire: (id: string) => call<void>('DELETE', `/roster/${e(id)}`),
 };
 
+/** What the coordinator keeps in mind from party to party. */
+export type PartyNote = {
+  id: number;
+  /** Roster ids; none for a note on working in general. */
+  about: string[];
+  text: string;
+  /** Where it was learnt; empty for one you wrote. */
+  party_id: string;
+  party_title: string;
+  project_name: string;
+  created_at: number;
+  updated_at: number;
+};
+
+export const memoryApi = {
+  list: (agent = '') => call<PartyNote[]>('GET', `/party-memories${agent ? `?agent=${e(agent)}` : ''}`),
+  add: (text: string, about: string[]) => call<PartyNote>('POST', '/party-memories', {text, about}),
+  change: (id: number, text: string) => call<PartyNote>('PATCH', `/party-memories/${id}`, {text}),
+  remove: (id: number) => call<void>('DELETE', `/party-memories/${id}`),
+};
+
 /** Agents who go together: one tap ticks them all when a party starts. */
 export type PartyGroup = {id: string; name: string; /** Roster ids. */ agents: string[]; created_at: number; updated_at: number};
 type GroupFields = Pick<PartyGroup, 'name' | 'agents'>;

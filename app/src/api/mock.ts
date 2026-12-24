@@ -1,4 +1,4 @@
-import {mockGroups, mockParties, mockRoster, resetParties} from './mockParties';
+import {mockGroups, mockNotes, mockParties, mockQuestions, mockRoster, resetParties} from './mockParties';
 import type {Agent, Card, Chat, Drop, Message, Model, Project, Upload, Request, Root, Settings, Step, Suggestion} from './types';
 
 /**
@@ -579,6 +579,8 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
       model('gateway/local', 'Local model', 'Local', 0.5, [7.4, 7.1], 0, 700000),
       model('codex/sol', 'GPT Sol · Codex', 'Codex', 0, [6, 0], 1, 2400000)]};
   }
+  if (parts[0] === 'party-questions') return mockQuestions(now);
+  if (parts[0] === 'party-memories') return mockNotes(method, parts, qs ?? '', body, now) ?? notFound();
   if (parts[0] === 'party-groups') return mockGroups(method, parts, body, now) ?? notFound();
   if (parts[0] === 'roster') return mockRoster(method, parts, body, now) ?? notFound();
   if (parts[0] === 'parties') {

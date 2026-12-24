@@ -2,7 +2,7 @@ import React, {useState} from 'react';
 import {Alert, View} from 'react-native';
 
 import {errorText} from '../api/client';
-import {MAX_AGENTS, partiesApi, Party} from '../api/parties';
+import {AskMode, MAX_AGENTS, partiesApi, Party} from '../api/parties';
 import {Sheet} from '../components/Sheet';
 import {toast} from '../components/Toast';
 import {Button, Chips, Heading, Note} from '../loops/loop/form';
@@ -24,7 +24,7 @@ export function PartySettingsSheet({
 }) {
   const [busy, setBusy] = useState('');
   // Shown at once; the next read of the party brings the server's own.
-  const [mine, setMine] = useState<{models?: Party['models']; max?: number}>({});
+  const [mine, setMine] = useState<{models?: Party['models']; max?: number; notify?: 'steps' | 'end'; ask?: AskMode}>({});
   const models = mine.models ?? party.models;
   const act = async (what: string, run: () => Promise<unknown>) => {
     setBusy(what);
@@ -66,6 +66,32 @@ export function PartySettingsSheet({
           label={running ? 'Stop the party' : 'Resume the party'}
           busy={busy === 'run'}
           onPress={() => act('run', () => (running ? partiesApi.stop(party.id) : partiesApi.resume(party.id)))}
+        />
+        <Heading text="Questions on my phone" />
+        <Chips
+          options={[
+            {value: 'remind' as const, label: 'Until I answer'},
+            {value: 'once' as const, label: 'Once'},
+            {value: 'off' as const, label: 'Off'},
+          ]}
+          value={mine.ask ?? party.ask ?? 'remind'}
+          onChange={ask => {
+            setMine(m => ({...m, ask}));
+            act('ask', () => partiesApi.change(party.id, {ask}));
+          }}
+        />
+        <Note text="Until I answer: reminders after 2, 10 and 34 hours, by day. New parties start with what you pick here." />
+        <Heading text="Progress on my phone" />
+        <Chips
+          options={[
+            {value: 'steps' as const, label: 'When a step is done'},
+            {value: 'end' as const, label: 'Only at the end'},
+          ]}
+          value={mine.notify ?? party.notify ?? 'steps'}
+          onChange={notify => {
+            setMine(m => ({...m, notify}));
+            act('notify', () => partiesApi.change(party.id, {notify}));
+          }}
         />
         <ModelFields
           models={models}

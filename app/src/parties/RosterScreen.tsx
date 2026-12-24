@@ -1,6 +1,6 @@
 import React, {useState} from 'react';
 import {ScrollView, Text, View} from 'react-native';
-import {Component, UserPlus} from 'lucide-react-native';
+import {Brain, Component, UserPlus} from 'lucide-react-native';
 
 import {RosterAgent, rosterApi} from '../api/roster';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
@@ -11,6 +11,7 @@ import {useTheme} from '../theme';
 import AgentScreen, {Level} from './AgentScreen';
 import {GroupsScreen} from './GroupScreen';
 import {Formation, GOLD, INK, NIGHT} from './Formation';
+import MemoryScreen from './Memory';
 import {usePolled} from './pieces';
 
 /** YOUR AGENTS: in formation, with a card about the one you tapped. */
@@ -40,6 +41,7 @@ export default function RosterScreen() {
         subtitle={data ? [`${data.length} ${data.length === 1 ? 'agent' : 'agents'}`, working ? `${working} working` : null].filter(Boolean).join(' · ') : undefined}
         actions={
           <>
+            <IconAction icon={Brain} label="Coordinator's memory" onPress={() => nav.push('memory', () => <MemoryScreen />)} />
             <IconAction icon={Component} label="Party groups" onPress={() => nav.push('groups', () => <GroupsScreen />)} />
             <IconAction icon={UserPlus} label="New agent" onPress={() => open()} />
           </>

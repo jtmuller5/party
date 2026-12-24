@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Optional, Sequence
 from fastapi import HTTPException
 
 from .. import models as party_models
-from . import prompts, roster, store, workspace
+from . import memory, prompts, questions, roster, store, workspace
 from .store import COORDINATOR, USER
 
 if TYPE_CHECKING:
@@ -46,6 +46,10 @@ REPORT_MAX = 6000
 # Claude Code's own ways to start agents, wait and ask: a party has its own for each.
 NOT_FOR_AGENTS = ["Agent", "Task", "Workflow", "AskUserQuestion", "ScheduleWakeup", "CronCreate"]
 NO_EDITS = ["Edit", "Write", "NotebookEdit"]
+
+
+# How `_done` and `_failed` tell the coordinator of an agent's work.
+OUTCOME = re.compile(r'^.+ (finished "|\(.*\) failed: )', re.M)
 
 
 class Refused(Exception):
@@ -196,9 +200,9 @@ class Engine:
             chosen = self.defaults(tx.conn) | self.check_models(tx.conn, models)
             max_agents = max_agents or self.last_max(tx.conn)
             self._keep_max(tx.conn, max_agents)
-            tx.conn.execute("INSERT INTO parties (id, project_id, title, goal, models, max_agents, agent_key, created_at, updated_at)"
-                            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            (party_id, project_id, store.one_line(title or goal, 80), goal, json.dumps(chosen), max_agents,
+            tx.conn.execute("INSERT INTO parties (id, project_id, title, goal, models, max_agents, ask, agent_key, created_at, updated_at)"
+                            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (party_id, project_id, store.one_line(title or goal, 80), goal, json.dumps(chosen), max_agents, questions.last_ask(tx.conn),
                              secrets.token_urlsafe(24), now, now))
             tx.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_models', ?)", (json.dumps(chosen),))
             chat = self._new_chat(tx, project_id, f"{COORDINATOR} · {store.one_line(title or goal, 60)}", chosen["coordinator"], None)
@@ -305,13 +309,18 @@ class Engine:
             tx.conn.execute("DELETE FROM loop_notifications WHERE loop_id = ?", (f"party:{p['project_id']}:{party_id}",))
         return kept
 
-    def change(self, party_id: str, title: Optional[str], models: Optional[dict], max_agents: Optional[int]) -> None:
+    def change(self, party_id: str, title: Optional[str], models: Optional[dict], max_agents: Optional[int], notify: Optional[str] = None, ask: Optional[str] = None) -> None:
         """New models hold from each agent's next turn, unless that would move it to another
         CLI, where it could not carry its session on: then only for agents made after."""
         with self._tx() as tx:
             p = store.get_party(tx.conn, party_id)
             if title:
                 store.update(tx.conn, "parties", party_id, title=store.one_line(title, 80))
+            if notify:
+                store.update(tx.conn, "parties", party_id, notify=notify)
+            if ask:
+                store.update(tx.conn, "parties", party_id, ask=ask)
+                tx.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_ask', ?)", (ask,))
             if max_agents:
                 store.update(tx.conn, "parties", party_id, max_agents=max_agents)
                 self._keep_max(tx.conn, max_agents)
@@ -407,6 +416,7 @@ class Engine:
 
     def _failed(self, tx, m, why: str) -> None:
         store.update(tx.conn, "party_members", m["id"], status="failed", report=why)
+        memory.issue(tx.conn, m["party_id"], m, "failed", f"{m['name']} failed at \"{m['title']}\": {why}")
         store.post(tx.conn, m["party_id"], m["name"], m["role"], "result", body=f"Failed: {why}", thread=m["thread_id"])
         self._event(tx, m["party_id"], f"{m['name']} ({m['title']}) failed: {why}\nmessage_agent has it try again.")
         tx.fill.add(m["party_id"])
@@ -498,7 +508,16 @@ class Engine:
             if m:
                 self._member_turn(tx, m, msg, reply, error)
             else:
+                self._keep_update(tx, p, msg, reply)
                 self._coordinator_turn(tx, p, reply, error)
+
+    @staticmethod
+    def _keep_update(tx, p, msg, reply: Optional[str]) -> None:
+        """An agent finished or failed, and the coordinator said so in its chat alone: what it
+        said there is the update."""
+        if reply and msg["kind"] == store.FROM_PARTY and OUTCOME.search(msg["text"]) and store.plain_line(reply) and not tx.conn.execute(
+                "SELECT 1 FROM party_updates WHERE party_id = ? AND created_at >= ?", (p["id"], msg["created_at"])).fetchone():
+            store.add_update(tx.conn, p["id"], store.plain_line(reply), reply)
 
     def _coordinator_turn(self, tx, p, reply: Optional[str], error: str) -> None:
         if p["status"] != "running":
@@ -582,6 +601,8 @@ class Engine:
         final = kind == "check" and m["status"] == "checking"
         said = "\n\n".join(x for x in (line, more) if x)
         store.update(tx.conn, "party_members", m["id"], check_state=state, check_note=line)
+        if state == "flag":
+            memory.issue(tx.conn, p["id"], m, "flag", f"{m['name']}'s checker flagged \"{m['title']}\": {line}")
         if state == "flag" or final:
             store.post(tx.conn, p["id"], f"{m['name']}'s checker", "checker", "flag" if state == "flag" else "check",
                        body=said, thread=m["thread_id"])
@@ -617,7 +638,7 @@ class Engine:
 
     # --- the forum --------------------------------------------------------------------------
 
-    def add_thread(self, tx, p, author: str, role: str, kind: str, title: str, body: str, to: str = "") -> int:
+    def add_thread(self, tx, p, author: str, role: str, kind: str, title: str, body: str, to: str = "", options=None) -> int:
         if kind not in ("progress", "question", "discussion"):
             raise Refused("kind: one of progress, question, discussion")
         if not (title or "").strip():
@@ -637,6 +658,8 @@ class Engine:
         else:
             to = ""
         thread = store.post(tx.conn, p["id"], author, role, kind, title, body, to)
+        if to == "user":
+            tx.conn.execute("UPDATE party_posts SET options = ? WHERE id = ?", (json.dumps(questions.options(options)), thread))
         words = f"{self._called(author)} {'asks' if kind == 'question' else 'posted'} in thread {thread}, \"{store.one_line(title)}\":\n\n{body}"
         if kind == "question":
             words += f"\n\nAnswer with forum_comment on thread {thread}."
@@ -645,7 +668,8 @@ class Engine:
             self._tell(tx, who, words)
             told.add(who["name"])
         elif to == "user":
-            self._notify(tx, p, f"{author} asks", store.one_line(title))
+            if p["ask"] != "off":
+                self._notify(tx, p, f"{author} asks", store.one_line(title))
         elif role == "user":
             self._hear(tx, p, self._named(tx, p, body) or [COORDINATOR], words, thread)
             return thread
@@ -724,6 +748,8 @@ class Engine:
         engineer and the coordinator both answered one comment). The coordinator learns of
         them with its next turn, or now if the agent cannot answer yet."""
         stopped = store.get_party(tx.conn, p["id"])["status"] == "stopped"
+        if not words.startswith("The user answered"):
+            memory.issue(tx.conn, p["id"], None, "user", f"To {', '.join(names)}: {words}")
         answering = []
         for name in names:
             m = store.member_named(tx.conn, p["id"], name) if name != COORDINATOR else None
@@ -756,6 +782,7 @@ class Engine:
         while not self._closing.wait(TICK):
             try:
                 self.look_in()
+                questions.remind(self, time.time(), time.localtime().tm_hour)
             except Exception as e:  # noqa: BLE001 -- the next tick tries again
                 print(f"party: checking in failed: {e!r}", file=sys.stderr, flush=True)
 
@@ -781,6 +808,12 @@ class Engine:
 
     # --- how a turn runs (chats.py asks) ----------------------------------------------------------
 
+    @staticmethod
+    def _brief(conn, p, branches: bool, harness: str) -> str:
+        team = store.members(conn, p["id"])
+        notes = memory.lines(memory.known(conn, team), {m["roster_id"]: m["name"] for m in team if m["roster_id"]})
+        return prompts.coordinator(p, branches, harness, team, notes, {m["id"]: memory.flags(conn, m["roster_id"]) for m in team if m["roster_id"]})
+
     def turn_args(self, chat, harness: str) -> tuple[list[str], bool]:
         """(what `claude` is given besides the usual, whether the session is carried on)"""
         from ..loops import host as loophost
@@ -796,7 +829,7 @@ class Engine:
                 return ["--tools", "Read,Grep,Glob", "--strict-mcp-config", "--setting-sources", "",
                         "--system-prompt", prompts.checker(m)], False
             prompt = (prompts.member(p, m, path, workspace.owns_repo(path), harness) if m
-                      else prompts.coordinator(p, workspace.can_branch(path), harness, store.members(conn, p["id"])))
+                      else self._brief(conn, p, workspace.can_branch(path), harness))
             servers = json.loads(loophost.mcp_args(conn, chat)[-1])["mcpServers"]
         if harness != "claude":
             return ["--append-system-prompt", prompt], True

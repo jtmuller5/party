@@ -216,8 +216,9 @@ engineers share the folder and work one at a time.
 | `GET /parties/defaults` | `{models, max_agents, crew}`: as they were last set, to start a form with. `POST /parties` uses them for what it is not given, except the crew |
 | `POST /parties` | `{goal, project_id, title?, models?, max_agents?, crew?}`. An empty `project_id` makes a new project. `crew` lists agents of your own (below) |
 | `POST /parties/{id}/crew` | `{agent}`: one of your own agents joins. 409 when it is in already |
-| `GET /parties/{id}` | `{party, agents, threads}` |
-| `PATCH /parties/{id}` | `{title?, models?, max_agents?}` |
+| `GET /parties/{id}` | `{party, agents, threads, updates, questions}` |
+| `PATCH /parties/{id}` | `{title?, models?, max_agents?, notify?, ask?}` |
+| `GET /party-questions` | The open questions for you, of every party that is going, the oldest first |
 | `POST /parties/{id}/stop` | Stops every agent |
 | `POST /parties/{id}/resume` | `{text?}`. 409 while it is running |
 | `DELETE /parties/{id}` | `{kept}`: worktrees left in place because their work is not merged |
@@ -237,6 +238,15 @@ engineers share the folder and work one at a time.
 - **Agent `status`**: `idle` (one of your own, with no task yet), `queued`, `starting`, `working`, `checking`, `waiting`, `done`, `failed` or
   `stopped`. `check_state` is the checker's last word: `ok`, `flag`, `unclear`, or empty before
   the first check.
+- **`updates`** are the coordinator's words on where the party stands, newest first: `{id,
+  headline, body, finished, created_at}`. `finished` marks something you were waiting for. The
+  last headline is the party's `headline`. A working agent's `doing` is what it last said it was at.
+- **`questions`**: `{id, party_id, party_title, project_id, project_name, author, role, title, body,
+  options, created_at}`. `id` is the thread's: a comment on it is the answer, whether it is one of
+  `options` or your own words. An agent closes a question that no longer needs one.
+- **What the phone is told.** `ask` is for questions: `remind` (default: at once, and after 2, 10
+  and 34 hours between 9:00 and 21:00 on the server's clock), `once` or `off`. A new party starts
+  with the last one set. `notify` is for progress: `steps` (default: each finished step) or `end`.
 - **Checks** run when an agent reports, and every 10 minutes during a long turn. A flag goes back
   to the agent up to twice; after that the coordinator decides.
 - Writing in the forum of a `done` or `stalled` party starts it again. A `stopped` one waits for
@@ -265,6 +275,10 @@ work, and tagging it in the forum while it is `idle` makes your words its task.
 | `POST /party-groups` | `{name, agents}` |
 | `PATCH /party-groups/{id}` | `{name?, agents?}` |
 | `DELETE /party-groups/{id}` | Deletes the group. Its agents stay |
+| `GET /party-memories?agent=` | What the coordinator remembers: `[{id, about, text, party_id, party_title, project_name, created_at, updated_at}]`. `about` are roster ids, empty for a general note; `party_id` is empty for one you wrote |
+| `POST /party-memories` | `{text, about?}`: at most 400 characters and 4 agents. 409 when there are enough on them |
+| `PATCH /party-memories/{id}` | `{text}` |
+| `DELETE /party-memories/{id}` | Forgets it |
 
 - **`model`**: `""` follows the party's model for its role.
 - **`look`**: `{body, arms, head, face}`, where the first three are `{shape, color}`. `null` until
@@ -272,6 +286,9 @@ work, and tagging it in the forum while it is `idle` makes your words its task.
   (`app/src/parties/look.ts`).
 - **Levels** follow the same curve as a project's. A turn earns what it earns a project, and a
   task that passes its last check 3 XP more and one in `tasks`.
+- **Memory.** The coordinator keeps notes on your agents, alone and together, and reads those that
+  apply at the start of every party. A flag, a failure, a merge conflict or a correction from you
+  is recorded, and before the coordinator can finish it is asked once what they teach.
 
 ## Competitions
 

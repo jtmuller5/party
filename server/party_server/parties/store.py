@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS parties (
     turns            INTEGER NOT NULL DEFAULT 0,
     turn_limit       INTEGER NOT NULL DEFAULT 300,
     nudges           INTEGER NOT NULL DEFAULT 0,
+    notify           TEXT NOT NULL DEFAULT 'steps',    -- tells the phone of finished steps | only of the end (questions: `ask`)
+    ask              TEXT NOT NULL DEFAULT 'remind',   -- tells the phone of questions: remind | once | off (questions.py)
     created_at       REAL NOT NULL,
     updated_at       REAL NOT NULL,
     ended_at         REAL
@@ -78,6 +80,9 @@ CREATE TABLE IF NOT EXISTS party_posts (
     title      TEXT NOT NULL DEFAULT '',
     body       TEXT NOT NULL DEFAULT '',
     to_name    TEXT NOT NULL DEFAULT '',       -- who a question is for: an agent's name, or 'user'
+    options    TEXT NOT NULL DEFAULT '[]',     -- JSON: the answers a question for the user offers
+    closed_at  REAL,                           -- a question withdrawn without an answer
+    reminded   INTEGER NOT NULL DEFAULT 0,     -- how many of questions.REMIND have passed
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL                   -- a thread's last activity
 );
@@ -106,6 +111,17 @@ CREATE TABLE IF NOT EXISTS party_groups (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
+
+-- Where the party stands, in the coordinator's words for the user: the top of the party's page.
+CREATE TABLE IF NOT EXISTS party_updates (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    party_id   TEXT NOT NULL,
+    headline   TEXT NOT NULL,
+    body       TEXT NOT NULL DEFAULT '',
+    finished   INTEGER NOT NULL DEFAULT 0,     -- something the user waits for is done
+    created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS party_updates_party ON party_updates(party_id, id);
 
 -- What the coordinator has not been told yet: delivered together in its next turn.
 CREATE TABLE IF NOT EXISTS party_events (
@@ -155,7 +171,7 @@ def get_party(conn, party_id: str):
 
 
 # With what only the roster knows of an agent that is one of the user's.
-MEMBERS = ("SELECT m.*, COALESCE(r.look, '') AS look, COALESCE(r.xp, 0) AS xp, COALESCE(r.prompt, '') AS prompt,"
+MEMBERS = ("SELECT m.*, COALESCE(r.look, '') AS look, COALESCE(r.xp, 0) AS xp, COALESCE(r.tasks, 0) AS passed, COALESCE(r.prompt, '') AS prompt,"
            " COALESCE(r.model, '') AS own_model FROM party_members m LEFT JOIN party_roster r ON r.id = m.roster_id")
 
 
@@ -198,7 +214,7 @@ def post(conn, party_id: str, author: str, role: str, kind: str, title: str = ""
 
 
 # A question nobody it was put to has answered. One for the user waits on the user alone.
-UNANSWERED = ("q.kind = 'question' AND q.parent_id IS NULL AND NOT EXISTS (SELECT 1 FROM party_posts a"
+UNANSWERED = ("q.kind = 'question' AND q.parent_id IS NULL AND q.closed_at IS NULL AND NOT EXISTS (SELECT 1 FROM party_posts a"
               " WHERE a.parent_id = q.id AND CASE WHEN q.to_name = 'user' THEN a.role = 'user' ELSE a.author != q.author END)")
 
 
@@ -219,6 +235,44 @@ def projects_waiting(conn) -> set:
         f" (SELECT 1 FROM party_posts q WHERE q.party_id = p.id AND q.to_name = 'user' AND {UNANSWERED}))")}
 
 
+# --- the coordinator's updates ----------------------------------------------------------
+
+def plain_line(text: str, limit: int = 140) -> str:
+    """The first sentence of some Markdown, without its marks."""
+    first = next((x for x in (text or "").splitlines() if x.strip(" #*->")), "")
+    first = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", re.sub(r"[*`]|^[#>\s-]+", "", first)).strip()
+    end = re.search(r"[.!?:](?=\s)", first)
+    return one_line(first[:end.end()].rstrip(":") if end else first, limit)
+
+
+def add_update(conn, party_id: str, headline: str, body: str, finished: bool = False) -> None:
+    now = time.time()
+    conn.execute("INSERT INTO party_updates (party_id, headline, body, finished, created_at) VALUES (?, ?, ?, ?, ?)",
+                 (party_id, one_line(headline, 140), body[:BODY_MAX], int(finished), now))
+    conn.execute("UPDATE parties SET updated_at = ? WHERE id = ?", (now, party_id))
+
+
+def updates(conn, p, limit: int = 30) -> list[dict]:
+    """The newest first. A party from before there were any has what its coordinator said last."""
+    rows = conn.execute("SELECT * FROM party_updates WHERE party_id = ? ORDER BY id DESC LIMIT ?", (p["id"], limit)).fetchall()
+    if rows:
+        return [{"id": r["id"], "headline": r["headline"], "body": r["body"], "finished": bool(r["finished"]), "created_at": r["created_at"]}
+                for r in rows]
+    said = conn.execute("SELECT text, created_at FROM messages WHERE chat_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1",
+                        (p["coordinator_chat"],)).fetchone()
+    return [{"id": 0, "headline": plain_line(said["text"]), "body": said["text"], "finished": False, "created_at": said["created_at"]}] \
+        if said and plain_line(said["text"]) else []
+
+
+def doing(conn, m) -> str:
+    """What a working agent last said it is at, in its own words."""
+    if m["status"] != "working" or not m["chat_id"]:
+        return ""
+    r = conn.execute("SELECT summary FROM steps WHERE chat_id = ? AND kind = 'text' AND summary != '' AND created_at >= ?"
+                     " ORDER BY id DESC LIMIT 1", (m["chat_id"], m["created_at"])).fetchone()
+    return plain_line(r["summary"], 120) if r else ""
+
+
 # --- What the API returns --------------------------------------------------------------
 
 def member_row(m, busy) -> dict:
@@ -235,7 +289,8 @@ def party_row(conn, p, busy) -> dict:
     return {"id": p["id"], "project_id": p["project_id"], "project_name": project["name"] if project else "",
             "title": p["title"], "goal": p["goal"], "status": p["status"], "note": p["note"], "summary": p["summary"],
             "models": json.loads(p["models"]), "max_agents": p["max_agents"], "coordinator_chat": p["coordinator_chat"],
-            "coordinator_busy": busy(p["coordinator_chat"]), "turns": p["turns"],
+            "coordinator_busy": busy(p["coordinator_chat"]), "notify": p["notify"], "ask": p["ask"],
+            "headline": next((u["headline"] for u in updates(conn, p, 1)), ""), "turns": p["turns"],
             "created_at": p["created_at"], "updated_at": p["updated_at"], "ended_at": p["ended_at"],
             "agents": len(team), "agents_working": sum(m["status"] in ("starting", "working", "checking") for m in team),
             "flags": sum(m["check_state"] == "flag" for m in team),

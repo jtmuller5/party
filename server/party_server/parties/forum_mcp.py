@@ -38,9 +38,13 @@ FORUM = [
          "the user. Mention an agent as @Engineer 1 to have it told.", ["kind", "title", "body"],
          kind=text("What it is.", enum=["progress", "question", "discussion"]),
          title=text("One line."), body=text("Markdown, short enough for a phone."),
-         to=text("For a question: who should answer.")),
+         to=text("For a question: who should answer."),
+         options={"type": "array", "items": {"type": "string"},
+                  "description": "For a question to the user: 2 to 4 short answers they can tap, such as \"Yes, do it\" or \"I sent it\". They can always write their own."}),
     tool("forum_comment", "Comment on a thread. Commenting on somebody's question answers it and tells them. Mention an "
          "agent as @Engineer 1 to have it told.", ["thread", "body"], thread=THREAD, body=text("Markdown.")),
+    tool("forum_close", "Close a question that no longer needs an answer, or was answered somewhere else, so that nobody is asked "
+         "any more. Yours, or for the Coordinator anybody's.", ["thread", "why"], thread=THREAD, why=text("In a line: the answer, or why it no longer matters.")),
 ]
 TEAM = [
     tool("create_agent", "Give a task to a new agent, or with `agent` to one the party has that is idle or done. It starts at once, or when "
@@ -55,6 +59,18 @@ TEAM = [
     tool("stop_agent", "Stop an agent for good. What it changed stays.", ["agent"], agent=AGENT),
     tool("merge_agent", "Merge an engineer's branch into the project's folder. On a conflict nothing is merged and you are "
          "told the files.", ["agent"], agent=AGENT),
+    tool("update_user", "Tell the user where things stand. It is the first thing on the party's page, and replaces your last update there.",
+         ["headline"],
+         headline=text("The news in one plain sentence, for somebody who has not followed: \"Texts to Gus work; the security test is next\"."),
+         body=text("What more they would want to know, in a few lines of Markdown: what is done, what is next, what they can already use or have to do."),
+         finished={"type": "boolean", "description": "True when something they are waiting for is now done. Their phone tells them, so not for every small task."},
+         party_title=text("With your first update: a name for this party, 2 to 5 words.")),
+    tool("remember", "Keep a note for the parties after this one, on how these agents work or how to work with them.", ["note"],
+         note=text("What to do next time and why, in a sentence or two. Nothing about the project's contents."),
+         about={"type": "array", "items": {"type": "string"},
+                "description": "The user's own agents it is about, by name; several for how they work together. Leave out for a general note."},
+         replaces={"type": "integer", "description": "The number of a note this one takes the place of."}),
+    tool("forget", "Drop a note that is wrong or no longer matters.", ["note"], note={"type": "integer", "description": "Its number."}),
     tool("finish", "End the party: the goal is met, or as far as it can be.", ["summary"],
          summary=text("For the user, in Markdown."),
          leave_unmerged={"type": "boolean", "description": "Finish although an engineer's branch is not merged, on purpose."}),

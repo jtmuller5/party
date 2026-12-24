@@ -35,7 +35,7 @@ test('todos and notifications, with the count on the bell', async () => {
   const r = await startApp();
   const bell = () => r.root.findAll(n => n.props.accessibilityLabel === 'For you' && typeof n.type === 'string')[0];
   await press(r, 'Chats');
-  expect(texts(bell())).toContain('2'); // one todo + one new notification
+  expect(texts(bell())).toContain('3'); // one todo, one new notification and a party's question
   await press(r, 'For you');
   await settle();
   const s = texts(r);
@@ -46,7 +46,7 @@ test('todos and notifications, with the count on the bell', async () => {
   expect(unboundedRowTexts(r)).toEqual([]);
   await press(r, 'Back');
   await settle();
-  expect(texts(bell())).toContain('1'); // looked at: only the todo still counts
+  expect(texts(bell())).toContain('2'); // looked at: the todo and the question still count
   await ReactTestRenderer.act(async () => r.unmount());
 });
 

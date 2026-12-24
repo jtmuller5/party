@@ -14,6 +14,7 @@ import {useParties} from './PartiesSection';
 import {PartyRow} from './PartyRow';
 import PartyRoomScreen from './PartyRoomScreen';
 import {Fab} from './pieces';
+import {QuestionCard, useQuestions} from './Questions';
 import RosterScreen from './RosterScreen';
 
 /** What the header says of them: how many run, how many wait for you. */
@@ -50,6 +51,7 @@ export function Parties({data, onOpen, bottom = 0}: {data: PartiesData; onOpen?:
   const nav = useNav();
   const {projects} = usePartyData();
   const {parties, error, load} = data;
+  const asked = useQuestions();
   const [refreshing, setRefreshing] = useState(false);
   const open = onOpen ?? ((p: Party) => nav.push(`party-${p.id}`, () => <PartyRoomScreen id={p.id} title={p.title} onChanged={load} />));
   const start = () =>
@@ -75,11 +77,26 @@ export function Parties({data, onOpen, bottom = 0}: {data: PartiesData; onOpen?:
               refreshing={refreshing}
               onRefresh={async () => {
                 setRefreshing(true);
-                await load();
+                await Promise.all([load(), asked.load()]);
                 setRefreshing(false);
               }}
             />
           }>
+          {asked.questions.map(q => (
+            <QuestionCard
+              key={q.id}
+              question={q}
+              from
+              onOpen={() => {
+                const p = parties.find(x => x.id === q.party_id);
+                if (p) open(p);
+              }}
+              onAnswered={() => {
+                asked.load();
+                load();
+              }}
+            />
+          ))}
           {!sorted.length && (
             <Text style={{color: t.muted, textAlign: 'center', padding: 24}}>
               Give a goal to a coordinator. It starts engineers, researchers and verifiers, and they work it out in a forum you can read and join.

@@ -1,28 +1,27 @@
 import React, {useCallback, useState} from 'react';
-import {Alert, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
-import {CircleHelp, MessageCircle, MessageSquarePlus, Settings2, Users} from 'lucide-react-native';
+import {Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
+import {Check, ChevronDown, ChevronRight, ChevronUp, Clock, LucideIcon, MessageCircle, MessagesSquare, Settings2, TriangleAlert, Users, X} from 'lucide-react-native';
 
-import {errorText} from '../api/client';
-import {agentStatus, AuthorRole, partiesApi, Party, PartyAgent, partyLine, PartyThread} from '../api/parties';
-import {Sheet} from '../components/Sheet';
+import {agentStatus, partiesApi, Party, PartyAgent, PartyDetail, PartyQuestion, PartyThread, PartyUpdate, roomLine, tasksOf} from '../api/parties';
 import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
-import {Button, Field} from '../loops/loop/form';
 import {openLoopChat} from '../loops/openChat';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
-import {useTheme} from '../theme';
+import {Theme, useTheme} from '../theme';
 import {ago} from '../units/stats';
 import {AgentsSheet} from './AgentsSheet';
+import ForumScreen from './ForumScreen';
 import {PartySettingsSheet} from './PartySettingsSheet';
-import type {Look} from './look';
-import {MentionBar} from './Mentions';
-import {CheckTag, Fab, lookOf, RoleFace, usePolled} from './pieces';
+import {Fab, lookOf, RoleFace, usePolled} from './pieces';
+import {QuestionCard} from './Questions';
 import ThreadScreen from './ThreadScreen';
 
+const DONE_SHOWN = 4;
+
 /**
- * A PARTY'S ROOM: its forum, newest activity first with questions for you on top. The
- * goal (or, when it is done, the result) sits above it, folded to a few lines. Agents and
- * settings are a sheet each.
+ * A PARTY'S PAGE, for a glance: what needs you, where it stands in the coordinator's words,
+ * who is working on what, and what is done. What the agents say to each other is in the
+ * forum, and the coordinator is one tap away.
  */
 export default function PartyRoomScreen({
   id,
@@ -41,15 +40,12 @@ export default function PartyRoomScreen({
   const insets = useSafeAreaInsets();
   const get = useCallback(() => partiesApi.get(id), [id]);
   const {data, error, load} = usePolled(get, 5000);
-  const [sheet, setSheet] = useState<'agents' | 'settings' | 'new' | null>(null);
+  const [sheet, setSheet] = useState<'agents' | 'settings' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const changed = () => {
     load();
     onChanged?.();
   };
-  const openThread = (th: PartyThread) =>
-    nav.push(`thread-${th.id}`, () => <ThreadScreen partyId={id} threadId={th.id} title={th.title} agents={data?.agents ?? []} onChanged={changed} />);
-
   if (!data) {
     return (
       <View style={{flex: 1, backgroundColor: t.bg}}>
@@ -59,24 +55,29 @@ export default function PartyRoomScreen({
     );
   }
   const {party, agents, threads} = data;
-  // A finished party's old questions wait for nobody.
-  const asksYou = (th: PartyThread) => th.open && th.to === 'user' && (party.status === 'running' || party.status === 'stalled');
-  const sorted = [...threads].sort((a, b) => Number(asksYou(b)) - Number(asksYou(a)) || b.updated_at - a.updated_at);
+  const openThread = (th: PartyThread) =>
+    nav.push(`thread-${th.id}`, () => <ThreadScreen partyId={id} threadId={th.id} title={th.title} agents={agents} onChanged={changed} />);
+  const {questions = []} = data;
+  const openQuestion = (q: PartyQuestion) => {
+    const th = threads.find(x => x.id === q.id);
+    if (th) openThread(th);
+  };
+  const {now, next, done} = tasksOf(data);
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
         title={party.title}
-        subtitle={partyLine(party)}
+        subtitle={roomLine(data)}
         actions={
           <>
-            <IconAction icon={MessageCircle} label="Chat with the coordinator" onPress={() => openLoopChat(nav, party.coordinator_chat, 'Coordinator')} />
-            <IconAction icon={Users} label="Agents" badge={party.agents_working} onPress={() => setSheet('agents')} />
+            <IconAction icon={MessagesSquare} label="Forum" onPress={() => nav.push(`forum-${id}`, () => <ForumScreen id={id} onChanged={changed} />)} />
+            <IconAction icon={Users} label="Agents" onPress={() => setSheet('agents')} />
             <IconAction icon={Settings2} label="Party settings" onPress={() => setSheet('settings')} />
           </>
         }
       />
       <ScrollView
-        contentContainerStyle={{paddingHorizontal: 12, paddingTop: 10, paddingBottom: 96 + insets.bottom}}
+        contentContainerStyle={{paddingHorizontal: 16, paddingTop: 14, paddingBottom: 96 + insets.bottom}}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -87,23 +88,28 @@ export default function PartyRoomScreen({
             }}
           />
         }>
-        {!!error && <Text style={{color: t.error, paddingHorizontal: 4, paddingBottom: 8}}>{error}</Text>}
+        {!!error && <Text style={{color: t.error, paddingBottom: 8}}>{error}</Text>}
         {party.status === 'stalled' && (
-          <Text style={{color: t.warn, backgroundColor: t.warnSoft, borderRadius: 10, padding: 12, marginBottom: 8, fontSize: 14}}>
-            {`${party.note || 'It stopped making progress.'} Write in the forum to get it going again.`}
+          <Text style={{color: t.warn, backgroundColor: t.warnSoft, borderRadius: 12, padding: 12, marginBottom: 12, fontSize: 14}}>
+            {`${party.note || 'It stopped making progress.'} Write to the coordinator to get it going again.`}
           </Text>
         )}
+        {questions.map(q => (
+          <QuestionCard key={q.id} question={q} onOpen={() => openQuestion(q)} onAnswered={changed} />
+        ))}
+        <Standing data={data} />
+        {now.length > 0 && <Title text="Working now" />}
+        {now.map(({thread, agent}) => (
+          <Working key={thread.id} thread={thread} agent={agent} onPress={() => openThread(thread)} />
+        ))}
+        {next.length > 0 && <Title text="Up next" />}
+        {next.map(({thread, agent}) => (
+          <TaskLine key={thread.id} icon={Clock} color={t.muted} text={thread.title} note={agent?.name} onPress={() => openThread(thread)} />
+        ))}
+        {done.length > 0 && <Done tasks={done} onOpen={openThread} />}
         <Goal party={party} />
-        {!sorted.length && (
-          <Text style={{color: t.muted, textAlign: 'center', padding: 24}}>The coordinator is planning. Its first threads show up here.</Text>
-        )}
-        {sorted.map(th => {
-          // Whose work it is: a task's agent, else who wrote it.
-          const whose = agents.find(a => a.thread_id === th.id || (th.agent ?? th.author) === a.name);
-          return <ThreadRow key={th.id} thread={th} role={whose?.role ?? th.role} look={lookOf(whose)} asksYou={asksYou(th)} onPress={() => openThread(th)} />;
-        })}
       </ScrollView>
-      <Fab icon={MessageSquarePlus} label="New thread" onPress={() => setSheet('new')} bottom={16 + insets.bottom} />
+      <Fab icon={MessageCircle} label="Coordinator" onPress={() => openLoopChat(nav, party.coordinator_chat, 'Coordinator')} bottom={16 + insets.bottom} />
       <AgentsSheet open={sheet === 'agents'} onClose={() => setSheet(null)} party={party} agents={agents} onChanged={changed} />
       <PartySettingsSheet
         open={sheet === 'settings'}
@@ -115,96 +121,170 @@ export default function PartyRoomScreen({
           (onDeleted ?? nav.pop)();
         }}
       />
-      <NewThreadSheet open={sheet === 'new'} onClose={() => setSheet(null)} partyId={id} agents={agents} onPosted={changed} />
     </View>
   );
 }
 
-/** The result once there is one, else the goal: four lines, or all of it after a tap. */
-function Goal({party: p}: {party: Party}) {
+function Title({text}: {text: string}) {
+  const t = useTheme();
+  return <Text style={{color: t.muted, fontSize: 14, fontWeight: '700', marginTop: 22, marginBottom: 6}}>{text}</Text>;
+}
+
+/** Where the party stands: the result once there is one, else the coordinator's last update. */
+function Standing({data: {party, updates = []}}: {data: PartyDetail}) {
+  const t = useTheme();
+  const [earlier, setEarlier] = useState(false);
+  const over = !!party.summary && party.status === 'done';
+  const [last, ...before] = over ? [{id: -1, headline: 'Finished', body: party.summary, finished: true, created_at: party.ended_at ?? party.updated_at}, ...updates] : updates;
+  if (!last) {
+    return <Text style={{color: t.muted, fontSize: 15, lineHeight: 22, paddingVertical: 8}}>The coordinator is making a plan. Its first update shows up here.</Text>;
+  }
+  return (
+    <View style={{backgroundColor: t.surface, borderRadius: 14, padding: 14}}>
+      <View style={{flexDirection: 'row', alignItems: 'center', marginBottom: 8}}>
+        <RoleFace role="coordinator" size={26} />
+        <Text numberOfLines={1} style={{flex: 1, color: t.muted, fontSize: 13, marginLeft: 8}}>
+          {`Coordinator · ${ago(last.created_at)}${party.coordinator_busy ? ' · working on the next step' : ''}`}
+        </Text>
+      </View>
+      <Text style={{color: t.text, fontSize: 19, lineHeight: 26, fontWeight: '700'}}>{last.headline}</Text>
+      <Body key={last.id} update={last} />
+      {before.length > 0 && (
+        <Pressable accessibilityRole="button" accessibilityLabel="Earlier updates" accessibilityState={{expanded: earlier}} hitSlop={8} onPress={() => setEarlier(o => !o)} style={{flexDirection: 'row', alignItems: 'center', marginTop: 12}}>
+          <Text numberOfLines={1} style={{flexShrink: 1, color: t.accent, fontWeight: '600'}}>{`Earlier updates · ${before.length}`}</Text>
+          {earlier ? <ChevronUp color={t.accent} size={18} /> : <ChevronDown color={t.accent} size={18} />}
+        </Pressable>
+      )}
+      {earlier && before.map(u => <Earlier key={u.id} update={u} />)}
+    </View>
+  );
+}
+
+/** The text under a headline, cut where it is long. One that only repeats the headline is left out. */
+function Body({update: u}: {update: PartyUpdate}) {
+  const t = useTheme();
+  const [whole, setWhole] = useState(false);
+  const text = u.body.trim();
+  if (!text || text.replace(/[*`#]/g, '').trim() === u.headline) return null;
+  const long = text.length > 420 || text.split('\n').length > 9;
+  return (
+    <View style={{marginTop: 4}}>
+      <View style={long && !whole ? {maxHeight: 170, overflow: 'hidden'} : undefined}>
+        <Md text={text} />
+      </View>
+      {long && (
+        <Pressable accessibilityRole="button" accessibilityLabel={whole ? 'Show less' : 'Read all'} hitSlop={8} onPress={() => setWhole(o => !o)} style={{paddingTop: 8}}>
+          <Text style={{color: t.accent, fontWeight: '600'}}>{whole ? 'Show less' : 'Read all'}</Text>
+        </Pressable>
+      )}
+    </View>
+  );
+}
+
+function Earlier({update: u}: {update: PartyUpdate}) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
-  const done = !!p.summary;
-  const text = done ? p.summary : p.goal;
+  return (
+    <View style={{marginTop: 12}}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Update ${u.headline}`} accessibilityState={{expanded: open}} onPress={() => setOpen(o => !o)} style={{flexDirection: 'row'}}>
+        {u.finished ? <Check color={t.ok} size={16} style={{marginTop: 2}} /> : <View style={{width: 6, height: 6, borderRadius: 3, margin: 5, marginTop: 7, backgroundColor: t.faint}} />}
+        <Text style={{flex: 1, color: t.text, fontSize: 14, lineHeight: 20, marginLeft: 8}}>{u.headline}</Text>
+        <Text numberOfLines={1} style={{maxWidth: '30%', color: t.faint, fontSize: 12, marginLeft: 8, marginTop: 2}}>{ago(u.created_at)}</Text>
+      </Pressable>
+      {open && (
+        <View style={{marginLeft: 24}}>
+          <Body update={u} />
+        </View>
+      )}
+    </View>
+  );
+}
+
+/** One agent at work: the task, who has it, and what it last said it was doing. */
+function Working({thread: th, agent: a, onPress}: {thread: PartyThread; agent?: PartyAgent; onPress: () => void}) {
+  const t = useTheme();
+  const status = a?.status ?? 'working';
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={open ? 'Show less' : done ? 'Show the whole result' : 'Show the whole goal'}
-      onPress={() => setOpen(o => !o)}
-      style={{backgroundColor: t.surface, borderRadius: 12, padding: 12, marginBottom: 10}}>
-      <Text style={{color: t.muted, fontSize: 12, fontWeight: '700', marginBottom: 4}}>{done ? 'Result' : 'Goal'}</Text>
-      {open ? (
-        <>
-          <Md text={text} />
-          {done && <Text style={{color: t.muted, fontSize: 13, marginTop: 6}}>{`Goal: ${p.goal}`}</Text>}
-        </>
-      ) : (
-        <Text numberOfLines={4} style={{color: t.text, fontSize: 15, lineHeight: 21}}>
-          {text}
+      accessibilityLabel={`Task ${th.title}, ${agentStatus(status)}`}
+      onPress={onPress}
+      style={({pressed}) => ({flexDirection: 'row', paddingVertical: 8, borderRadius: 10, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
+      <RoleFace role={a?.role ?? 'engineer'} look={lookOf(a)} size={38} />
+      <View style={{flex: 1, marginLeft: 12}}>
+        <Text numberOfLines={2} style={{color: t.text, fontSize: 16, fontWeight: '600'}}>
+          {th.title}
+        </Text>
+        <Text numberOfLines={1} style={{color: a?.check_state === 'flag' ? t.warn : t.accent, fontSize: 13, marginTop: 2}}>
+          {[a?.name, a?.check_state === 'flag' && status === 'working' ? 'fixing what its checker found' : agentStatus(status).toLowerCase()].filter(Boolean).join(' · ')}
+        </Text>
+        {!!a?.doing && (
+          <Text numberOfLines={2} style={{color: t.muted, fontSize: 13, lineHeight: 18, marginTop: 2}}>
+            {a.doing}
+          </Text>
+        )}
+      </View>
+    </Pressable>
+  );
+}
+
+function outcome(t: Theme, a?: PartyAgent): {icon: LucideIcon; color: string; note?: string} {
+  if (a?.status === 'failed') return {icon: X, color: t.error, note: 'Failed'};
+  if (a?.status === 'stopped') return {icon: X, color: t.muted, note: 'Stopped'};
+  if (a?.check_state === 'flag') return {icon: TriangleAlert, color: t.warn, note: 'In doubt'};
+  return {icon: Check, color: t.ok};
+}
+
+function Done({tasks, onOpen}: {tasks: {thread: PartyThread; agent?: PartyAgent}[]; onOpen: (th: PartyThread) => void}) {
+  const t = useTheme();
+  const [all, setAll] = useState(false);
+  const shown = all || tasks.length <= DONE_SHOWN + 1 ? tasks : tasks.slice(0, DONE_SHOWN);
+  return (
+    <>
+      <Title text={`Done · ${tasks.length}`} />
+      {shown.map(({thread, agent}) => (
+        <TaskLine key={thread.id} {...outcome(t, agent)} text={thread.title} onPress={() => onOpen(thread)} />
+      ))}
+      {tasks.length > DONE_SHOWN + 1 && (
+        <Pressable accessibilityRole="button" accessibilityLabel={all ? 'Show fewer' : 'Show all done'} hitSlop={6} onPress={() => setAll(o => !o)} style={{paddingVertical: 8, paddingLeft: 30}}>
+          <Text style={{color: t.accent, fontWeight: '600'}}>{all ? 'Show fewer' : `Show all ${tasks.length}`}</Text>
+        </Pressable>
+      )}
+    </>
+  );
+}
+
+function TaskLine({icon: Icon, color, text, note, onPress}: {icon: LucideIcon; color: string; text: string; note?: string; onPress: () => void}) {
+  const t = useTheme();
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={`Task ${text}${note ? `, ${note}` : ''}`} onPress={onPress} style={({pressed}) => ({flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderRadius: 10, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
+      <Icon color={color} size={18} strokeWidth={2.5} />
+      <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 15, marginLeft: 12}}>
+        {text}
+      </Text>
+      {!!note && (
+        <Text numberOfLines={1} style={{flexShrink: 0, maxWidth: '40%', color, fontSize: 13, marginLeft: 8}}>
+          {note}
         </Text>
       )}
     </Pressable>
   );
 }
 
-function ThreadRow({thread: th, role, look, asksYou, onPress}: {thread: PartyThread; role: AuthorRole; look?: Look; asksYou: boolean; onPress: () => void}) {
+/** What you asked for, on one line until you want all of it. */
+function Goal({party: p}: {party: Party}) {
   const t = useTheme();
-  const under = th.last ? `${th.last.author}: ${th.last.text}` : `${th.author}: ${th.body}`;
-  const tail = [th.agent && th.agent_status ? `${th.agent} · ${agentStatus(th.agent_status)}` : null, th.comments ? `${th.comments} ${th.comments === 1 ? 'comment' : 'comments'}` : null, ago(th.updated_at)];
+  const [open, setOpen] = useState(false);
+  const Chevron = open ? ChevronDown : ChevronRight;
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Thread ${th.title}${asksYou ? ', asks you' : ''}`}
-      onPress={onPress}
-      style={({pressed}) => ({flexDirection: 'row', paddingHorizontal: 4, paddingVertical: 10, borderRadius: 10, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
-      <RoleFace role={role} look={look} size={36} />
-      <View style={{flex: 1, marginLeft: 10}}>
-        <View style={{flexDirection: 'row', alignItems: 'center'}}>
-          {th.open && <CircleHelp color={asksYou ? t.warn : t.muted} size={16} style={{marginRight: 5}} />}
-          <Text numberOfLines={2} style={{flex: 1, color: t.text, fontSize: 15, fontWeight: '600'}}>
-            {th.title}
-          </Text>
-          <CheckTag state={th.check_state} />
-        </View>
-        <Text numberOfLines={2} style={{color: th.last?.kind === 'flag' ? t.error : t.muted, fontSize: 14, marginTop: 2}}>
-          {under.replace(/\s+/g, ' ')}
-        </Text>
-        <Text numberOfLines={1} style={{color: asksYou ? t.warn : t.faint, fontSize: 12, marginTop: 3, fontWeight: asksYou ? '700' : '400'}}>
-          {[asksYou ? 'Asks you' : null, ...tail].filter(Boolean).join(' · ')}
-        </Text>
+    <Pressable accessibilityRole="button" accessibilityLabel={open ? 'Hide the goal' : 'Show the goal'} accessibilityState={{expanded: open}} onPress={() => setOpen(o => !o)} style={{marginTop: 22}}>
+      <View style={{flexDirection: 'row', alignItems: 'center'}}>
+        <Text style={{flex: 1, color: t.muted, fontSize: 14, fontWeight: '700'}}>What you asked for</Text>
+        <Chevron color={t.muted} size={18} />
       </View>
+      <Text numberOfLines={open ? undefined : 1} style={{color: t.text, fontSize: 15, lineHeight: 21, marginTop: 6}}>
+        {p.goal}
+      </Text>
     </Pressable>
-  );
-}
-
-function NewThreadSheet({open, onClose, partyId, agents, onPosted}: {open: boolean; onClose: () => void; partyId: string; agents: PartyAgent[]; onPosted: () => void}) {
-  const t = useTheme();
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
-  const [busy, setBusy] = useState(false);
-  const post = async () => {
-    setBusy(true);
-    try {
-      await partiesApi.post(partyId, title.trim(), body.trim());
-      setTitle('');
-      setBody('');
-      onClose();
-      onPosted();
-    } catch (e) {
-      Alert.alert('Could not post it', errorText(e));
-    }
-    setBusy(false);
-  };
-  return (
-    <Sheet open={open} onClose={onClose} title="New thread">
-      <View style={{paddingHorizontal: 16, paddingBottom: 8}}>
-        <Field accessibilityLabel="Thread title" value={title} onChangeText={setTitle} placeholder="Title (optional)" autoCapitalize="sentences" />
-        <View style={{height: 10}} />
-        <Field accessibilityLabel="Thread message" value={body} onChangeText={setBody} multiline placeholder="What should they know or do?" autoCapitalize="sentences" />
-        <MentionBar text={body} onChange={setBody} agents={agents} />
-        <Text style={{color: t.muted, fontSize: 13, marginTop: 6, marginBottom: 12}}>The coordinator answers, or whoever you tag with @.</Text>
-        <Button label="Post" onPress={post} busy={busy} disabled={!body.trim()} />
-      </View>
-    </Sheet>
   );
 }

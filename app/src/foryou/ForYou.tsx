@@ -30,10 +30,11 @@ import {withTick} from '../haptics';
 import {useNav} from '../nav';
 import {partyOfNote} from '../api/parties';
 import PartyRoomScreen from '../parties/PartyRoomScreen';
+import {QuestionCard, useQuestions} from '../parties/Questions';
 import HumanJudgingScreen from '../competitions/HumanJudging';
 
 /**
- * FOR YOU (2026-12-06: "tab 3 is open todos and notifications"): every project's open
+ * FOR YOU (2026-12-06: "tab 3 is open todos and notifications"): what the parties ask, every project's open
  * todos, then what the loops reported after their runs, newest first. A notification is
  * "new" until this tab has been looked at since it arrived.
  */
@@ -76,9 +77,10 @@ export const viewActive = (v: ForYouView) =>
 export function useForYou() {
   const todos = useTodos();
   const notes = useNotifications();
+  const asked = useQuestions();
   const [view, setView] = usePref<ForYouView>('foryou.view', DEFAULT_VIEW);
   const [sorting, setSorting] = useState(false);
-  return {todos, notes, count: (todos.todos?.length ?? 0) + notes.unseen, view, setView, sorting, setSorting};
+  return {todos, notes, asked, count: asked.questions.length + (todos.todos?.length ?? 0) + notes.unseen, view, setView, sorting, setSorting};
 }
 
 export type ForYouData = ReturnType<typeof useForYou>;
@@ -99,7 +101,7 @@ export function ForYou({
 }) {
   const t = useTheme();
   const nav = useNav();
-  const {todos, notes} = data;
+  const {todos, notes, asked} = data;
   // "competition:<project>:<slug>:<round>": a round waiting for your scores (competition_human.py).
   const judging = (n: LoopNotification) => {
     const m = /^competition:([^:]+):([^:]+):(\d+)$/.exec(n.loop_id);
@@ -255,11 +257,27 @@ export function ForYou({
           refreshing={refreshing}
           onRefresh={async () => {
             setRefreshing(true);
-            await Promise.all([todos.load(), notes.load()]);
+            await Promise.all([todos.load(), notes.load(), asked.load()]);
             setRefreshing(false);
           }}
         />
       }>
+      {asked.questions.length > 0 && (
+        <>
+          <Heading text={`Questions · ${asked.questions.length}`} />
+          <View style={{paddingHorizontal: 12}}>
+            {asked.questions.map(q => (
+              <QuestionCard
+                key={q.id}
+                question={q}
+                from
+                onOpen={() => nav.push(`party-${q.party_id}`, () => <PartyRoomScreen id={q.party_id} title={q.party_title} />)}
+                onAnswered={asked.load}
+              />
+            ))}
+          </View>
+        </>
+      )}
       {view.group === 'project' ? (
         todos.todos === null && notes.items === null ? null : groups.length === 0 ? (
           <Text style={{color: t.muted, padding: 16}}>

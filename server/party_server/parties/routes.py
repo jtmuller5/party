@@ -1,13 +1,13 @@
 """The API of parties (docs/api.md, Parties)."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from ..state import Party, party
-from . import roster, store, tools
+from . import questions, roster, store, tools
 from .engine import Refused
 from .store import USER
 
@@ -79,11 +79,15 @@ def read(party_id: str, app: Party = Depends(party)):
     with app.conn() as conn:
         p = _party(conn, party_id)
         return {"party": store.party_row(conn, p, app.runner.is_busy),
-                "agents": [store.member_row(m, app.runner.is_busy) for m in store.members(conn, party_id)],
+                "agents": [store.member_row(m, app.runner.is_busy) | {"doing": store.doing(conn, m)} for m in store.members(conn, party_id)],
+                "updates": store.updates(conn, p),
+                "questions": questions.rows(conn, party_id),
                 "threads": store.thread_rows(conn, party_id)}
 
 
 class PartyPatch(BaseModel):
+    notify: Optional[Literal["steps", "end"]] = None   # what the phone is told: finished steps too, or only the end
+    ask: Optional[Literal["remind", "once", "off"]] = None   # and of questions for the user
     title: Optional[str] = None
     models: Optional[dict[str, str]] = None
     max_agents: Optional[int] = Field(None, ge=1, le=12)
@@ -92,7 +96,7 @@ class PartyPatch(BaseModel):
 @router.patch("/parties/{party_id}")
 def patch(party_id: str, body: PartyPatch, app: Party = Depends(party)):
     _row(app, party_id)
-    app.parties.change(party_id, (body.title or "").strip() or None, body.models, body.max_agents)
+    app.parties.change(party_id, (body.title or "").strip() or None, body.models, body.max_agents, body.notify, body.ask)
     return _row(app, party_id)
 
 

@@ -37,6 +37,11 @@ export function PartyRow({party: p, onPress, avatar}: {party: Party; onPress: ()
             {state}
           </Text>
         </View>
+        {!!p.headline && (
+          <Text numberOfLines={2} style={{color: t.text, fontSize: 14, lineHeight: 19, marginTop: 2}}>
+            {p.headline}
+          </Text>
+        )}
         <Text numberOfLines={1} style={{color: t.muted, fontSize: 13, marginTop: 2}}>
           {line.filter(Boolean).join(' · ')}
         </Text>
