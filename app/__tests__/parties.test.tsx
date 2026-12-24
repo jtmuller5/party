@@ -6,6 +6,10 @@ import ReactTestRenderer from 'react-test-renderer';
 import {Alert, Dimensions, PixelRatio} from 'react-native';
 
 import {canCheck, partiesApi, partyOfNote} from '../src/api/parties';
+import {rosterApi} from '../src/api/roster';
+import {formation} from '../src/parties/Formation';
+import {drawnLook, lookFrom, shade} from '../src/parties/look';
+import {mentioned} from '../src/parties/Mentions';
 import {layout, press, settle, startApp, texts, type, unboundedRowTexts, R} from './helpers';
 
 beforeAll(() => {
@@ -31,7 +35,7 @@ test('the forum: a question for you first, flags shown, and an answer closes it'
   expect(texts(r)).toContain('1 running · 1 waiting for you');
   await narrow(r, 'parties');
   await press(r, /^Party Make the app start faster/);
-  expect(texts(r)).toContain('1 question · 3 agents · 1 flagged · Party');
+  expect(texts(r)).toContain('1 question · 4 agents · 1 flagged · Party');
   expect(texts(r)).toContain('Flagged');
   const rows = r.root.findAll(n => /^Thread /.test(n.props.accessibilityLabel ?? '') && typeof n.props.onPress === 'function');
   expect(rows[0].props.accessibilityLabel).toBe('Thread May the splash screen change?, asks you');
@@ -57,6 +61,19 @@ test('a thread shows the result and what its checker flagged', async () => {
   await done(r);
 });
 
+test('the coordinator has a chat of its own, with what the party told it folded away', async () => {
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, /^Party Make/);
+  await press(r, 'Chat with the coordinator');
+  expect(texts(r)).toContain('Engineer 1 finished "Load the icons after the first screen".');
+  expect(texts(r)).not.toContain('Its checker: FLAGGED');
+  await narrow(r, 'coordinator chat');
+  await press(r, 'Show the party update');
+  expect(texts(r)).toContain('Its checker: FLAGGED');
+  await done(r);
+});
+
 test('starting one: goal, a new project, and only the models that were picked are sent', async () => {
   const create = jest.spyOn(partiesApi, 'create');
   const r = await startApp();
@@ -70,7 +87,7 @@ test('starting one: goal, a new project, and only the models that were picked ar
   await press(r, 'Start');
   await settle(4);
   const sent = create.mock.calls[0][0];
-  expect(sent).toMatchObject({goal: 'Find three ways to save power', project_id: '', max_agents: 4});
+  expect(sent).toMatchObject({goal: 'Find three ways to save power', project_id: '', max_agents: 4, crew: ['pa_max']});
   expect(Object.keys(sent.models!)).toEqual(['engineer']);
   expect(sent.models!.engineer).toBeTruthy();
   // It opens its room.
@@ -114,4 +131,114 @@ test('a project page lists its parties, and what opens one from a notification',
   expect(partyOfNote('party:p_1:pt_2')).toBe('pt_2');
   expect(partyOfNote('competition:p_1:x:1')).toBeNull();
   expect([canCheck('swarm:agents'), canCheck('codex:x'), canCheck('gemini:y')]).toEqual([true, false, false]);
+});
+
+test('your agents: one described in words, changed, saved, and retired', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const add = jest.spyOn(rosterApi, 'add');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Your agents');
+  expect(texts(r)).toContain('2 agents');
+  expect(texts(r)).toContain('Level 4 verifier');   // the highest is chosen at first
+  await narrow(r, 'roster');
+  await press(r, 'New agent');
+  await type(r, 'Describe the agent', 'Fast with small fixes');
+  await press(r, 'Fill in the rest');
+  await type(r, 'Name', 'Rae Two');
+  await narrow(r, 'new agent');
+  await press(r, 'Change its look');
+  await narrow(r, 'look');
+  await press(r, 'Gem');
+  await press(r, 'Teal');
+  await press(r, 'Face');
+  await press(r, 'Visor');
+  await press(r, 'Arms');
+  await press(r, 'Wings');
+  await press(r, 'Red');
+  await narrow(r, 'look, arms');
+  await press(r, 'Save');
+  expect(add.mock.calls[0][0].look).toMatchObject({head: {shape: 'gem', color: '#1fa39b'}, face: 'visor', arms: {shape: 'wing', color: '#c4452f'}});
+  expect(add.mock.calls[0][0]).toMatchObject({name: 'Rae Two', role: 'engineer', prompt: 'You work the way you were described: Fast with small fixes', model: ''});
+  await settle(4);
+  expect(texts(r)).toContain('3 agents');
+
+  expect(texts(r)).toContain('Level 1 engineer');   // the new one is chosen
+  await ReactTestRenderer.act(async () => {
+    const floor = r.root.findAll(n => typeof n.props.onLayout === 'function' && n.props.style?.backgroundColor === '#16151b')[0];
+    floor.props.onLayout({nativeEvent: {layout: {x: 0, y: 0, width: 340, height: 500}}});
+  });
+  await press(r, 'Max, Verifier, level 4');
+  await narrow(r, 'formation');
+  await press(r, 'Edit');
+  expect(texts(r)).toContain('39 of 64 XP · 8 tasks done · 4 parties');
+  await narrow(r, 'agent');
+  await press(r, 'Retire');
+  expect(alert.mock.calls[0][0]).toBe('Retire Max?');
+  await done(r);
+});
+
+test('who comes along: the last crew is ticked, and one made on the way joins it', async () => {
+  const create = jest.spyOn(partiesApi, 'create');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Start a party');
+  await press(r, 'Ada, Researcher, level 2');
+  await press(r, 'Max, Verifier, level 4');
+  await press(r, 'New agent');
+  await type(r, 'Name', 'Rae');
+  await press(r, 'Save');
+  await type(r, 'Goal', 'Tidy up');
+  await press(r, 'Start');
+  await settle(4);
+  expect(create.mock.calls[0][0].crew).toEqual(['pa_ada', 'pa_2']);
+  await press(r, 'Agents');
+  expect(texts(r)).toContain('Lv 2 · Nothing to do yet');
+  await done(r);
+});
+
+test('tagging with @, and bringing one in', async () => {
+  const comment = jest.spyOn(partiesApi, 'comment');
+  const bring = jest.spyOn(partiesApi, 'bring');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, /^Party Make/);
+  await press(r, 'Agents');
+  await press(r, 'Ada, Researcher, level 2');
+  expect(bring).toHaveBeenCalledWith('pt_demo', 'pa_ada');
+  await settle(4);
+  expect(texts(r)).not.toContain('Tap to bring in');
+  await narrow(r, 'agents with yours');
+  await press(r, 'Thread Plan');
+  await type(r, 'Comment', 'Have a look @m');
+  await narrow(r, 'tagging');
+  await press(r, 'Tag Max');
+  await press(r, 'Post comment');
+  expect(comment).toHaveBeenCalledWith('pt_demo', 1, 'Have a look @Max');
+  await done(r);
+  const agents = [{name: 'Ada', role: 'researcher', roster_id: 'a'}, {name: 'Ada Two', role: 'verifier', roster_id: 'b'}] as any;
+  expect(mentioned('@ada', agents).map(p => p.name)).toEqual(['Ada', 'Ada Two']);
+  expect(mentioned('@Ada T', agents).map(p => p.name)).toEqual(['Ada Two']);
+  expect(mentioned('hi @', agents).length).toBe(3);
+  expect([mentioned('me@ada', agents), mentioned('hi', agents), mentioned('@Ada look', agents)]).toEqual([[], [], []]);
+});
+
+test('the formation: nobody shares a block or stands over the edge, and looks are the same on every phone', () => {
+  const agents = Array.from({length: 9}, (_, i) => ({id: `a${i}`, level: i * 3 + 1})) as any[];
+  for (const width of [340, 700, 1100]) {
+    const {tile, rows, spots} = formation(agents, width);
+    expect(new Set(spots.map(s => `${s.row}:${s.col}`)).size).toBe(9);
+    for (const s of spots) {
+      expect(s.x - tile / 2).toBeGreaterThanOrEqual(0);
+      expect(s.x + tile / 2).toBeLessThanOrEqual(width + 0.01);
+      expect(s.row).toBeLessThan(rows);
+      // The top of the tallest figure on the highest block stays on the page.
+      expect(s.y - s.lift - tile * 0.6).toBeGreaterThanOrEqual(0);
+    }
+  }
+  expect(drawnLook('pa_1')).toEqual(drawnLook('pa_1'));
+  const odd = {...drawnLook('pa_1'), head: {shape: 'teapot', color: '#ffffff'}, face: 'smirk'};
+  expect(lookFrom('pa_1', odd)).toEqual({...drawnLook('pa_1'), head: {shape: drawnLook('pa_1').head.shape, color: '#ffffff'}});
+  expect(lookFrom('pa_1', null)).toEqual(drawnLook('pa_1'));
+  expect([shade('#808080', 0.5), shade('#808080', 1.5)]).toEqual(['#404040', '#c0c0c0']);
 });

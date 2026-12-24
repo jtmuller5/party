@@ -81,7 +81,7 @@ def chat_row(app: Party, r) -> dict:
 def message_row(r) -> dict:
     row = {"id": r["id"], "chat_id": r["chat_id"], "role": r["role"], "text": r["text"],
            "pending": bool(r["pending"]), "created_at": r["created_at"],
-           "attachments": json.loads(r["attachments"] or "[]")}
+           "attachments": json.loads(r["attachments"] or "[]"), "kind": r["kind"] or ""}
     # A reply that asked (ask_mcp.py), and once answered, the answers by question.
     if r["questions"]:
         row["questions"] = json.loads(r["questions"])
@@ -457,7 +457,7 @@ class ChatRunner:
         asked: list[dict] = []
         try:
             try:
-                proc.stdin.write(msg["text"] + note)
+                proc.stdin.write(self.app.parties.typed(chat, msg) + note)
                 proc.stdin.close()
             except (BrokenPipeError, OSError):
                 pass
@@ -492,6 +492,8 @@ class ChatRunner:
         # The turn ran, however it ended: that is work done in the project (xp.py).
         with self.app.conn() as conn:
             xp.award(conn, chat["project_id"], xp.turn_xp(time.time() - began))
+            if chat["source"] == "party":
+                self.app.parties.earn(conn, chat_id, xp.turn_xp(time.time() - began))
             if peaks.get(chat_id):
                 conn.execute("UPDATE chats SET peak_bytes = ?, mem_cap = ? WHERE id = ?",
                              (peaks[chat_id], cap or "", chat_id))

@@ -2,11 +2,13 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
 import {Bot, Code, Crown, LucideIcon, Search, ShieldCheck, TestTubeDiagonal, User} from 'lucide-react-native';
 
-import {AuthorRole, CheckState, checkText, ModelKey, MODEL_KEYS, canCheck, Party, PartyModels} from '../api/parties';
+import {AuthorRole, CheckState, checkText, ModelKey, MODEL_KEYS, canCheck, Party, PartyAgent, PartyModels} from '../api/parties';
 import {errorText} from '../api/client';
 import {Heading, Note, Select} from '../loops/loop/form';
 import {modelOptions, useModels} from '../loops/loop/store';
 import {Theme, useTheme} from '../theme';
+import {Portrait} from './Figure';
+import {Look, lookFrom} from './look';
 
 /** Shared by the party screens: polling, who is who, and the models of the pools. */
 
@@ -60,9 +62,13 @@ export function roleColor(t: Theme, role: AuthorRole): string {
   return t.accent;
 }
 
-/** Who wrote it: their role's icon on a round tile. */
-export function RoleFace({role, size = 32}: {role: AuthorRole; size?: number}) {
+/** The look of a party's agent that is one of yours; undefined for the others. */
+export const lookOf = (a?: Pick<PartyAgent, 'roster_id' | 'look'>) => (a?.roster_id ? lookFrom(a.roster_id, a.look) : undefined);
+
+/** Who wrote it: their role's icon on a round tile, or the face of one of your own agents. */
+export function RoleFace({role, look, size = 32}: {role: AuthorRole; look?: Look; size?: number}) {
   const t = useTheme();
+  if (look) return <Portrait look={look} size={size} />;
   const Icon = ICONS[role] ?? Bot;
   return (
     <View style={{width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: t.surfaceHigh}}>

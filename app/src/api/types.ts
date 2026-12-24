@@ -155,6 +155,8 @@ export type Message = {
   role: 'user' | 'assistant';
   text: string;
   created_at: number;
+  /** 'party': written by a party to one of its agents, not typed by the user. */
+  kind?: string;
   /** A user message still queued or being answered. */
   pending?: boolean;
   /** What was sent with it. Older servers omit it. */

@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -191,17 +192,60 @@ def test_a_question_for_the_user(room, project):
     assert room.get()["party"]["questions"] == 0
 
 
-def test_the_users_words_reach_the_agent_and_the_coordinator(room):
+def test_only_the_agent_whose_thread_it_is_answers_the_user(room):
     room.call("create_agent", role="researcher", title="A", task="a")
     room.say("coordinator")
     room.until("Researcher 1", "working")
     room.c.post(f"/parties/{room.id}/threads/1/comments", json={"body": "Look in the attic"})
     assert "The user commented" in room.heard("Researcher 1", "attic")
-    room.heard("Coordinator", "attic")
-    room.say("coordinator")
     room.c.post(f"/parties/{room.id}/threads", json={"body": "Hello @researcher 1, faster"})
     room.heard("Researcher 1", "faster")
-    room.heard("Coordinator", "faster")
+    # The coordinator is not woken for either, and has both with whatever wakes it next.
+    chat = room.get()["party"]["coordinator_chat"]
+    n = len(room.db("SELECT id FROM messages WHERE chat_id = ? AND role = 'user'", chat))
+    time.sleep(0.5)
+    assert len(room.db("SELECT id FROM messages WHERE chat_id = ? AND role = 'user'", chat)) == n
+    room.c.post(f"/parties/{room.id}/threads", json={"body": "And you?"})
+    told = room.heard("Coordinator", "And you?")
+    assert "attic" in told and "faster" in told and "Researcher 1 answers this, not you" in told
+    # Naming the coordinator in an agent's thread asks the coordinator alone.
+    room.say("coordinator")
+    room.c.post(f"/parties/{room.id}/threads/1/comments", json={"body": "@Coordinator is this needed"})
+    room.heard("Coordinator", "is this needed")
+    assert not room.db("SELECT id FROM messages WHERE chat_id = ? AND text LIKE '%is this needed%'", room.agent("Researcher 1")["chat_id"])
+
+
+def test_a_comment_on_a_finished_party_is_answered_by_the_agent(room):
+    room.call("create_agent", role="researcher", title="A", task="a")
+    room.until("Researcher 1", "working")
+    room.call("stop_agent", agent="Researcher 1")
+    room.call("finish", summary="It works.")
+    room.say("coordinator")
+    wait_for(lambda: not room.get()["party"]["coordinator_busy"])
+    room.c.post(f"/parties/{room.id}/threads/1/comments", json={"body": "why the attic"})
+    room.heard("Researcher 1", "why the attic")
+    p = room.get()["party"]
+    assert p["status"] == "running" and not p["coordinator_busy"]
+
+
+def test_talking_to_the_coordinator_in_its_chat(room):
+    chat = room.get()["party"]["coordinator_chat"]
+    room.call("finish", summary="It works.")
+    room.say("coordinator")
+    wait_for(lambda: not room.get()["party"]["coordinator_busy"])
+    assert "over" in room.call("forum_list", code=409)
+    assert room.c.post(f"/chats/{chat}/messages", json={"text": "How sure are you?"}).status_code == 202
+    wait_for(lambda: [r for r in room.env.runs() if r["event"] == "start" and "writes to you directly" in r.get("prompt", "")])
+    # Talking alone leaves a finished party finished; handing out work starts it again.
+    assert room.get()["party"]["status"] == "done"
+    room.call("forum_list")
+    room.call("create_agent", role="researcher", title="A", task="a")
+    assert room.get()["party"]["status"] == "running"
+    room.say("coordinator", "Quite sure.")
+    room.until("Researcher 1", "working")
+    msgs = wait_for(lambda: (ms := room.c.get(f"/chats/{chat}").json()["messages"])[-1]["text"] == "Quite sure." and ms)
+    assert [m["kind"] for m in msgs if m["role"] == "user"] == ["party", ""]
+    assert [m["text"] for m in msgs][-2:] == ["How sure are you?", "Quite sure."]
 
 
 def test_comments_are_one_layer_deep(room):

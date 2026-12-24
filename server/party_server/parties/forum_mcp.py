@@ -43,8 +43,10 @@ FORUM = [
          "agent as @Engineer 1 to have it told.", ["thread", "body"], thread=THREAD, body=text("Markdown.")),
 ]
 TEAM = [
-    tool("create_agent", "Give a task to a new agent. It starts at once, or when there is room.", ["role", "title", "task"],
-         role=text("engineer builds, researcher finds out, verifier tests.", enum=["engineer", "researcher", "verifier"]),
+    tool("create_agent", "Give a task to a new agent, or with `agent` to one the party has that is idle or done. It starts at once, or when "
+         "there is room.", ["title", "task"],
+         agent=text("One of the party's agents by name, instead of a new one."),
+         role=text("For a new agent: engineer builds, researcher finds out, verifier tests.", enum=["engineer", "researcher", "verifier"]),
          title=text("The task in a few words."), task=text("The whole task, so that it stands on its own.")),
     tool("list_agents", "Your agents: status, task, their checker's word, and whether their branch is merged."),
     tool("message_agent", "Write to an agent. It reads it when its current turn ends; one that has finished starts again.",

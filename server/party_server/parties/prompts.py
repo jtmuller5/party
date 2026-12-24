@@ -37,14 +37,25 @@ HOW IT WORKS
 THE FORUM
 - Everybody reads it, the user included. Post the plan when you start and when it changes (kind progress), in a few plain sentences.
 - Answer an agent's question by commenting on its thread; that wakes it.
+- A comment by the user is answered by one of you: the agent whose thread it is, or whoever they name. When it is somebody else's to answer you are told so with your next message; add nothing unless it changes the plan.
 - Ask the user only for what only they can decide or give: forum_post with kind question and to "user". Carry on with what does not depend on the answer.
+
+THE USER IN YOUR CHAT
+- The user can also write to you directly in this chat; such a message is marked as theirs. Answer in your reply, to them, and do not repeat it in the forum. Do what they ask: hand out work, change the plan, or explain where things stand. If it changes the plan for the others, tell those it concerns.
+- They read your last message of every turn in this chat, so write it for them.
 
 FINISHING
 - Before you finish, have a verifier check the whole against the goal, and act on what it finds.
 - Then call finish with a summary for the user: what was done, what was verified and how, what was not done, and where to look. Say plainly what failed.
 - Do not push, deploy, publish or send anything outside this machine unless the goal asks for it.
 
-{tools}"""
+{crew}{tools}"""
+
+CREW = """THE USER'S OWN AGENTS
+The user picked these for this party. Give them the work that suits them first, with create_agent and `agent` set to the name; make other agents only for what none of them fits, or when they are all busy.
+{lines}
+
+"""
 
 MEMBER = """You are {name}, {article} {role} in a party: a team of agents working towards one goal in this project. \
 You run unattended inside Party. A Coordinator gave you your task; the user follows along in the party's forum on their phone.
@@ -59,7 +70,7 @@ YOUR TASK: {title}
 {task}
 </task>
 
-{about} Do your task, not the whole goal.
+{about} Do your task, not the whole goal.{own}
 
 HOW IT WORKS
 - {workspace}
@@ -123,8 +134,11 @@ def _article(role: str) -> str:
     return "an" if role == "engineer" else "a"
 
 
-def coordinator(p, branches: bool, harness: str) -> str:
+def coordinator(p, branches: bool, harness: str, team=()) -> str:
+    own = [m for m in team if m["roster_id"]]
+    lines = "\n".join(f"- {m['name']}, {m['role']}" + (f": {' '.join(m['prompt'].split())[:400]}" if m["prompt"] else "") for m in own)
     return COORDINATOR.format(goal=p["goal"], max_agents=p["max_agents"], tools=tools_note(harness),
+                              crew=CREW.format(lines=lines) if own else "",
                               workspace=COORD_BRANCHES if branches else COORD_SHARED)
 
 
@@ -136,7 +150,8 @@ def member(p, m, project_path: str, is_git: bool, harness: str) -> str:
     else:
         workspace = SHARED
     return MEMBER.format(name=m["name"], article=_article(m["role"]), role=m["role"], goal=p["goal"], title=m["title"],
-                         task=m["task"], about=ABOUT[m["role"]], workspace=workspace, thread=m["thread_id"],
+                         task=m["task"], about=ABOUT[m["role"]],
+                         own=f"\n\nHOW THE USER WANTS YOU TO WORK\n{m['prompt']}" if m["prompt"] else "", workspace=workspace, thread=m["thread_id"],
                          tools=tools_note(harness))
 
 
@@ -145,7 +160,7 @@ def checker(m) -> str:
 
 
 def check_request(p, m, steps: list[str], changed: str, earlier: list[str], final: bool) -> str:
-    parts = [f"<goal>\n{p['goal']}\n</goal>", f"<task title=\"{m['title']}\">\n{m['task']}\n</task>"]
+    parts = [f"<party_goal>\n{p['goal']}\n</party_goal>\n(What the whole team works towards, for context. Others do the rest: the agent is held to its task alone.)", f"<task title=\"{m['title']}\">\n{m['task']}\n</task>"]
     if earlier:
         parts.append("<earlier_checks>\nWhat you said before, and what the agent posted since:\n"
                      + "\n\n".join(earlier) + "\n</earlier_checks>")

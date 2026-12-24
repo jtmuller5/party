@@ -3,6 +3,7 @@
  * researchers and verifiers, each with a checker, all talking in one forum. A forum thread
  * has comments one layer deep.
  */
+import type {Look} from '../parties/look';
 import {call} from './client';
 
 export type PartyStatus = 'running' | 'stalled' | 'done' | 'stopped';
@@ -56,7 +57,8 @@ export type PartyAgent = {
   name: string;
   title: string;
   task: string;
-  status: 'queued' | 'starting' | 'working' | 'checking' | 'waiting' | 'done' | 'failed' | 'stopped';
+  /** Idle: one of yours, with no task yet. */
+  status: 'idle' | 'queued' | 'starting' | 'working' | 'checking' | 'waiting' | 'done' | 'failed' | 'stopped';
   chat_id: string | null;
   checker_chat: string | null;
   thread_id: number | null;
@@ -67,6 +69,10 @@ export type PartyAgent = {
   updated_at: number;
   merged: boolean;
   busy: boolean;
+  /** Set for one of your own agents (api/roster.ts); empty and 0 for the coordinator's. */
+  roster_id?: string;
+  look?: Look | null;
+  level?: number;
 };
 
 export type PartyThread = {
@@ -108,13 +114,15 @@ export type PartyInput = {
   title?: string;
   models?: Partial<PartyModels>;
   max_agents?: number;
+  /** Your own agents that come along, by roster id. */
+  crew?: string[];
 };
 
 const e = encodeURIComponent;
 
 export const partiesApi = {
   list: (projectId = '') => call<Party[]>('GET', `/parties${projectId ? `?project_id=${e(projectId)}` : ''}`),
-  defaults: () => call<{models: PartyModels; max_agents: number}>('GET', '/parties/defaults'),
+  defaults: () => call<{models: PartyModels; max_agents: number; crew?: string[]}>('GET', '/parties/defaults'),
   create: (p: PartyInput) => call<Party>('POST', '/parties', p),
   get: (id: string) => call<PartyDetail>('GET', `/parties/${e(id)}`),
   change: (id: string, c: {title?: string; models?: Partial<PartyModels>; max_agents?: number}) => call<Party>('PATCH', `/parties/${e(id)}`, c),
@@ -122,6 +130,8 @@ export const partiesApi = {
   resume: (id: string) => call<Party>('POST', `/parties/${e(id)}/resume`, {}),
   remove: (id: string) => call<{kept: string[]}>('DELETE', `/parties/${e(id)}`),
   stopAgent: (id: string, agent: string) => call<unknown>('POST', `/parties/${e(id)}/agents/${e(agent)}/stop`),
+  /** One of your own agents joins a party that is under way. */
+  bring: (id: string, agent: string) => call<unknown>('POST', `/parties/${e(id)}/crew`, {agent}),
   thread: (id: string, thread: number) => call<ThreadDetail>('GET', `/parties/${e(id)}/threads/${thread}`),
   post: (id: string, title: string, body: string) => call<ThreadDetail>('POST', `/parties/${e(id)}/threads`, {title, body}),
   comment: (id: string, thread: number, body: string) => call<ThreadDetail>('POST', `/parties/${e(id)}/threads/${thread}/comments`, {body}),
@@ -147,6 +157,7 @@ export function partyLine(p: Party): string {
 }
 
 const AGENT_STATUS: Record<PartyAgent['status'], string> = {
+  idle: 'Nothing to do yet',
   queued: 'Queued',
   starting: 'Starting',
   working: 'Working',

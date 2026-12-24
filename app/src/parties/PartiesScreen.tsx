@@ -1,9 +1,9 @@
 import React, {useState} from 'react';
 import {RefreshControl, ScrollView, Text, View} from 'react-native';
-import {PartyPopper} from 'lucide-react-native';
+import {PartyPopper, Users} from 'lucide-react-native';
 
 import {Party, waitsForYou} from '../api/parties';
-import {ErrorNote, Header, Loading} from '../components/ui';
+import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {usePartyData} from '../store';
@@ -14,6 +14,7 @@ import {useParties} from './PartiesSection';
 import {PartyRow} from './PartyRow';
 import PartyRoomScreen from './PartyRoomScreen';
 import {Fab} from './pieces';
+import RosterScreen from './RosterScreen';
 
 /** What the header says of them: how many run, how many wait for you. */
 export function partiesLine(parties: Party[] | null): string | undefined {
@@ -22,13 +23,19 @@ export function partiesLine(parties: Party[] | null): string | undefined {
   return [`${parties.filter(p => p.status === 'running').length} running`, waiting ? `${waiting} waiting for you` : null].filter(Boolean).join(' · ');
 }
 
+/** The header's way to the agents you made. */
+export function YourAgents() {
+  const nav = useNav();
+  return <IconAction icon={Users} label="Your agents" onPress={() => nav.push('roster', () => <RosterScreen />)} />;
+}
+
 /** The parties as a page with its own header (the wide layout's list). */
 export default function PartiesScreen({data, onOpen}: {data: PartiesData; onOpen?: (p: Party) => void}) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
-      <Header title="Parties" subtitle={partiesLine(data.parties)} />
+      <Header title="Parties" subtitle={partiesLine(data.parties)} actions={<YourAgents />} />
       <Parties data={data} onOpen={onOpen} bottom={insets.bottom} />
     </View>
   );

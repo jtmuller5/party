@@ -213,8 +213,9 @@ engineers share the folder and work one at a time.
 | Call | Does |
 |---|---|
 | `GET /parties?project_id=` | Every party, or one project's |
-| `GET /parties/defaults` | `{models, max_agents}`: the last party's models, to start a form with |
-| `POST /parties` | `{goal, project_id, title?, models?, max_agents?}`. An empty `project_id` makes a new project |
+| `GET /parties/defaults` | `{models, max_agents, crew}`: the last party's models and crew, to start a form with |
+| `POST /parties` | `{goal, project_id, title?, models?, max_agents?, crew?}`. An empty `project_id` makes a new project. `crew` lists agents of your own (below) |
+| `POST /parties/{id}/crew` | `{agent}`: one of your own agents joins. 409 when it is in already |
 | `GET /parties/{id}` | `{party, agents, threads}` |
 | `PATCH /parties/{id}` | `{title?, models?, max_agents?}` |
 | `POST /parties/{id}/stop` | Stops every agent |
@@ -233,14 +234,40 @@ engineers share the folder and work one at a time.
 - **`max_agents`** is how many work at once, 1 to 12 (default 4). The rest are queued.
 - **Party `status`**: `running`, `stalled` (it stopped making progress; `note` says why), `done`
   (`summary` has the result) or `stopped`. `questions` counts those waiting for you.
-- **Agent `status`**: `queued`, `starting`, `working`, `checking`, `waiting`, `done`, `failed` or
+- **Agent `status`**: `idle` (one of your own, with no task yet), `queued`, `starting`, `working`, `checking`, `waiting`, `done`, `failed` or
   `stopped`. `check_state` is the checker's last word: `ok`, `flag`, `unclear`, or empty before
   the first check.
 - **Checks** run when an agent reports, and every 10 minutes during a long turn. A flag goes back
   to the agent up to twice; after that the coordinator decides.
 - Writing in the forum of a `done` or `stalled` party starts it again. A `stopped` one waits for
   resume.
+- **Who answers you.** A comment goes to the agent whose thread it is, or that waits for the
+  answer; `@Name` sends it to that agent as well. Only without either does the coordinator answer.
+  It still learns of the rest, with its next turn.
+- **Talking to the coordinator**: send a message to `coordinator_chat` like to any chat. In a
+  party's chats, what Party itself told the agent has `kind: "party"`; what you typed has none.
 - A notification about a party has the `loop_id` `party:<project>:<party>`.
+
+### The roster
+
+Your own agents, kept between parties: each has a name, a role, a prompt and perhaps a model. In
+a party an agent of yours carries its `roster_id`, `look` and `level`. The coordinator gives it
+work, and tagging it in the forum while it is `idle` makes your words its task.
+
+| Call | Does |
+|---|---|
+| `GET /roster` | Your agents, the highest level first |
+| `POST /roster/draft` | `{text}` → `{name, role, prompt}`: an agent from a description of it, written by a model. Saves nothing. Needs the gateway |
+| `POST /roster` | `{name, role, prompt?, model?, look?}` |
+| `PATCH /roster/{id}` | Any of the same. A new prompt holds from the agent's next turn, in every party |
+| `DELETE /roster/{id}` | Retires it. It stays in the parties it is in |
+
+- **`model`**: `""` follows the party's model for its role.
+- **`look`**: `{body, arms, head, face}`, where the first three are `{shape, color}`. `null` until
+  it is dressed: the app then draws one from its id. The app says which shapes there are
+  (`app/src/parties/look.ts`).
+- **Levels** follow the same curve as a project's. A turn earns what it earns a project, and a
+  task that passes its last check 3 XP more and one in `tasks`.
 
 ## Competitions
 

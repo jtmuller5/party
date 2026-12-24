@@ -70,13 +70,21 @@ def forum_comment(eng: Engine, tx, p, me, args) -> str:
 # --- the team -----------------------------------------------------------------------------
 
 def create_agent(eng: Engine, tx, p, me, args) -> str:
-    role, title, task = _str(args, "role").lower(), _str(args, "title"), _str(args, "task")
+    title, task = _str(args, "title"), _str(args, "task")
+    if _str(args, "agent", False):
+        m = _agent(tx.conn, p, args)
+        if m["status"] in store.ACTIVE or m["status"] == "waiting":
+            raise Refused(f"{m['name']} is busy with \"{m['title']}\" ({m['status']}): message_agent reaches it, or give this to another")
+        thread = store.post(tx.conn, p["id"], COORDINATOR, "coordinator", "task", title, task, to=m["name"])
+        eng.assign(tx, m, title, task, thread)
+        return f"{m['name']} has the task (thread {thread}). It starts now, or as soon as there is room. You are woken when it is done."
+    role = _str(args, "role").lower()
     if role not in store.ROLES:
         raise Refused(f"role: one of {', '.join(store.ROLES)}")
     team = store.members(tx.conn, p["id"])
     if len(team) >= AGENTS_MAX:
         raise Refused(f"this party already had {AGENTS_MAX} agents, the most it may have: use message_agent on one of them, or finish")
-    name = f"{role.capitalize()} {sum(m['role'] == role for m in team) + 1}"
+    name = f"{role.capitalize()} {sum(m['role'] == role and not m['roster_id'] for m in team) + 1}"
     now, member_id = time.time(), store.new_id("pm_")
     thread = store.post(tx.conn, p["id"], COORDINATOR, "coordinator", "task", title, task, to=name)
     tx.conn.execute("INSERT INTO party_members (id, party_id, role, name, title, task, agent_key, thread_id, seen_post, created_at, updated_at)"
@@ -90,12 +98,16 @@ def list_agents(eng: Engine, tx, p, me, args) -> str:
     def line(m) -> str:
         check = {"ok": "checker: OK", "flag": f"checker FLAGGED: {m['check_note']}", "unclear": "not checked"}.get(m["check_state"], "")
         branch = ("merged" if m["merged_at"] else "not merged") if m["branch"] else ""
+        if m["status"] == "idle":
+            return f"{m['name']}: idle, a {m['role']} the user picked, no task yet"
         return f"{m['name']}: {m['status']}, \"{m['title']}\" (thread {m['thread_id']})" + "".join(f"; {x}" for x in (check, branch) if x)
     return "\n".join(line(m) for m in store.members(tx.conn, p["id"])) or "You have no agents yet."
 
 
 def message_agent(eng: Engine, tx, p, me, args) -> str:
     m = _agent(tx.conn, p, args)
+    if m["status"] == "idle":
+        raise Refused(f"{m['name']} has no task yet: give it one with create_agent and agent \"{m['name']}\"")
     if m["chat_id"] and m["workdir"] and not os.path.isdir(m["workdir"]):
         raise Refused(f"{m['name']}'s worktree was removed after its branch was merged: create a new engineer")
     tx.conn.execute("UPDATE party_members SET rounds = 0 WHERE id = ?", (m["id"],))
@@ -169,7 +181,14 @@ def run(eng: Engine, key: str, name: str, args: dict) -> str:
             p = store.get_party(conn, me["party_id"])
     if not p:
         raise KeyError(key)
-    if p["status"] not in ("running", "stalled"):
+    # A finished party's coordinator can still be spoken to in its chat, and act on it.
+    asked = False
+    if not me and p["status"] == "done":
+        with eng.app.conn() as conn:
+            asked = eng.spoken_to(conn, p["coordinator_chat"])
+    if p["status"] == "stopped":
+        raise Refused("the user stopped this party. Only they start it again, with Resume in its settings: end your turn")
+    if p["status"] == "done" and not asked:
         raise Refused("this party is over: end your turn")
     if not me and name == "merge_agent":
         with eng.merging:
@@ -178,4 +197,7 @@ def run(eng: Engine, key: str, name: str, args: dict) -> str:
     if not tool:
         raise Refused(f"no such tool: {name}")
     with eng._tx() as tx:
-        return tool(eng, tx, store.get_party(tx.conn, p["id"]), me, args)
+        said = tool(eng, tx, store.get_party(tx.conn, p["id"]), me, args)
+        if not me and name in ("create_agent", "message_agent"):
+            eng.go_on(tx, p["id"])
+        return said

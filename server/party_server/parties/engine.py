@@ -24,12 +24,12 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, Sequence
 
 from fastapi import HTTPException
 
 from .. import models as party_models
-from . import prompts, store, workspace
+from . import prompts, roster, store, workspace
 from .store import COORDINATOR, USER
 
 if TYPE_CHECKING:
@@ -109,11 +109,11 @@ class Engine:
                         (chat_id, project_id, title, model, workdir, now, now))
         return chat_id
 
-    def _say(self, tx, chat_id: str, text: str, kind: str = "") -> None:
+    def _say(self, tx, chat_id: str, text: str, kind: str = store.FROM_PARTY) -> None:
         now = time.time()
         turn = tx.conn.execute("SELECT COUNT(*) FROM messages WHERE chat_id = ? AND role = 'user'", (chat_id,)).fetchone()[0] + 1
         tx.conn.execute("INSERT INTO messages (chat_id, role, text, pending, turn, created_at, kind)"
-                        " VALUES (?, 'user', ?, 1, ?, ?, ?)", (chat_id, text, turn, now, kind or None))
+                        " VALUES (?, 'user', ?, 1, ?, ?, ?)", (chat_id, text, turn, now, kind))
         tx.conn.execute("UPDATE chats SET updated_at = ? WHERE id = ?", (now, chat_id))
         tx.kicks.append(chat_id)
 
@@ -140,6 +140,31 @@ class Engine:
         out.update({k: v for k, v in saved.items() if k in out and party_models.known(conn, v)})
         return out
 
+    @staticmethod
+    def last_crew(conn) -> list[str]:
+        """Who of the roster came along last time, and is still on it."""
+        r = conn.execute("SELECT value FROM settings WHERE key = 'party_crew'").fetchone()
+        now = {a["id"] for a in roster.active(conn)}
+        return [i for i in (json.loads(r["value"]) if r else []) if i in now]
+
+    def bring(self, party_id: str, roster_id: str) -> None:
+        """One more of the user's agents, in a party that is going."""
+        with self._tx() as tx:
+            r = roster.picked(tx.conn, [roster_id])[0]
+            roster.join(tx.conn, party_id, r)
+            self._event(tx, party_id, f"The user brought {r['name']} ({r['role']}) into the party.", quiet=True)
+
+    def earn(self, conn, chat_id: str, amount: int) -> None:
+        roster.earn(conn, chat_id, amount)
+
+    def assign(self, tx, m, title: str, task: str, thread: int) -> None:
+        """A task for an agent that has none, or is done with its last."""
+        if m["branch"]:
+            task += ("\n\n(You worked in this party before. The project may have moved on: first merge its current branch into yours.)")
+        store.update(tx.conn, "party_members", m["id"], title=store.one_line(title), task=task, thread_id=thread, status="queued",
+                     rounds=0, check_state="", check_note="", report="", merged_at=None)
+        tx.fill.add(m["party_id"])
+
     def check_models(self, conn, given: dict) -> dict:
         out = {}
         for k, v in (given or {}).items():
@@ -154,7 +179,7 @@ class Engine:
             out[k] = v
         return out
 
-    def create(self, project_id: str, goal: str, title: str, models: dict, max_agents: int) -> str:
+    def create(self, project_id: str, goal: str, title: str, models: dict, max_agents: int, crew: Sequence[str] = ()) -> str:
         party_id, now = store.new_id("pt_"), time.time()
         with self._tx() as tx:
             chosen = self.defaults(tx.conn) | self.check_models(tx.conn, models)
@@ -165,6 +190,10 @@ class Engine:
             tx.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_models', ?)", (json.dumps(chosen),))
             chat = self._new_chat(tx, project_id, f"{COORDINATOR} · {store.one_line(title or goal, 60)}", chosen["coordinator"], None)
             store.update(tx.conn, "parties", party_id, coordinator_chat=chat)
+            picked = roster.picked(tx.conn, crew)
+            for r in picked:
+                roster.join(tx.conn, party_id, r)
+            tx.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_crew', ?)", (json.dumps([r["id"] for r in picked]),))
             self._say(tx, chat, "The party starts now. Look around, plan, post the plan in the forum and hand out the first tasks.")
         return party_id
 
@@ -205,9 +234,35 @@ class Engine:
         """What the user writes gets an answer: a party that finished or got stuck goes on.
         One they stopped stays stopped until they start it again."""
         if store.get_party(tx.conn, party_id)["status"] in ("done", "stalled"):
-            self._resume(tx, party_id)
+            events = tx.conn.execute("SELECT quiet FROM party_events WHERE party_id = ?", (party_id,)).fetchall()
+            # Another agent is answering: the coordinator hears of it when that agent is done.
+            self._resume(tx, party_id, quiet=bool(events) and all(e["quiet"] for e in events))
 
-    def _resume(self, tx, party_id: str, words: str = "") -> None:
+    @staticmethod
+    def spoken_to(conn, chat_id: str) -> bool:
+        """Is this chat answering, or about to answer, something the user typed in it?"""
+        return conn.execute("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND pending = 1 AND kind IS NULL",
+                            (chat_id,)).fetchone() is not None
+
+    def go_on(self, tx, party_id: str) -> None:
+        """The coordinator put an agent to work: a party that had ended or stalled runs again."""
+        p = store.get_party(tx.conn, party_id)
+        if p["status"] in ("done", "stalled"):
+            store.update(tx.conn, "parties", party_id, status="running", note="", ended_at=None, nudges=0,
+                         turn_limit=max(p["turn_limit"], p["turns"] + 100))
+            tx.fill.add(party_id)
+
+    def typed(self, chat, msg) -> str:
+        """A message as its agent gets it: the user's own, in a coordinator's chat, marked as theirs."""
+        if chat["source"] != "party" or msg["kind"]:
+            return msg["text"]
+        with self.app.conn() as conn:
+            p, m, _ = self._whose(conn, chat["id"])
+        if not p or m:
+            return msg["text"]
+        return f"[The user writes to you directly, in this chat. Answer here, in your reply.]\n\n{msg['text']}"
+
+    def _resume(self, tx, party_id: str, words: str = "", quiet: bool = False) -> None:
         p = store.get_party(tx.conn, party_id)
         limit = p["turn_limit"] if p["turns"] < p["turn_limit"] else p["turns"] + 100
         store.update(tx.conn, "parties", party_id, status="running", note="", ended_at=None, nudges=0, turn_limit=limit)
@@ -216,7 +271,7 @@ class Engine:
                 "stalled": "The user asks you to carry on."}.get(p["status"], "The party was stopped and the user started it again.")
         if stopped and p["status"] == "stopped":
             text += f" Stopped agents: {', '.join(stopped)}. message_agent starts one again where it was."
-        self._event(tx, party_id, text + (f"\nThey say: {words}" if words else ""))
+        self._event(tx, party_id, text + (f"\nThey say: {words}" if words else ""), quiet)
         tx.fill.add(party_id)
 
     def delete(self, party_id: str) -> list[str]:
@@ -253,7 +308,7 @@ class Engine:
                 tx.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_models', ?)", (json.dumps(chosen),))
                 chats = [(p["coordinator_chat"], "coordinator")]
                 for m in store.members(tx.conn, party_id):
-                    chats += [(m["chat_id"], m["role"]), (m["checker_chat"], "checker")]
+                    chats += [(m["chat_id"], "" if m["own_model"] else m["role"]), (m["checker_chat"], "checker")]
                 for chat_id, role in chats:
                     c = tx.conn.execute("SELECT model FROM chats WHERE id = ?", (chat_id,)).fetchone()
                     if c and role in models and party_models.harness(c["model"]) == party_models.harness(chosen[role]):
@@ -307,17 +362,22 @@ class Engine:
             if not m:
                 return
             chat = m["chat_id"] or self._new_chat(tx, p["project_id"], f"{m['name']} · {m['title']}",
-                                                  json.loads(store.get_party(tx.conn, p["id"])["models"])[m["role"]], workdir)
+                                                  m["own_model"] or json.loads(store.get_party(tx.conn, p["id"])["models"])[m["role"]], workdir)
             store.update(tx.conn, "party_members", member_id, chat_id=chat, workdir=workdir, branch=branch, base=base)
             if m["status"] == "starting":   # not stopped meanwhile
                 store.update(tx.conn, "party_members", member_id, status="working", checked_at=time.time())
                 self._say(tx, chat, f"Your task: {m['title']}\n\n{m['task']}")
 
-    def _tell(self, tx, m, text: str, interrupt: bool = False) -> None:
+    def _tell(self, tx, m, text: str, interrupt: bool = False, author: str = COORDINATOR) -> None:
         """Put words before an agent; it starts again if it had finished. In a party the user
         stopped nobody starts: the coordinator has the words, for when it goes on."""
         if store.get_party(tx.conn, m["party_id"])["status"] == "stopped":
             return
+        if m["status"] == "idle":
+            # One of the user's agents, spoken to before it had anything to do: that is its task.
+            title = store.one_line(text.split("\n\n", 1)[-1], 80)
+            return self.assign(tx, m, title, text, store.post(tx.conn, m["party_id"], author, "user" if author == USER else "coordinator",
+                                                              "task", title, text, to=m["name"]))
         if m["status"] in ("queued", "starting") or not m["chat_id"]:
             # Its task is all it will be told first, so it goes there.
             tx.conn.execute("UPDATE party_members SET task = task || ? WHERE id = ?", (f"\n\n{text}", m["id"]))
@@ -349,15 +409,17 @@ class Engine:
 
     # --- the coordinator ----------------------------------------------------------------
 
-    def _event(self, tx, party_id: str, text: str) -> None:
-        tx.conn.execute("INSERT INTO party_events (party_id, text, created_at) VALUES (?, ?, ?)", (party_id, text, time.time()))
+    def _event(self, tx, party_id: str, text: str, quiet: bool = False) -> None:
+        """Something the coordinator is to know. A `quiet` one goes along with whatever wakes it next."""
+        tx.conn.execute("INSERT INTO party_events (party_id, text, created_at, quiet) VALUES (?, ?, ?, ?)",
+                        (party_id, text, time.time(), int(quiet)))
         self._wake(tx, party_id)
 
     def _wake(self, tx, party_id: str) -> bool:
         """Give the coordinator what happened, all of it in one turn, if it is not in one now."""
         p = store.get_party(tx.conn, party_id)
-        events = tx.conn.execute("SELECT id, text FROM party_events WHERE party_id = ? ORDER BY id", (party_id,)).fetchall()
-        if not events or p["status"] != "running" or self._queued(tx.conn, p["coordinator_chat"]):
+        events = tx.conn.execute("SELECT id, text, quiet FROM party_events WHERE party_id = ? ORDER BY id", (party_id,)).fetchall()
+        if all(e["quiet"] for e in events) or p["status"] != "running" or self._queued(tx.conn, p["coordinator_chat"]):
             return False
         tx.conn.execute("DELETE FROM party_events WHERE party_id = ? AND id <= ?", (party_id, events[-1]["id"]))
         store.update(tx.conn, "parties", party_id, nudges=0)
@@ -398,7 +460,7 @@ class Engine:
         p = conn.execute("SELECT * FROM parties WHERE coordinator_chat = ?", (chat_id,)).fetchone()
         if p:
             return p, None, False
-        m = conn.execute("SELECT * FROM party_members WHERE chat_id = ? OR checker_chat = ?", (chat_id, chat_id)).fetchone()
+        m = conn.execute(f"{store.MEMBERS} WHERE m.chat_id = ? OR m.checker_chat = ?", (chat_id, chat_id)).fetchone()
         return (store.get_party(conn, m["party_id"]), m, m["checker_chat"] == chat_id) if m else (None, None, False)
 
     def after_turn(self, chat_id: str, msg, reply: Optional[str], error: str) -> None:
@@ -520,6 +582,8 @@ class Engine:
             m = store.get_member(tx.conn, m["id"])
             return self._tell(tx, m, f"Your checker flagged your work:\n\n{said}\n\nFix it if it is right. If it is wrong, say why "
                                      "with evidence. Then end your turn with your full report again.")
+        if state == "ok" and m["roster_id"]:
+            roster.task_done(tx.conn, m["roster_id"])
         self._done(tx, m, {"ok": f"OK. {line}", "flag": f"STILL FLAGGED after {m['rounds']} tries: {said}",
                            "unclear": f"NOT CHECKED. {line}"}[state])
 
@@ -568,7 +632,10 @@ class Engine:
             told.add(who["name"])
         elif to == "user":
             self._notify(tx, p, f"{author} asks", store.one_line(title))
-        elif to == COORDINATOR or role == "user":
+        elif role == "user":
+            self._hear(tx, p, self._named(tx, p, body) or [COORDINATOR], words, thread)
+            return thread
+        elif to == COORDINATOR:
             self._event(tx, p["id"], words)
             told.add(COORDINATOR)
         self._mentions(tx, p, body, words, told)
@@ -580,23 +647,25 @@ class Engine:
             raise Refused(f"there is no thread {thread_id} (comments go on threads, not on other comments)")
         if not (body or "").strip():
             raise Refused("body: it is empty")
+        waiting = any(q["id"] == t["id"] for q in store.open_questions(tx.conn, p["id"], to_user=True))
         pid = store.post(tx.conn, p["id"], author, role, "comment", body=body, thread=t["id"])
         told = {author}
         answers = t["kind"] == "question" and t["author"] != author
+        if role == "user":
+            words = (f"The user {'answered your question' if answers else 'commented'} in thread {t['id']}, "
+                     f"\"{t['title']}\":\n\n{body}")
+            self._hear(tx, p, self._for_whom(tx, p, t, body, waiting), words, t["id"])
+            return pid
         words = (f"{self._called(author)} {'answered your question' if answers else 'commented'} in thread {t['id']}, "
                  f"\"{t['title']}\":\n\n{body}")
-        # Whose thread it is: a question's asker, or, for the user's own words, the agent whose task it is.
         owner = t["author"] if answers else ""
-        if role == "user" and t["kind"] == "task":
-            owner = next((m["name"] for m in store.members(tx.conn, p["id"]) if m["thread_id"] == t["id"]), "")
         if owner and owner != COORDINATOR:
             m = store.member_named(tx.conn, p["id"], owner)
-            if m and (m["status"] != "stopped" or role == "user"):
+            if m and m["status"] != "stopped":
                 self._tell(tx, m, words)
                 told.add(owner)
-        # Whatever the user says, the coordinator hears too: it may change the plan.
-        if owner == COORDINATOR or role == "user":
-            self._event(tx, p["id"], words.replace("answered your question", "answered") if owner != COORDINATOR else words)
+        if owner == COORDINATOR:
+            self._event(tx, p["id"], words)
             told.add(COORDINATOR)
         self._mentions(tx, p, body, words, told)
         return pid
@@ -605,16 +674,61 @@ class Engine:
     def _called(author: str) -> str:
         return "The user" if author == USER else author
 
-    def _mentions(self, tx, p, body: str, words: str, told: set) -> None:
-        low = (body or "").lower()
+    @staticmethod
+    def _named(tx, p, body: str) -> list[str]:
+        """Who is mentioned as @Engineer 1."""
+        low, out = (body or "").lower(), []
+        # The longest names first, each taken out once found: "@Ada Two" is not also "@Ada".
+        for n in sorted([m["name"] for m in store.members(tx.conn, p["id"])] + [COORDINATOR], key=len, reverse=True):
+            low, hits = re.subn(r"@" + re.escape(n.lower()) + r"(?!\w)", " ", low)
+            if hits:
+                out.append(n)
+        return out
 
-        def named(name: str) -> bool:
-            return name not in told and re.search(r"@" + re.escape(name.lower()) + r"(?!\w)", low) is not None
-        for m in store.members(tx.conn, p["id"]):
-            if named(m["name"]) and m["status"] != "stopped":
+    def _mentions(self, tx, p, body: str, words: str, told: set) -> None:
+        for name in self._named(tx, p, body):
+            if name in told:
+                continue
+            if name == COORDINATOR:
+                self._event(tx, p["id"], words)
+                continue
+            m = store.member_named(tx.conn, p["id"], name)
+            if m["status"] != "stopped":
                 self._tell(tx, m, words)
-        if named(COORDINATOR):
-            self._event(tx, p["id"], words)
+
+    def _for_whom(self, tx, p, t, body: str, waiting: bool) -> list[str]:
+        """Who answers what the user wrote in a thread: whoever they name, else the one whose
+        thread it is. One who waits there for the user's answer always gets it."""
+        names = ([t["author"]] if waiting else []) + self._named(tx, p, body)
+        if not names:
+            team = store.members(tx.conn, p["id"])
+            names = [m["name"] for m in team if m["thread_id"] == t["id"] or (t["kind"] == "task" and m["name"] == t["to_name"])] or [m["name"] for m in team if m["name"] == t["author"]]
+        return list(dict.fromkeys(names)) or [COORDINATOR]
+
+    def _hear(self, tx, p, names: list[str], words: str, thread: int) -> None:
+        """Put the user's words before those they are for, and nobody else (2026-12-24: an
+        engineer and the coordinator both answered one comment). The coordinator learns of
+        them with its next turn, or now if the agent cannot answer yet."""
+        stopped = store.get_party(tx.conn, p["id"])["status"] == "stopped"
+        answering = []
+        for name in names:
+            m = store.member_named(tx.conn, p["id"], name) if name != COORDINATOR else None
+            if not m:
+                continue
+            if (m["chat_id"] and m["status"] not in ("queued", "starting") or m["status"] == "idle") and not stopped:
+                answering.append(name)
+            if m["status"] == "idle" and not stopped and not any(x["thread_id"] == thread for x in store.members(tx.conn, p["id"])):
+                # Words for an agent with nothing to do are its task, and their thread is its thread.
+                title = tx.conn.execute("SELECT title FROM party_posts WHERE id = ?", (thread,)).fetchone()["title"]
+                self.assign(tx, m, title, f"{words}\n\n(This is all of your task. Your report answers the user, in thread {thread}: "
+                                          "do not answer there as well. The Coordinator does not answer it.)", thread)
+                continue
+            self._tell(tx, m, f"{words}\n\n(This is yours to answer, with forum_comment on thread {thread}. The Coordinator "
+                              "does not answer it. If it goes beyond your task, tell the Coordinator with @Coordinator in a comment.)", author=USER)
+        if COORDINATOR in names or not answering:
+            return self._event(tx, p["id"], words)
+        self._event(tx, p["id"], words.replace("answered your question", "answered")
+                    + f"\n\n({', '.join(answering)} answers this, not you.)", quiet=True)
 
     # --- the server's life ---------------------------------------------------------------------
 
@@ -668,7 +782,7 @@ class Engine:
                 return ["--tools", "Read,Grep,Glob", "--strict-mcp-config", "--setting-sources", "",
                         "--system-prompt", prompts.checker(m)], False
             prompt = (prompts.member(p, m, path, workspace.owns_repo(path), harness) if m
-                      else prompts.coordinator(p, workspace.can_branch(path), harness))
+                      else prompts.coordinator(p, workspace.can_branch(path), harness, store.members(conn, p["id"])))
             servers = json.loads(loophost.mcp_args(conn, chat)[-1])["mcpServers"]
         if harness != "claude":
             return ["--append-system-prompt", prompt], True

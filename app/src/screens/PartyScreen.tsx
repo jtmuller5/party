@@ -29,7 +29,7 @@ import CompetitionScreen from '../competitions/CompetitionScreen';
 import type {CompetitionSummary} from '../api/competitions';
 import {waitsForYou} from '../api/parties';
 import {useParties} from '../parties/PartiesSection';
-import {Parties, partiesLine} from '../parties/PartiesScreen';
+import {Parties, partiesLine, YourAgents} from '../parties/PartiesScreen';
 import SettingsScreen from './SettingsScreen';
 
 type HomeTab = 'grid' | 'parties' | 'competitions' | 'chats';
@@ -123,6 +123,7 @@ export default function PartyScreen() {
         subtitle={tab === 'parties' ? partiesLine(parties.parties) : tab === 'chats' ? chatsLine(chats) : tab === 'competitions' ? activeLine(competitions.list) : tab === 'grid' && filterActive(filter) ? `${subtitle} · ${shown.length} shown` : subtitle}
         actions={
           <>
+            {tab === 'parties' && <YourAgents />}
             {tab === 'chats' && <IconAction icon={Bell} label="For you" badge={forYou.count} onPress={openForYou} />}
             {tab === 'grid' && (
               <IconAction icon={SlidersHorizontal} label="Filter and sort" badge={filterActive(filter)} onPress={() => setFiltering(true)} />

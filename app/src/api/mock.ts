@@ -1,4 +1,4 @@
-import {mockParties, resetParties} from './mockParties';
+import {mockParties, mockRoster, resetParties} from './mockParties';
 import type {Agent, Card, Chat, Drop, Message, Model, Project, Upload, Request, Root, Settings, Step, Suggestion} from './types';
 
 /**
@@ -94,6 +94,7 @@ function seed(): DB {
   });
   const chats = [
     chat('c_units', 'p_party', 'Port the units screen', 0.1 * H, 'Reading units_view.dart…', true),
+    {...chat('c_coord', 'p_party', 'Coordinator · Make the app start faster', 0.1 * H, 'Two agents are at work.'), source: 'party'},
     chat('c_icon', 'p_party', 'Draw a launcher icon', 5 * H, 'Done: a knight on a stone block, five densities.'),
     chat('c_seo', 'p_site', 'Fix the sitemap', 3 * H, 'The sitemap now lists all 48 pages.'),
     chat('c_rate', 'p_api', 'Rate limits on /transfers', 26 * H, 'Added a token bucket per account; tests pass.'),
@@ -105,6 +106,9 @@ function seed(): DB {
   const say = (chat_id: string, role: 'user' | 'assistant', text: string, ago: number) =>
     messages.push({id: ++mid, chat_id, role, text, created_at: now - ago});
   say('c_units', 'user', 'Port the units screen from Gus to React Native.', 0.15 * H);
+  say('c_coord', 'user', 'Engineer 1 finished "Load the icons after the first screen".\nIts checker: FLAGGED. It says the start is twice as fast, but nothing was measured.', 0.12 * H);
+  messages[messages.length - 1].kind = 'party';
+  say('c_coord', 'assistant', 'Engineer 1 measures it again. I hold the merge until then.', 0.11 * H);
   say('c_icon', 'user', 'Draw a launcher icon: a pixel knight on a stone block.', 5.2 * H);
   say(
     'c_icon',
@@ -575,6 +579,7 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
       model('gateway/local', 'Local model', 'Local', 0.5, [7.4, 7.1], 0, 700000),
       model('codex/sol', 'GPT Sol · Codex', 'Codex', 0, [6, 0], 1, 2400000)]};
   }
+  if (parts[0] === 'roster') return mockRoster(method, parts, body, now) ?? notFound();
   if (parts[0] === 'parties') {
     return mockParties(method, parts, qs ?? '', body, now, id => d.projects.find(p => p.id === id)?.name ?? '') ?? notFound();
   }

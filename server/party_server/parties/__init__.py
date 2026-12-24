@@ -8,8 +8,10 @@ threads with one layer of comments, which you read and write in the app.
   store.py      the tables, the forum, the rows the API returns
   engine.py     what happens when: turns, checks, wake-ups, restarts
   tools.py      the agents' tools; forum_mcp.py is the end that runs beside an agent
+  roster.py     the user's own agents: made once, picked for a party, levelling up
   prompts.py    what each agent is told
   workspace.py  an engineer's git worktree
   routes.py     the API the app uses
 """
+from .roster import router as roster_router  # noqa: F401
 from .routes import router  # noqa: F401

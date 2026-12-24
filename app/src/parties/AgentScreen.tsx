@@ -1,0 +1,144 @@
+import React, {useState} from 'react';
+import {Alert, ScrollView, Text, View} from 'react-native';
+
+import {errorText} from '../api/client';
+import {AgentFields, roleLabel, ROLES, RosterAgent, rosterApi} from '../api/roster';
+import {Header, HeaderAction} from '../components/ui';
+import {Button, Chips, Field, Heading, Note, Select} from '../loops/loop/form';
+import {modelOptions, useModels} from '../loops/loop/store';
+import {useNav} from '../nav';
+import {useSafeAreaInsets} from '../safeArea';
+import {useTheme} from '../theme';
+import {Figure} from './Figure';
+import {drawnLook, Look, lookFrom} from './look';
+import {LookSheet} from './LookSheet';
+
+/**
+ * ONE OF YOUR AGENTS, or a new one. A new one can be described in a sentence: the server
+ * writes the name, the role and the prompt, which stay yours to change before you save.
+ */
+export default function AgentScreen({agent, onSaved, onRetired}: {agent?: RosterAgent; onSaved: (a: RosterAgent) => void; onRetired?: () => void}) {
+  const t = useTheme();
+  const nav = useNav();
+  const insets = useSafeAreaInsets();
+  const models = useModels();
+  const [f, setF] = useState<AgentFields & {look: Look}>(() => (agent ? {name: agent.name, role: agent.role, prompt: agent.prompt, model: agent.model, look: lookFrom(agent.id, agent.look)} : {name: '', role: 'engineer', prompt: '', model: '', look: drawnLook(String(Math.random()))}));
+  const [about, setAbout] = useState('');
+  const [writing, setWriting] = useState(false);
+  const [dressing, setDressing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const set = (c: Partial<AgentFields & {look: Look}>) => setF(v => ({...v, ...c}));
+
+  const write = async () => {
+    setWriting(true);
+    try {
+      set(await rosterApi.draft(about.trim()));
+    } catch (e) {
+      Alert.alert('Could not write it', errorText(e));
+    }
+    setWriting(false);
+  };
+  const save = async () => {
+    setSaving(true);
+    try {
+      const fields = {...f, name: f.name.trim(), prompt: f.prompt.trim()};
+      const saved = agent ? await rosterApi.change(agent.id, fields) : await rosterApi.add(fields);
+      nav.pop();
+      onSaved(saved);
+    } catch (e) {
+      setSaving(false);
+      Alert.alert('Could not save the agent', errorText(e));
+    }
+  };
+  const retire = () =>
+    Alert.alert(`Retire ${agent!.name}?`, 'It leaves your agents, with its level. It stays in the parties it is in.', [
+      {text: 'Cancel', style: 'cancel'},
+      {
+        text: 'Retire',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await rosterApi.retire(agent!.id);
+            nav.pop();
+            onRetired?.();
+          } catch (e) {
+            Alert.alert('Could not retire it', errorText(e));
+          }
+        },
+      },
+    ]);
+
+  return (
+    <View style={{flex: 1, backgroundColor: t.bg}}>
+      <Header title={agent ? agent.name : 'New agent'} actions={<HeaderAction label={saving ? 'Saving…' : 'Save'} disabled={saving || writing || !f.name.trim()} onPress={save} />} />
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 16, paddingBottom: insets.bottom + 48}}>
+        {!agent && (
+          <View style={{marginBottom: 22}}>
+            <Heading text="Describe it" first />
+            <Field
+              accessibilityLabel="Describe the agent"
+              value={about}
+              onChangeText={setAbout}
+              multiline
+              style={{minHeight: 80}}
+              autoCapitalize="sentences"
+              placeholder="A picky tester called Max who tries every screen on a small phone."
+            />
+            <View style={{height: 10}} />
+            <Button label="Fill in the rest" onPress={write} busy={writing} disabled={!about.trim()} />
+          </View>
+        )}
+        <View style={{flexDirection: 'row', alignItems: 'center', marginBottom: 14}}>
+          <Figure look={f.look} width={108} height={102} />
+          <View style={{flex: 1, marginLeft: 14, alignItems: 'flex-start'}}>
+            {agent && (
+              <View style={{alignSelf: 'stretch', marginBottom: 10}}>
+                <Level agent={agent} color={t.text} soft={t.muted} track={t.surfaceHigh} bar={t.accent} />
+              </View>
+            )}
+            <Button kind="outline" label="Change its look" onPress={() => setDressing(true)} />
+          </View>
+        </View>
+        <Field label="Name" value={f.name} onChangeText={name => set({name})} maxLength={24} autoCapitalize="words" placeholder="Max" />
+        <Note text={`Tag it in a party as @${f.name.trim() || 'Max'}.`} />
+        <Heading text="Role" />
+        <Chips options={ROLES} value={f.role} onChange={role => set({role})} />
+        <Note text={ROLES.find(r => r.value === f.role)!.detail} />
+        <Heading text="How it works" />
+        <Field accessibilityLabel="Prompt" value={f.prompt} onChangeText={prompt => set({prompt})} multiline autoCapitalize="sentences" placeholder="You test on a small phone first. You report what you saw, with the steps to see it again." />
+        <Note text="It reads this on every turn, in every party." />
+        <Heading text="Model" />
+        <Select
+          title="Model"
+          value={f.model}
+          options={modelOptions(models, f.model).map(o => (o.value ? o : {...o, label: 'As the party sets for its role'}))}
+          onChange={model => set({model})}
+        />
+        {agent && (
+          <View style={{marginTop: 36}}>
+            <Button kind="outline" danger label="Retire" onPress={retire} />
+          </View>
+        )}
+      </ScrollView>
+      <LookSheet open={dressing} onClose={() => setDressing(false)} look={f.look} onChange={look => set({look})} />
+    </View>
+  );
+}
+
+/** Its level, how far the next one is, and what it has done. */
+export function Level({agent: a, color, soft, track, bar}: {agent: RosterAgent; color: string; soft: string; track: string; bar: string}) {
+  const part = Math.min(1, Math.max(0, (a.xp - a.xp_level) / Math.max(1, a.xp_next - a.xp_level)));
+  return (
+    <View style={{alignSelf: 'stretch'}}>
+      <Text numberOfLines={1} style={{color, fontSize: 14, fontWeight: '700'}}>
+        {`Level ${a.level} ${roleLabel(a.role).toLowerCase()}`}
+      </Text>
+      <View style={{height: 6, borderRadius: 3, backgroundColor: track, marginVertical: 6, overflow: 'hidden'}}>
+        <View style={{width: `${Math.round(part * 100)}%`, height: 6, backgroundColor: bar}} />
+      </View>
+      <Text numberOfLines={2} style={{color: soft, fontSize: 13}}>
+        {`${a.xp} of ${a.xp_next} XP · ${a.tasks} ${a.tasks === 1 ? 'task' : 'tasks'} done · ${a.parties} ${a.parties === 1 ? 'party' : 'parties'}`}
+      </Text>
+    </View>
+  );
+}

@@ -139,11 +139,11 @@ def parse_reply(text: str, previous: Optional[Draft]) -> tuple[str, Draft]:
     return reply or "Drafted.", draft
 
 
-def ask(gateway: str, model: str, messages: list[dict]) -> str:
+def ask(gateway: str, model: str, messages: list[dict], app: str = "party-compete-draft") -> str:
     req = urllib.request.Request(
         gateway.rstrip("/") + "/v1/chat/completions",
         data=json.dumps({"model": model, "messages": messages, "max_tokens": 4000}).encode(),
-        headers={"Content-Type": "application/json", "X-App": "party-compete-draft"},
+        headers={"Content-Type": "application/json", "X-App": app},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=TIMEOUT) as r:

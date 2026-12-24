@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from ..state import Party, party
-from . import store, tools
+from . import roster, store, tools
 from .engine import Refused
 from .store import USER
 
@@ -40,7 +40,7 @@ def list_parties(project_id: str = "", app: Party = Depends(party)):
 @router.get("/parties/defaults")
 def defaults(app: Party = Depends(party)):
     with app.conn() as conn:
-        return {"models": app.parties.defaults(conn), "max_agents": 4}
+        return {"models": app.parties.defaults(conn), "max_agents": 4, "crew": app.parties.last_crew(conn)}
 
 
 class PartyIn(BaseModel):
@@ -52,6 +52,8 @@ class PartyIn(BaseModel):
     # left out is the last party's.
     models: dict[str, str] = {}
     max_agents: int = Field(4, ge=1, le=12)
+    # The user's own agents that come along, by roster id (roster.py).
+    crew: list[str] = Field([], max_length=20)
 
 
 @router.post("/parties")
@@ -64,10 +66,11 @@ def create(body: PartyIn, app: Party = Depends(party)):
         raise HTTPException(400, f"goal: at most {GOAL_MAX} characters")
     with app.conn() as conn:
         app.parties.check_models(conn, body.models)   # before a folder is made for it
+        roster.picked(conn, body.crew)
         if body.project_id and not conn.execute("SELECT 1 FROM projects WHERE id = ?", (body.project_id,)).fetchone():
             raise HTTPException(404, "no such project")
     project_id = body.project_id or make_project(app, goal)["id"]
-    return _row(app, app.parties.create(project_id, goal, body.title.strip(), body.models, body.max_agents))
+    return _row(app, app.parties.create(project_id, goal, body.title.strip(), body.models, body.max_agents, body.crew))
 
 
 @router.get("/parties/{party_id}")
@@ -115,6 +118,17 @@ def delete(party_id: str, app: Party = Depends(party)):
     """`kept`: worktrees left on disk because they hold work that was never merged."""
     _row(app, party_id)
     return {"kept": app.parties.delete(party_id)}
+
+
+class CrewIn(BaseModel):
+    agent: str   # its roster id
+
+
+@router.post("/parties/{party_id}/crew")
+def bring(party_id: str, body: CrewIn, app: Party = Depends(party)):
+    _row(app, party_id)
+    app.parties.bring(party_id, body.agent)
+    return _row(app, party_id)
 
 
 @router.post("/parties/{party_id}/agents/{member_id}/stop")

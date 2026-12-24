@@ -1,19 +1,22 @@
 import React, {useCallback, useState} from 'react';
 import {Alert, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
-import {CircleHelp, MessageSquarePlus, Settings2, Users} from 'lucide-react-native';
+import {CircleHelp, MessageCircle, MessageSquarePlus, Settings2, Users} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
-import {agentStatus, AuthorRole, partiesApi, Party, partyLine, PartyThread} from '../api/parties';
+import {agentStatus, AuthorRole, partiesApi, Party, PartyAgent, partyLine, PartyThread} from '../api/parties';
 import {Sheet} from '../components/Sheet';
 import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
 import {Button, Field} from '../loops/loop/form';
+import {openLoopChat} from '../loops/openChat';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import {ago} from '../units/stats';
 import {AgentsSheet} from './AgentsSheet';
 import {PartySettingsSheet} from './PartySettingsSheet';
-import {CheckTag, Fab, RoleFace, usePolled} from './pieces';
+import type {Look} from './look';
+import {MentionBar} from './Mentions';
+import {CheckTag, Fab, lookOf, RoleFace, usePolled} from './pieces';
 import ThreadScreen from './ThreadScreen';
 
 /**
@@ -45,7 +48,7 @@ export default function PartyRoomScreen({
     onChanged?.();
   };
   const openThread = (th: PartyThread) =>
-    nav.push(`thread-${th.id}`, () => <ThreadScreen partyId={id} threadId={th.id} title={th.title} onChanged={changed} />);
+    nav.push(`thread-${th.id}`, () => <ThreadScreen partyId={id} threadId={th.id} title={th.title} agents={data?.agents ?? []} onChanged={changed} />);
 
   if (!data) {
     return (
@@ -66,6 +69,7 @@ export default function PartyRoomScreen({
         subtitle={partyLine(party)}
         actions={
           <>
+            <IconAction icon={MessageCircle} label="Chat with the coordinator" onPress={() => openLoopChat(nav, party.coordinator_chat, 'Coordinator')} />
             <IconAction icon={Users} label="Agents" badge={party.agents_working} onPress={() => setSheet('agents')} />
             <IconAction icon={Settings2} label="Party settings" onPress={() => setSheet('settings')} />
           </>
@@ -93,9 +97,11 @@ export default function PartyRoomScreen({
         {!sorted.length && (
           <Text style={{color: t.muted, textAlign: 'center', padding: 24}}>The coordinator is planning. Its first threads show up here.</Text>
         )}
-        {sorted.map(th => (
-          <ThreadRow key={th.id} thread={th} role={agents.find(a => a.thread_id === th.id)?.role ?? th.role} asksYou={asksYou(th)} onPress={() => openThread(th)} />
-        ))}
+        {sorted.map(th => {
+          // Whose work it is: a task's agent, else who wrote it.
+          const whose = agents.find(a => a.thread_id === th.id || (th.agent ?? th.author) === a.name);
+          return <ThreadRow key={th.id} thread={th} role={whose?.role ?? th.role} look={lookOf(whose)} asksYou={asksYou(th)} onPress={() => openThread(th)} />;
+        })}
       </ScrollView>
       <Fab icon={MessageSquarePlus} label="New thread" onPress={() => setSheet('new')} bottom={16 + insets.bottom} />
       <AgentsSheet open={sheet === 'agents'} onClose={() => setSheet(null)} party={party} agents={agents} onChanged={changed} />
@@ -109,7 +115,7 @@ export default function PartyRoomScreen({
           (onDeleted ?? nav.pop)();
         }}
       />
-      <NewThreadSheet open={sheet === 'new'} onClose={() => setSheet(null)} partyId={id} onPosted={changed} />
+      <NewThreadSheet open={sheet === 'new'} onClose={() => setSheet(null)} partyId={id} agents={agents} onPosted={changed} />
     </View>
   );
 }
@@ -141,7 +147,7 @@ function Goal({party: p}: {party: Party}) {
   );
 }
 
-function ThreadRow({thread: th, role, asksYou, onPress}: {thread: PartyThread; /** Whose work it is: a task's agent, else who wrote it. */ role: AuthorRole; asksYou: boolean; onPress: () => void}) {
+function ThreadRow({thread: th, role, look, asksYou, onPress}: {thread: PartyThread; role: AuthorRole; look?: Look; asksYou: boolean; onPress: () => void}) {
   const t = useTheme();
   const under = th.last ? `${th.last.author}: ${th.last.text}` : `${th.author}: ${th.body}`;
   const tail = [th.agent && th.agent_status ? `${th.agent} · ${agentStatus(th.agent_status)}` : null, th.comments ? `${th.comments} ${th.comments === 1 ? 'comment' : 'comments'}` : null, ago(th.updated_at)];
@@ -151,7 +157,7 @@ function ThreadRow({thread: th, role, asksYou, onPress}: {thread: PartyThread; /
       accessibilityLabel={`Thread ${th.title}${asksYou ? ', asks you' : ''}`}
       onPress={onPress}
       style={({pressed}) => ({flexDirection: 'row', paddingHorizontal: 4, paddingVertical: 10, borderRadius: 10, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
-      <RoleFace role={role} size={36} />
+      <RoleFace role={role} look={look} size={36} />
       <View style={{flex: 1, marginLeft: 10}}>
         <View style={{flexDirection: 'row', alignItems: 'center'}}>
           {th.open && <CircleHelp color={asksYou ? t.warn : t.muted} size={16} style={{marginRight: 5}} />}
@@ -171,7 +177,7 @@ function ThreadRow({thread: th, role, asksYou, onPress}: {thread: PartyThread; /
   );
 }
 
-function NewThreadSheet({open, onClose, partyId, onPosted}: {open: boolean; onClose: () => void; partyId: string; onPosted: () => void}) {
+function NewThreadSheet({open, onClose, partyId, agents, onPosted}: {open: boolean; onClose: () => void; partyId: string; agents: PartyAgent[]; onPosted: () => void}) {
   const t = useTheme();
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
@@ -195,7 +201,8 @@ function NewThreadSheet({open, onClose, partyId, onPosted}: {open: boolean; onCl
         <Field accessibilityLabel="Thread title" value={title} onChangeText={setTitle} placeholder="Title (optional)" autoCapitalize="sentences" />
         <View style={{height: 10}} />
         <Field accessibilityLabel="Thread message" value={body} onChangeText={setBody} multiline placeholder="What should they know or do?" autoCapitalize="sentences" />
-        <Text style={{color: t.muted, fontSize: 13, marginTop: 6, marginBottom: 12}}>The coordinator reads it next.</Text>
+        <MentionBar text={body} onChange={setBody} agents={agents} />
+        <Text style={{color: t.muted, fontSize: 13, marginTop: 6, marginBottom: 12}}>The coordinator answers, or whoever you tag with @.</Text>
         <Button label="Post" onPress={post} busy={busy} disabled={!body.trim()} />
       </View>
     </Sheet>

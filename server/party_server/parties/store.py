@@ -12,6 +12,8 @@ import secrets
 import time
 from typing import Optional
 
+from .. import xp
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS parties (
     id               TEXT PRIMARY KEY,
@@ -43,10 +45,11 @@ CREATE TABLE IF NOT EXISTS party_members (
     title        TEXT NOT NULL,
     task         TEXT NOT NULL,
     status       TEXT NOT NULL DEFAULT 'queued',
-    -- queued | starting | working | checking | waiting (on an answer) | done | failed | stopped
+    -- idle (one of the user's, with no task yet) | queued | starting | working | checking | waiting (on an answer) | done | failed | stopped
     chat_id      TEXT NOT NULL DEFAULT '',
     checker_chat TEXT NOT NULL DEFAULT '',
     agent_key    TEXT NOT NULL,
+    roster_id    TEXT NOT NULL DEFAULT '',     -- the user's own agent this one is, '' for one the coordinator made
     thread_id    INTEGER NOT NULL DEFAULT 0,   -- its task's thread in the forum
     workdir      TEXT NOT NULL DEFAULT '',     -- its own git worktree, or the project's folder
     branch       TEXT NOT NULL DEFAULT '',     -- '' when it works in the project's folder
@@ -80,14 +83,42 @@ CREATE TABLE IF NOT EXISTS party_posts (
 );
 CREATE INDEX IF NOT EXISTS party_posts_party ON party_posts(party_id, parent_id);
 
+-- The user's own agents (roster.py).
+CREATE TABLE IF NOT EXISTS party_roster (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    role       TEXT NOT NULL,
+    prompt     TEXT NOT NULL DEFAULT '',
+    model      TEXT NOT NULL DEFAULT '',     -- '' follows the party's model for its role
+    look       TEXT NOT NULL DEFAULT '',     -- JSON: its body, arms, head and face, '' for ones drawn from its id
+    xp         INTEGER NOT NULL DEFAULT 0,
+    tasks      INTEGER NOT NULL DEFAULT 0,   -- finished, and passed by its checker
+    archived   INTEGER NOT NULL DEFAULT 0,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
 -- What the coordinator has not been told yet: delivered together in its next turn.
 CREATE TABLE IF NOT EXISTS party_events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     party_id   TEXT NOT NULL,
     text       TEXT NOT NULL,
-    created_at REAL NOT NULL
+    created_at REAL NOT NULL,
+    quiet      INTEGER NOT NULL DEFAULT 0      -- waits for the coordinator's next turn, and starts none
 );
 """
+
+# messages.kind of what the engine says to an agent. A message without one was typed by the user.
+FROM_PARTY = "party"
+
+
+def migrate(conn) -> None:
+    """2026-12-24: until now the engine's messages had no kind, and nobody typed in these chats."""
+    if conn.execute("SELECT 1 FROM meta WHERE key = 'party_kinds'").fetchone():
+        return
+    conn.execute("UPDATE messages SET kind = ? WHERE role = 'user' AND kind IS NULL AND chat_id IN"
+                 " (SELECT id FROM chats WHERE source = 'party')", (FROM_PARTY,))
+    conn.execute("INSERT INTO meta (key, value) VALUES ('party_kinds', '1')")
 
 ROLES = ("engineer", "researcher", "verifier")
 MODEL_KEYS = ("coordinator",) + ROLES + ("checker",)
@@ -114,12 +145,17 @@ def get_party(conn, party_id: str):
     return conn.execute("SELECT * FROM parties WHERE id = ?", (party_id,)).fetchone()
 
 
+# With what only the roster knows of an agent that is one of the user's.
+MEMBERS = ("SELECT m.*, COALESCE(r.look, '') AS look, COALESCE(r.xp, 0) AS xp, COALESCE(r.prompt, '') AS prompt,"
+           " COALESCE(r.model, '') AS own_model FROM party_members m LEFT JOIN party_roster r ON r.id = m.roster_id")
+
+
 def get_member(conn, member_id: str):
-    return conn.execute("SELECT * FROM party_members WHERE id = ?", (member_id,)).fetchone()
+    return conn.execute(f"{MEMBERS} WHERE m.id = ?", (member_id,)).fetchone()
 
 
 def members(conn, party_id: str) -> list:
-    return conn.execute("SELECT * FROM party_members WHERE party_id = ? ORDER BY rowid", (party_id,)).fetchall()
+    return conn.execute(f"{MEMBERS} WHERE m.party_id = ? ORDER BY m.rowid", (party_id,)).fetchall()
 
 
 def member_named(conn, party_id: str, name: str):
@@ -178,7 +214,9 @@ def projects_waiting(conn) -> set:
 
 def member_row(m, busy) -> dict:
     return {k: m[k] for k in ("id", "role", "name", "title", "task", "status", "chat_id", "checker_chat", "thread_id",
-                              "branch", "check_state", "check_note", "created_at", "updated_at")} | {
+                              "branch", "check_state", "check_note", "created_at", "updated_at", "roster_id")} | {
+        "look": json.loads(m["look"] or "null"),
+        "level": xp.level_of(m["xp"])["level"] if m["roster_id"] else 0,
         "merged": bool(m["merged_at"]), "busy": bool(m["chat_id"]) and busy(m["chat_id"])}
 
 

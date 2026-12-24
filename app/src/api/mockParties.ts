@@ -1,3 +1,4 @@
+import type {RosterAgent} from './roster';
 import type {Party, PartyAgent, PartyComment, PartyDetail, PartyThread} from './parties';
 
 /** The demo's parties: one in the middle of its work, with a question for you and a flag. */
@@ -20,13 +21,14 @@ function demo(now: number): Demo {
     party: {
       id: 'pt_demo', project_id: 'p_party', project_name: 'Party', title: 'Make the app start faster',
       goal: 'Find out why the app takes four seconds to start, and fix what is worth fixing.', status: 'running', note: '', summary: '',
-      models, max_agents: 4, coordinator_chat: 'c_none', coordinator_busy: false, turns: 6, created_at: now - 3600, updated_at: now - 120,
-      ended_at: null, agents: 3, agents_working: 2, flags: 1, threads: 4, questions: 1,
+      models, max_agents: 4, coordinator_chat: 'c_coord', coordinator_busy: false, turns: 6, created_at: now - 3600, updated_at: now - 120,
+      ended_at: null, agents: 4, agents_working: 2, flags: 1, threads: 4, questions: 1,
     },
     agents: [
       agent('m1', 'researcher', 'Where the start time goes', {status: 'done', busy: false, check_state: 'ok', check_note: 'The trace backs up the numbers.', thread_id: 2}),
       agent('m2', 'engineer', 'Load the icons after the first screen', {check_state: 'flag', check_note: 'It says the start is twice as fast, but nothing was measured.', branch: 'party/pt-demo-engineer1', thread_id: 3}),
       agent('m3', 'verifier', 'Measure ten cold starts', {status: 'queued', busy: false}),
+      agent('m4', 'verifier', '', {name: 'Max', task: '', status: 'idle', busy: false, roster_id: 'pa_max', look: null, level: 4}),
     ],
     threads: [
       thread(4, 'Coordinator', 'coordinator', 'question', 'May the splash screen change?', 'Keeping it for half a second longer hides the grid being laid out. Is that all right?', 120, {to: 'user', open: true}),
@@ -49,9 +51,38 @@ function demo(now: number): Demo {
 }
 
 let demos: Demo[] | null = null;
+let roster: RosterAgent[] | null = null;
 export const resetParties = () => {
   demos = null;
+  roster = null;
 };
+
+const mine = (id: string, name: string, role: RosterAgent['role'], prompt: string, level: number, now: number): RosterAgent => ({
+  id, name, role, prompt, model: '', look: null, tasks: level * 2, parties: level, working: false, level,
+  xp: 4 * (level - 1) ** 2 + 3, xp_level: 4 * (level - 1) ** 2, xp_next: 4 * level ** 2, created_at: now, updated_at: now,
+});
+
+/** Answers /roster… for the demo. */
+export function mockRoster(method: string, parts: string[], body: any, now: number): unknown {
+  const all = (roster ??= [
+    mine('pa_max', 'Max', 'verifier', 'You try every screen on a small phone and report the steps.', 4, now),
+    {...mine('pa_ada', 'Ada', 'researcher', 'You quote your sources and say how sure you are.', 2, now), look: {body: {shape: 'cone', color: '#8a5bb8'}, arms: {shape: 'ball', color: '#e3bf45'}, head: {shape: 'ball', color: '#f0ead8'}, face: 'happy'}},
+  ]);
+  if (parts[1] === 'draft') return {name: 'Rae', role: 'engineer', prompt: `You work the way you were described: ${body.text}`};
+  if (parts.length === 1) {
+    if (method === 'GET') return [...all];
+    const made = {...mine(`pa_${all.length}`, body.name, body.role, body.prompt, 1, now), model: body.model, look: body.look, xp: 0, tasks: 0, parties: 0};
+    all.push(made);
+    return made;
+  }
+  const a = all.find(x => x.id === parts[1]);
+  if (!a) return undefined;
+  if (method === 'DELETE') {
+    all.splice(all.indexOf(a), 1);
+    return {};
+  }
+  return Object.assign(a, body);
+}
 
 /** Answers /parties… for the demo; undefined when there is no such thing. */
 export function mockParties(method: string, parts: string[], query: string, body: any, now: number, projectName: (id: string) => string): unknown {
@@ -62,14 +93,16 @@ export function mockParties(method: string, parts: string[], query: string, body
       made.party = {...made.party, id: `pt_${all.length}`, title: String(body.goal).slice(0, 80), goal: body.goal, project_id: body.project_id || 'p_party',
         project_name: projectName(body.project_id || 'p_party'), models: {...models, ...body.models}, max_agents: body.max_agents ?? 4, coordinator_busy: true,
         agents: 0, agents_working: 0, flags: 0, threads: 0, questions: 0, created_at: now, updated_at: now};
-      Object.assign(made, {agents: [], threads: [], comments: {}});
+      const crew = (roster ?? []).filter(a => body.crew?.includes(a.id));
+      made.party.agents = crew.length;
+      Object.assign(made, {agents: crew.map(a => ({...made.agents[3], id: `m_${a.id}`, name: a.name, role: a.role, roster_id: a.id, look: a.look, level: a.level})), threads: [], comments: {}});
       all.unshift(made);
       return made.party;
     }
     const project = /project_id=([^&]+)/.exec(query)?.[1];
     return all.map(d => d.party).filter(p => !project || p.project_id === decodeURIComponent(project));
   }
-  if (parts[1] === 'defaults') return {models, max_agents: 4};
+  if (parts[1] === 'defaults') return {models, max_agents: 4, crew: ['pa_max']};
   const d = all.find(x => x.party.id === parts[1]);
   if (!d) return undefined;
   const row = (th: PartyThread): PartyThread => {
@@ -97,6 +130,13 @@ export function mockParties(method: string, parts: string[], query: string, body
     d.threads.unshift({id, author: 'You', role: 'user', kind: 'discussion', title: body.title || body.body.slice(0, 80), body: body.body, to: '', created_at: now, updated_at: now, comments: 0, open: false});
     d.party.threads++;
     return whole(id);
+  }
+  if (parts[2] === 'crew') {
+    const a = roster?.find(x => x.id === body.agent);
+    if (!a) return undefined;
+    d.agents.push({...d.agents[0], id: `m_${a.id}`, name: a.name, role: a.role, title: '', task: '', status: 'idle', check_state: '', check_note: '', thread_id: null, roster_id: a.id, look: a.look, level: a.level});
+    d.party.agents++;
+    return d.party;
   }
   if (parts[2] === 'agents') {
     const a = d.agents.find(x => x.id === parts[3]);

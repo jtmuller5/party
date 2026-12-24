@@ -19,6 +19,7 @@ import {
   ListChecks,
   LucideIcon,
   Network,
+  PartyPopper,
   Pencil,
   Search,
   SquareTerminal,
@@ -333,6 +334,10 @@ export default function ChatScreen({
       const group: Step[] = [];
       while (si < steps.length && steps[si].created_at < m.created_at) group.push(steps[si++]);
       if (group.length) items.push({kind: 'custom', key: `g-${group[0].id}`, render: () => <StepGroup steps={group} live={false} />});
+      if (m.kind === 'party') {
+        items.push({kind: 'custom', key: `p-${m.id}`, render: () => <PartyNote text={m.text} />});
+        continue;
+      }
       const got = m.attachments ?? [];
       const images = got.filter(a => a.kind === 'image').flatMap(a => uploadSource(a.id) ?? []);
       const files = got.filter(a => a.kind !== 'image' || !uploadSource(a.id)).map(a => ({name: a.name}));
@@ -470,6 +475,24 @@ function StepLine({step}: {step: Step}) {
         <Md text={step.summary} small muted={thinking} />
       </View>
     </View>
+  );
+}
+
+/** What a party told its agent ("Engineer 1 finished …"): one line, all of it after a tap. */
+function PartyNote({text}: {text: string}) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={open ? 'Hide the party update' : 'Show the party update'}
+      onPress={() => setOpen(o => !o)}
+      style={{flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 6, paddingHorizontal: 4}}>
+      <PartyPopper color={t.faint} size={15} style={{marginTop: 2}} />
+      <Text numberOfLines={open ? undefined : 1} style={{flex: 1, marginLeft: 8, color: t.muted, fontSize: 13, lineHeight: 18}}>
+        {open ? text : text.split('\n')[0]}
+      </Text>
+    </Pressable>
   );
 }
 

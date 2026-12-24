@@ -156,6 +156,10 @@ CREATE TABLE IF NOT EXISTS dismissed_suggestions (
 
 # Columns added after the first release: (table, column definition). Append only.
 COLUMNS: list[tuple[str, str]] = [
+    # 2026-12-24: what the coordinator is told without being woken for it (parties/).
+    ("party_events", "quiet INTEGER NOT NULL DEFAULT 0"),
+    # 2026-12-24: the user's own agent this one is (parties/roster.py), '' for one the coordinator made.
+    ("party_members", "roster_id TEXT NOT NULL DEFAULT ''"),
     # 2026-12-02: projects found under a watched folder (roots.py) carry `root:<id>`.
     ("projects", "source TEXT NOT NULL DEFAULT 'manual'"),
     # 2026-12-02: a secret card belongs to the project its session works in.
@@ -261,6 +265,7 @@ def init(path: str) -> None:
         loops.init_schema(conn)
         from .parties import store as party_store
         conn.executescript(party_store.SCHEMA)
+        party_store.migrate(conn)
         # 2026-12-02: questions moved to request files in each project
         # (requests_files.py). Ask cards still open then are dismissed, once.
         if not conn.execute("SELECT 1 FROM meta WHERE key = 'asks_to_requests'").fetchone():
