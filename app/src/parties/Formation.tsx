@@ -2,25 +2,41 @@ import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {AccessibilityInfo, Animated, Easing, Pressable, ScrollView, Text, View} from 'react-native';
 import Svg, {Polygon} from 'react-native-svg';
 
-import {RosterAgent, roleLabel} from '../api/roster';
+import type {AgentRole} from '../api/parties';
+import {roleLabel} from '../api/roster';
 import {Figure} from './Figure';
-import {lookFrom} from './look';
+import {Look, lookFrom} from './look';
 
 /** The floor is stone by lamplight in the light theme and the dark one. */
 export const NIGHT = '#16151b';
 export const GOLD = '#e8c868';
 export const INK = '#f3ead2';
 
-export type Spot = {agent: RosterAgent; col: number; row: number; x: number; y: number; lift: number};
+/** Somebody on the floor: one of your agents, or whoever is in a party. */
+export type Stander = {
+  id: string;
+  name: string;
+  role: AgentRole | 'coordinator';
+  /** 0 for one without levels. */
+  level: number;
+  working: boolean;
+  look?: Look | null;
+  /** In a party: how it is doing, in a word, a sign before its name, and whether it stands back. */
+  status?: string;
+  sign?: string;
+  dim?: boolean;
+};
+
+export type Spot = {agent: Stander; col: number; row: number; x: number; y: number; lift: number};
 
 /** A block gets higher with its agent's level, up to a point. */
-export const liftOf = (level: number) => 6 + Math.min(level - 1, 9) * 4;
+export const liftOf = (level: number) => 6 + Math.min(Math.max(level, 1) - 1, 9) * 4;
 
 /**
  * Where everybody stands on a floor [width] wide: diamonds of [tile] by half that, every
  * other row shifted by half a tile. A rank is three rows deep, so nobody hides the next one.
  */
-export function formation(agents: RosterAgent[], width: number): {tile: number; rows: number; spots: Spot[]} {
+export function formation(agents: Stander[], width: number): {tile: number; rows: number; spots: Spot[]} {
   const across = Math.max(2, Math.floor(width / 130));
   const tile = width / across;
   const spots: Spot[] = [];
@@ -42,7 +58,7 @@ export function formation(agents: RosterAgent[], width: number): {tile: number; 
 const pts = (...p: [number, number][]) => p.map(([x, y]) => `${x},${y}`).join(' ');
 
 /** YOUR AGENTS IN FORMATION, after Final Fantasy Tactics: each on its block of the floor. */
-export function Formation({agents, chosen, onChoose}: {agents: RosterAgent[]; chosen: string; onChoose: (id: string) => void}) {
+export function Formation({agents, chosen, onChoose}: {agents: Stander[]; chosen: string; onChoose: (id: string) => void}) {
   const [size, setSize] = useState({width: 0, height: 0});
   const {tile, rows, spots} = useMemo(() => formation(agents, size.width || 340), [agents, size.width]);
   const scroll = useRef<ScrollView>(null);
@@ -118,15 +134,15 @@ function Unit({spot: s, tile, on, onPress}: {spot: Spot; tile: number; on: boole
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${a.name}, ${roleLabel(a.role)}, level ${a.level}${a.working ? ', working' : ''}`}
+      accessibilityLabel={[a.name, a.role === 'coordinator' ? null : roleLabel(a.role), a.level ? `level ${a.level}` : null, a.status?.toLowerCase() ?? (a.working ? 'working' : null)].filter(Boolean).join(', ')}
       accessibilityState={{selected: on}}
       onPress={onPress}
       style={{position: 'absolute', left: s.x - tile / 2, top: foot - height, width: tile, alignItems: 'center'}}>
-      <Animated.View style={{transform: [{translateY: bob}]}}>
+      <Animated.View style={{opacity: a.dim ? 0.55 : 1, transform: [{translateY: bob}]}}>
         <Figure look={lookFrom(a.id, a.look)} width={width} height={height} />
       </Animated.View>
       <Text numberOfLines={1} style={{maxWidth: tile - 8, marginTop: 4, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, overflow: 'hidden', backgroundColor: on ? GOLD : 'rgba(12,11,16,0.78)', color: on ? NIGHT : INK, fontSize: 12, fontWeight: '700'}}>
-        {`${a.name} ${a.level}`}
+        {[a.sign, a.name, a.level || null].filter(Boolean).join(' ')}
       </Text>
     </Pressable>
   );

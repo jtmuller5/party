@@ -83,6 +83,26 @@ test('the party at a glance: the last update, who works on what, what is done', 
   await done(r);
 });
 
+test('who works on a party, in formation', async () => {
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, /^Party Make/);
+  await press(r, 'Agents');
+  await ReactTestRenderer.act(async () => {
+    const floor = r.root.findAll(n => typeof n.props.onLayout === 'function' && n.props.style?.backgroundColor === '#16151b')[0];
+    floor.props.onLayout({nativeEvent: {layout: {x: 0, y: 0, width: 340, height: 500}}});
+  });
+  expect(texts(r)).toContain('1 of 4 working · Make the app start faster');
+  expect(texts(r)).toContain('Checker: It says the start is twice as fast');   // the one at work is chosen
+  await narrow(r, 'crew');
+  await press(r, 'Researcher 1, Researcher, done');
+  expect(texts(r)).toContain('Where the start time goes');
+  await press(r, /^Coordinator, w/);
+  expect(texts(r)).toContain('Open chat');
+  await narrow(r, 'crew, coordinator');
+  await done(r);
+});
+
 test('what the coordinator remembers is read, written and deleted', async () => {
   const add = jest.spyOn(memoryApi, 'add');
   const remove = jest.spyOn(memoryApi, 'remove');
@@ -180,6 +200,7 @@ test('agents can be read and stopped; a new thread; models change; delete asks f
   await press(r, 'Parties');
   await press(r, /^Party Make/);
   await press(r, 'Agents');
+  await press(r, 'List and bring in');
   await press(r, 'Engineer 1, Working');
   expect(texts(r)).toContain('Checker: It says the start is twice as fast');
   await narrow(r, 'agents');
@@ -192,6 +213,7 @@ test('agents can be read and stopped; a new thread; models change; delete asks f
   await press(r, 'Post');
   expect(texts(r)).toContain('Also look at the Mac.');
 
+  await press(r, 'Back');
   await press(r, 'Back');
   await press(r, 'Party settings');
   await press(r, '8');
@@ -274,6 +296,7 @@ test('who comes along: the last crew is ticked, and one made on the way joins it
   await settle(4);
   expect(create.mock.calls[0][0].crew).toEqual(['pa_ada', 'pa_2']);
   await press(r, 'Agents');
+  await press(r, 'List and bring in');
   expect(texts(r)).toContain('Lv 2 · Nothing to do yet');
   await done(r);
 });
@@ -285,6 +308,7 @@ test('tagging with @, and bringing one in', async () => {
   await press(r, 'Parties');
   await press(r, /^Party Make/);
   await press(r, 'Agents');
+  await press(r, 'List and bring in');
   await press(r, 'Ada, Researcher, level 2');
   expect(bring).toHaveBeenCalledWith('pt_demo', 'pa_ada');
   await settle(4);

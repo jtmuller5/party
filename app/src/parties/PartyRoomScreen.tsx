@@ -9,7 +9,7 @@ import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {Theme, useTheme} from '../theme';
 import {ago} from '../units/stats';
-import {AgentsSheet} from './AgentsSheet';
+import CrewScreen from './CrewScreen';
 import ForumScreen from './ForumScreen';
 import {PartySettingsSheet} from './PartySettingsSheet';
 import {Fab, lookOf, RoleFace, usePolled} from './pieces';
@@ -40,7 +40,7 @@ export default function PartyRoomScreen({
   const insets = useSafeAreaInsets();
   const get = useCallback(() => partiesApi.get(id), [id]);
   const {data, error, load} = usePolled(get, 5000);
-  const [sheet, setSheet] = useState<'agents' | 'settings' | null>(null);
+  const [sheet, setSheet] = useState<'settings' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const changed = () => {
     load();
@@ -71,7 +71,7 @@ export default function PartyRoomScreen({
         actions={
           <>
             <IconAction icon={MessagesSquare} label="Forum" onPress={() => nav.push(`forum-${id}`, () => <ForumScreen id={id} onChanged={changed} />)} />
-            <IconAction icon={Users} label="Agents" onPress={() => setSheet('agents')} />
+            <IconAction icon={Users} label="Agents" onPress={() => nav.push(`crew-${id}`, () => <CrewScreen id={id} onChanged={changed} />)} />
             <IconAction icon={Settings2} label="Party settings" onPress={() => setSheet('settings')} />
           </>
         }
@@ -110,7 +110,6 @@ export default function PartyRoomScreen({
         <Goal party={party} />
       </ScrollView>
       <Fab icon={MessageCircle} label="Coordinator" onPress={() => openLoopChat(nav, party.coordinator_chat, 'Coordinator')} bottom={16 + insets.bottom} />
-      <AgentsSheet open={sheet === 'agents'} onClose={() => setSheet(null)} party={party} agents={agents} onChanged={changed} />
       <PartySettingsSheet
         open={sheet === 'settings'}
         onClose={() => setSheet(null)}
