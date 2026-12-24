@@ -7,7 +7,7 @@ import {useTheme} from '../theme';
 export type Tab<K extends string> = {key: K; label: string; icon: LucideIcon; badge?: number};
 
 /**
- * THE BOTTOM BAR (2026-12-06): the phone's three places, Projects, Competitions and Chats,
+ * THE BOTTOM BAR (2026-12-06): the phone's places, Projects, Parties, Competitions and Chats,
  * one tap each. The wide layout has the same places on its rail instead. The space for
  * the phone's own navigation bar below it is App.tsx's, as under every screen.
  */
@@ -39,7 +39,7 @@ export function TabBar<K extends string>({tabs, active, onPick}: {tabs: Tab<K>[]
                 </View>
               )}
             </View>
-            <Text numberOfLines={1} style={{color: on ? t.text : t.muted, fontSize: 12, fontWeight: on ? '700' : '500', marginTop: 2}}>
+            <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={{color: on ? t.text : t.muted, fontSize: 12, fontWeight: on ? '700' : '500', marginTop: 2}}>
               {tab.label}
             </Text>
           </Pressable>

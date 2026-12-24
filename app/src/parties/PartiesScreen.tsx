@@ -15,13 +15,34 @@ import {PartyRow} from './PartyRow';
 import PartyRoomScreen from './PartyRoomScreen';
 import {Fab} from './pieces';
 
-/** Every project's parties: those that wait for you first, then those running, then the rest. */
-export default function PartiesScreen({onOpen}: {onOpen?: (p: Party) => void}) {
+/** What the header says of them: how many run, how many wait for you. */
+export function partiesLine(parties: Party[] | null): string | undefined {
+  if (!parties) return undefined;
+  const waiting = parties.filter(waitsForYou).length;
+  return [`${parties.filter(p => p.status === 'running').length} running`, waiting ? `${waiting} waiting for you` : null].filter(Boolean).join(' · ');
+}
+
+/** The parties as a page with its own header (the wide layout's list). */
+export default function PartiesScreen({data, onOpen}: {data: PartiesData; onOpen?: (p: Party) => void}) {
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={{flex: 1, backgroundColor: t.bg}}>
+      <Header title="Parties" subtitle={partiesLine(data.parties)} />
+      <Parties data={data} onOpen={onOpen} bottom={insets.bottom} />
+    </View>
+  );
+}
+
+export type PartiesData = ReturnType<typeof useParties>;
+
+/** Every project's parties: those that wait for you first, then those running, then the rest.
+ * The phone's tab shows this under the home screen's header. */
+export function Parties({data, onOpen, bottom = 0}: {data: PartiesData; onOpen?: (p: Party) => void; /** The safe area to keep clear, where no tab bar does. */ bottom?: number}) {
   const t = useTheme();
   const nav = useNav();
-  const insets = useSafeAreaInsets();
   const {projects} = usePartyData();
-  const {parties, error, load} = useParties();
+  const {parties, error, load} = data;
   const [refreshing, setRefreshing] = useState(false);
   const open = onOpen ?? ((p: Party) => nav.push(`party-${p.id}`, () => <PartyRoomScreen id={p.id} title={p.title} onChanged={load} />));
   const start = () =>
@@ -35,17 +56,13 @@ export default function PartiesScreen({onOpen}: {onOpen?: (p: Party) => void}) {
     ));
   const rank = (p: Party) => (waitsForYou(p) ? 0 : p.status === 'running' ? 1 : 2);
   const sorted = [...(parties ?? [])].sort((a, b) => rank(a) - rank(b) || b.updated_at - a.updated_at);
-  const running = sorted.filter(p => p.status === 'running').length;
-  const waiting = sorted.filter(waitsForYou).length;
-  const subtitle = parties ? [`${running} running`, waiting ? `${waiting} waiting for you` : null].filter(Boolean).join(' · ') : undefined;
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
-      <Header title="Parties" subtitle={subtitle} />
       {!parties ? (
         error ? <ErrorNote text={error} onRetry={load} /> : <Loading />
       ) : (
         <ScrollView
-          contentContainerStyle={{paddingHorizontal: 12, paddingTop: 8, paddingBottom: 96 + insets.bottom}}
+          contentContainerStyle={{paddingHorizontal: 12, paddingTop: 8, paddingBottom: 96 + bottom}}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -67,7 +84,7 @@ export default function PartiesScreen({onOpen}: {onOpen?: (p: Party) => void}) {
           })}
         </ScrollView>
       )}
-      <Fab icon={PartyPopper} label="Start a party" onPress={start} bottom={16 + insets.bottom} />
+      <Fab icon={PartyPopper} label="Start a party" onPress={start} bottom={16 + bottom} />
     </View>
   );
 }

@@ -29,13 +29,14 @@ import CompetitionScreen from '../competitions/CompetitionScreen';
 import type {CompetitionSummary} from '../api/competitions';
 import {waitsForYou} from '../api/parties';
 import {useParties} from '../parties/PartiesSection';
-import PartiesScreen from '../parties/PartiesScreen';
+import {Parties, partiesLine} from '../parties/PartiesScreen';
 import SettingsScreen from './SettingsScreen';
 
-type HomeTab = 'grid' | 'competitions' | 'chats';
+type HomeTab = 'grid' | 'parties' | 'competitions' | 'chats';
 
 /**
- * THE PHONE'S HOME, three tabs in a bottom bar (2026-12-06): the projects as a grid,
+ * THE PHONE'S HOME, four tabs in a bottom bar (2026-12-06): the projects as a grid,
+ * every project's parties (2026-12-23),
  * the competitions still going across projects, and every project's chats (2026-12-13, in
  * place of For you, which its bell now opens: open todos and what the loops reported).
  * The tab and the grid's filter are remembered on the device.
@@ -47,9 +48,9 @@ export default function PartyScreen() {
   const seen = useSeen();
   const [storedTab, setTab] = usePref<HomeTab>('party.tab', 'grid');
   // A phone that last showed For you, when it was a tab, opens on the grid.
-  const tab: HomeTab = storedTab === 'competitions' || storedTab === 'chats' ? storedTab : 'grid';
+  const tab: HomeTab = storedTab === 'parties' || storedTab === 'competitions' || storedTab === 'chats' ? storedTab : 'grid';
   const competitions = useActiveCompetitions();
-  const {parties} = useParties();
+  const parties = useParties();
   const chats = useChats(tab === 'chats');
   const forYou = useForYou();
   const [storedFilter, setFilter] = usePref<UnitFilter>('party.unitFilter.v2', DEFAULT_FILTER);
@@ -61,7 +62,7 @@ export default function PartyScreen() {
 
   const shown = useMemo(() => applyFilter(filter, d.projects), [filter, d.projects]);
   // Which tabs have been shown: each mounts on first sight and then stays.
-  const [shownTabs, setShownTabs] = useState<Record<HomeTab, boolean>>({grid: false, competitions: false, chats: false});
+  const [shownTabs, setShownTabs] = useState<Record<HomeTab, boolean>>({grid: false, parties: false, competitions: false, chats: false});
   useEffect(() => {
     setShownTabs(v => (v[tab] ? v : {...v, [tab]: true}));
   }, [tab]);
@@ -118,14 +119,11 @@ export default function PartyScreen() {
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
-        title={tab === 'competitions' ? 'Competitions' : tab === 'chats' ? 'Chats' : 'Party'}
-        subtitle={tab === 'chats' ? chatsLine(chats) : tab === 'competitions' ? activeLine(competitions.list) : tab === 'grid' && filterActive(filter) ? `${subtitle} · ${shown.length} shown` : subtitle}
+        title={tab === 'parties' ? 'Parties' : tab === 'competitions' ? 'Competitions' : tab === 'chats' ? 'Chats' : 'Party'}
+        subtitle={tab === 'parties' ? partiesLine(parties.parties) : tab === 'chats' ? chatsLine(chats) : tab === 'competitions' ? activeLine(competitions.list) : tab === 'grid' && filterActive(filter) ? `${subtitle} · ${shown.length} shown` : subtitle}
         actions={
           <>
             {tab === 'chats' && <IconAction icon={Bell} label="For you" badge={forYou.count} onPress={openForYou} />}
-            {tab === 'grid' && !!parties && (
-              <IconAction icon={PartyPopper} label="Parties" badge={parties.filter(waitsForYou).length} onPress={() => nav.push('parties', () => <PartiesScreen />)} />
-            )}
             {tab === 'grid' && (
               <IconAction icon={SlidersHorizontal} label="Filter and sort" badge={filterActive(filter)} onPress={() => setFiltering(true)} />
             )}
@@ -176,6 +174,11 @@ export default function PartyScreen() {
                 </Pressable>
             </View>
           )}
+          {(tab === 'parties' || shownTabs.parties) && (
+            <View style={{flex: 1, display: tab === 'parties' ? 'flex' : 'none'}}>
+              <Parties data={parties} />
+            </View>
+          )}
           {(tab === 'competitions' || shownTabs.competitions) && (
             <View style={{flex: 1, display: tab === 'competitions' ? 'flex' : 'none'}}>
               <ActiveCompetitions data={competitions} onOpen={openCompetition} />
@@ -198,6 +201,7 @@ export default function PartyScreen() {
         onPick={setTab}
         tabs={[
           {key: 'grid', label: 'Projects', icon: LayoutGrid, badge: needsYou},
+          {key: 'parties', label: 'Parties', icon: PartyPopper, badge: (parties.parties ?? []).filter(waitsForYou).length},
           {key: 'competitions', label: 'Competitions', icon: Trophy, badge: competitions.list?.length ?? 0},
           {key: 'chats', label: 'Chats', icon: MessagesSquare},
         ]}

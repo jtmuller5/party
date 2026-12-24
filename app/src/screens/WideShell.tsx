@@ -82,7 +82,7 @@ export default function WideShell() {
   // Chats' bell: For you in the list instead of the chats.
   const [notes, setNotes] = useState(false);
   const competitions = useActiveCompetitions();
-  const {parties} = useParties();
+  const parties = useParties();
   const [projectId, setProjectId] = useState<string | null>(null);
   const [sel, setSel] = useState<Sel>(null);
   const [newChat, setNewChat] = useState(false);
@@ -196,7 +196,7 @@ export default function WideShell() {
       onBack={() => go('projects')}
     />
   ) : dest === 'parties' ? (
-    <PartiesScreen onOpen={x => setSel({kind: 'party', id: x.id, name: x.title})} />
+    <PartiesScreen data={parties} onOpen={x => setSel({kind: 'party', id: x.id, name: x.title})} />
   ) : dest === 'chats' && notes ? (
     <View style={{flex: 1, paddingBottom: insets.bottom}}>
       <ForYouScreen
@@ -251,7 +251,7 @@ export default function WideShell() {
           <Plus color={t.text} size={24} strokeWidth={2.25} />
         </Pressable>
         <RailItem icon={LayoutGrid} label="Projects" active={dest === 'projects'} badge={d.projects.filter(needsYou).length} onPress={() => go('projects')} />
-        <RailItem icon={PartyPopper} label="Parties" active={dest === 'parties'} badge={(parties ?? []).filter(waitsForYou).length} onPress={() => go('parties')} />
+        <RailItem icon={PartyPopper} label="Parties" active={dest === 'parties'} badge={(parties.parties ?? []).filter(waitsForYou).length} onPress={() => go('parties')} />
         <RailItem icon={Trophy} label="Competitions" active={dest === 'competitions'} badge={competitions.list?.length ?? 0} onPress={() => go('competitions')} />
         <RailItem icon={MessagesSquare} label="Chats" active={dest === 'chats'} onPress={() => go('chats')} />
         <View style={{flex: 1}} />
