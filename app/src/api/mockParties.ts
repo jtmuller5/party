@@ -65,6 +65,7 @@ export const resetParties = () => {
   roster = null;
   groups = null;
   notes = null;
+  checks.clear();
 };
 
 const mine = (id: string, name: string, role: RosterAgent['role'], prompt: string, level: number, now: number): RosterAgent => ({
@@ -72,13 +73,14 @@ const mine = (id: string, name: string, role: RosterAgent['role'], prompt: strin
   xp: 4 * (level - 1) ** 2 + 3, xp_level: 4 * (level - 1) ** 2, xp_next: 4 * level ** 2, created_at: now, updated_at: now,
 });
 
+const checks = new Set<number>();
 const OPTIONS: Record<number, string[]> = {4: ['Keep the spinner', 'Show grey boxes']};
 const asked = (d: Demo): PartyQuestion[] =>
   d.threads
     .filter(th => th.open && th.to === 'user' && (d.party.status === 'running' || d.party.status === 'stalled'))
     .map(th => ({
       id: th.id, party_id: d.party.id, party_title: d.party.title, project_id: d.party.project_id, project_name: d.party.project_name,
-      author: th.author, role: th.role, title: th.title, body: th.body, options: OPTIONS[th.id] ?? [], created_at: th.created_at,
+      author: th.author, role: th.role, title: th.title, body: th.body, options: OPTIONS[th.id] ?? [], created_at: th.created_at, checking: checks.has(th.id),
     }));
 
 /** Answers /party-questions for the demo. */
@@ -180,6 +182,10 @@ export function mockParties(method: string, parts: string[], query: string, body
   };
   if (parts[2] === 'threads') {
     if (method === 'GET') return whole(Number(parts[3]));
+    if (parts[4] === 'check') {
+      checks.add(Number(parts[3]));
+      return asked(d).find(q => q.id === Number(parts[3]));
+    }
     if (parts[4] === 'comments') {
       const th = d.threads.find(x => x.id === Number(parts[3]));
       if (!th) return undefined;

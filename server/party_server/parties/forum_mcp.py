@@ -59,6 +59,8 @@ TEAM = [
     tool("stop_agent", "Stop an agent for good. What it changed stays.", ["agent"], agent=AGENT),
     tool("merge_agent", "Merge an engineer's branch into the project's folder. On a conflict nothing is merged and you are "
          "told the files.", ["agent"], agent=AGENT),
+    tool("forum_keep", "Say that a question the user has not answered still needs it. They see the reason with the question.", ["thread", "why"],
+         thread=THREAD, why=text("One plain sentence for the user: what still waits on their answer.")),
     tool("update_user", "Tell the user where things stand. It is the first thing on the party's page, and replaces your last update there.",
          ["headline"],
          headline=text("The news in one plain sentence, for somebody who has not followed: \"Texts to Gus work; the security test is next\"."),

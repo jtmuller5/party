@@ -226,6 +226,7 @@ engineers share the folder and work one at a time.
 | `GET /parties/{id}/threads/{thread}` | `{thread, comments}` |
 | `POST /parties/{id}/threads` | `{title?, body}`: a thread from you |
 | `POST /parties/{id}/threads/{thread}/comments` | `{body}`: a comment from you |
+| `POST /parties/{id}/threads/{thread}/check` | Asks the coordinator whether that question still needs an answer: it closes it or says why. 404 when it is not open |
 | `POST /party-agent/{tool}` | The agents' own door, with the party's key in `X-Party-Agent` instead of the token |
 
 - **`models`** has one model for each of `coordinator`, `engineer`, `researcher`, `verifier` and
@@ -242,8 +243,9 @@ engineers share the folder and work one at a time.
   headline, body, finished, created_at}`. `finished` marks something you were waiting for. The
   last headline is the party's `headline`. A working agent's `doing` is what it last said it was at.
 - **`questions`**: `{id, party_id, party_title, project_id, project_name, author, role, title, body,
-  options, created_at}`. `id` is the thread's: a comment on it is the answer, whether it is one of
+  options, created_at, checking, kept_at, kept_note}`. `id` is the thread's: a comment on it is the answer, whether it is one of
   `options` or your own words. An agent closes a question that no longer needs one.
+  The coordinator looks again at those over an hour old when it is woken, and `kept_note` is why one still matters.
 - **What the phone is told.** `ask` is for questions: `remind` (default: at once, and after 2, 10
   and 34 hours between 9:00 and 21:00 on the server's clock), `once` or `off`. A new party starts
   with the last one set. `notify` is for progress: `steps` (default: each finished step) or `end`.

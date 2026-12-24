@@ -58,3 +58,34 @@ def test_the_choice_is_kept_for_the_next_party(env, client, project):
     assert told(room) == [] and len(client.get("/party-questions").json()) == 1
     assert Room(env, client, project).get()["party"]["ask"] == "off"
     assert client.patch(f"/parties/{room.id}", json={"ask": "never"}).status_code == 422
+
+
+def test_whether_an_old_one_still_matters(room):
+    n = ask(room)
+    url = f"/parties/{room.id}/threads/{n}/check"
+    room.say("coordinator")
+    assert room.c.post(url).json()["checking"] is True and room.c.post(url).status_code == 200
+    room.heard("Coordinator", "still needs an answer")
+    assert len(room.db("SELECT 1 FROM messages WHERE text LIKE '%still needs an answer%'")) == 1
+    room.call("forum_keep", thread=n, why="The test of the number waits on it.")
+    q, = room.c.get("/party-questions").json()
+    assert (q["checking"], q["kept_note"]) == (False, "The test of the number waits on it.") and q["kept_at"]
+    room.call("forum_close", thread=n, why="It works without.")
+    assert room.c.post(url).status_code == 404
+    assert "not an open question" in room.call("forum_keep", code=409, thread=n, why="x")
+
+
+def test_the_coordinator_looks_at_old_ones_when_it_wakes(room):
+    n = ask(room)
+    with room.c.app.state.party.conn() as conn:
+        assert questions.old_ones(conn, room.id) == ""
+        conn.execute("UPDATE party_posts SET created_at = created_at - 7200 WHERE id = ?", (n,))
+        assert f"thread {n} from Coordinator, 2h ago" in questions.old_ones(conn, room.id)
+        questions.keep(conn, n, "Yes")
+        assert questions.old_ones(conn, room.id) == ""
+        conn.execute("UPDATE party_posts SET kept_at = kept_at - 7 * 3600 WHERE id = ?", (n,))
+        assert questions.old_ones(conn, room.id)
+        conn.commit()
+    room.say("coordinator")
+    room.c.post(f"/parties/{room.id}/threads", json={"body": "How is it going?"})
+    assert f"thread {n} from Coordinator" in room.heard("Coordinator", "How is it going?")

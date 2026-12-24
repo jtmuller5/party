@@ -9,7 +9,7 @@ import {toast} from '../components/Toast';
 import {Md} from '../components/ui';
 import {Button, Field} from '../loops/loop/form';
 import {useTheme} from '../theme';
-import {ago} from '../units/stats';
+import {agoText} from '../units/stats';
 import {usePolled} from './pieces';
 
 /** Every open question for you, from every party. Empty on a server that has none. */
@@ -73,6 +73,18 @@ export function QuestionCard({
     }
     setBusy('');
   };
+  const check = async () => {
+    setBusy('check');
+    try {
+      await partiesApi.checkQuestion(q.party_id, q.id);
+      setWriting(false);
+      toast('The coordinator is checking');
+      onAnswered();
+    } catch (e) {
+      Alert.alert('Could not ask', errorText(e));
+    }
+    setBusy('');
+  };
   if (sent) return null;
   return (
     <View style={{backgroundColor: t.warnSoft, borderRadius: 14, padding: 14, marginBottom: 12}}>
@@ -80,15 +92,17 @@ export function QuestionCard({
         <View style={{flexDirection: 'row', alignItems: 'center'}}>
           <CircleHelp color={t.warn} size={16} />
           <Text numberOfLines={1} style={{flex: 1, color: t.warn, fontSize: 13, fontWeight: '700', marginLeft: 6}}>
-            {`${from ? q.party_title : `${q.author} asks you`} · ${ago(q.created_at)}`}
+            {from ? q.party_title : `${q.author} asks you`}
           </Text>
         </View>
         <Text style={{color: t.text, fontSize: 17, lineHeight: 23, fontWeight: '700', marginTop: 6}}>{q.title}</Text>
+        <Text style={{color: t.muted, fontSize: 13, marginTop: 2}}>{`Asked ${askedAt(q.created_at)}`}</Text>
         {!!q.body && (
           <Text numberOfLines={3} style={{color: t.text, fontSize: 14, lineHeight: 20, marginTop: 4}}>
             {q.body.replace(/[*`#]/g, '').replace(/\s+/g, ' ')}
           </Text>
         )}
+        <Standing question={q} />
       </Pressable>
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
         {q.options.map(o => (
@@ -101,6 +115,7 @@ export function QuestionCard({
           question={q}
           busy={busy}
           onAnswer={answer}
+          onCheck={check}
           onThread={() => {
             setWriting(false);
             onOpen();
@@ -111,13 +126,30 @@ export function QuestionCard({
   );
 }
 
-function Answer({question: q, busy, onAnswer, onThread}: {question: PartyQuestion; busy: string; onAnswer: (text: string) => void; onThread: () => void}) {
+/** "4h ago, 9:12" today; with the day before that. */
+export function askedAt(ts: number, now = new Date()): string {
+  const d = new Date(ts * 1000);
+  const time = `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const day = d.toDateString() === now.toDateString() ? '' : `${d.toDateString().slice(0, 10)} `;
+  return `${agoText(ts, now.getTime() / 1000)}, ${day}${time}`;
+}
+
+/** Whether it still matters, once somebody looked. */
+function Standing({question: q}: {question: PartyQuestion}) {
+  const t = useTheme();
+  const text = q.checking ? 'The coordinator is checking whether this still matters.' : q.kept_at ? `Still needed (checked ${agoText(q.kept_at)}): ${q.kept_note}` : '';
+  return text ? <Text style={{color: t.muted, fontSize: 13, lineHeight: 18, marginTop: 6}}>{text}</Text> : null;
+}
+
+function Answer({question: q, busy, onAnswer, onCheck, onThread}: {question: PartyQuestion; busy: string; onAnswer: (text: string) => void; onCheck: () => void; onThread: () => void}) {
   const t = useTheme();
   const [text, setText] = useState('');
   return (
     <View style={{paddingHorizontal: 16, paddingBottom: 8}}>
-      <Text style={{color: t.muted, fontSize: 13, marginBottom: 6}}>{`${q.author} · ${q.party_title}`}</Text>
+      <Text numberOfLines={1} style={{color: t.muted, fontSize: 13}}>{`${q.author} · ${q.party_title}`}</Text>
+      <Text style={{color: t.muted, fontSize: 13, marginBottom: 6}}>{`Asked ${askedAt(q.created_at)}`}</Text>
       {!!q.body && <Md text={q.body} />}
+      <Standing question={q} />
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 12}}>
         {q.options.map(o => (
           <Button key={o} kind="outline" label={o} busy={busy === o} disabled={!!busy} onPress={() => onAnswer(o)} />
@@ -128,6 +160,7 @@ function Answer({question: q, busy, onAnswer, onThread}: {question: PartyQuestio
       <Button label="Send" busy={!!text && busy === text.trim()} disabled={!text.trim() || !!busy} onPress={() => onAnswer(text.trim())} />
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8}}>
         <Button kind="text" label="You decide" disabled={!!busy} onPress={() => onAnswer('You decide: go on with what you think is best.')} />
+        {!q.checking && <Button kind="text" label="Still needed?" busy={busy === 'check'} disabled={!!busy} onPress={onCheck} />}
         <Button kind="text" label="Open the thread" onPress={onThread} />
       </View>
     </View>

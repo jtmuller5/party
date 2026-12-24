@@ -7,7 +7,7 @@ import os
 import secrets
 import time
 
-from . import memory, store, workspace
+from . import memory, questions, store, workspace
 from .engine import AGENTS_MAX, Engine, Refused
 from .store import COORDINATOR
 
@@ -246,8 +246,16 @@ def forget(eng: Engine, tx, p, me, args) -> str:
     return f"Forgot note {note['id']}."
 
 
+def forum_keep(eng: Engine, tx, p, me, args) -> str:
+    n = _thread(args)
+    if n not in [q["id"] for q in store.open_questions(tx.conn, p["id"], to_user=True)]:
+        raise Refused(f"thread {n} is not an open question to the user")
+    questions.keep(tx.conn, n, _str(args, "why"))
+    return "Kept. The user sees why on the question."
+
+
 FORUM = {f.__name__: f for f in (forum_list, forum_read, forum_post, forum_comment, forum_close)}
-TEAM = {f.__name__: f for f in (create_agent, list_agents, message_agent, stop_agent, update_user, remember, forget, finish)}
+TEAM = {f.__name__: f for f in (create_agent, list_agents, message_agent, stop_agent, forum_keep, update_user, remember, forget, finish)}
 
 
 def run(eng: Engine, key: str, name: str, args: dict) -> str:

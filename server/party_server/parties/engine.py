@@ -449,7 +449,7 @@ class Engine:
         store.update(tx.conn, "parties", party_id, nudges=0)
         text = "\n\n---\n\n".join(e["text"] for e in events)
         news = self._news(tx, party_id, COORDINATOR, p["seen_post"], "parties", party_id, text)
-        self._say(tx, p["coordinator_chat"], text + news)
+        self._say(tx, p["coordinator_chat"], text + news + questions.old_ones(tx.conn, party_id))
         return True
 
     def _news(self, tx, party_id: str, name: str, seen: int, table: str, row_id: str, told: str) -> str:

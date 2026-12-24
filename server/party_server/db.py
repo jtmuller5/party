@@ -164,6 +164,10 @@ COLUMNS: list[tuple[str, str]] = [
     ("party_posts", "options TEXT NOT NULL DEFAULT '[]'"),
     ("party_posts", "closed_at REAL"),
     ("party_posts", "reminded INTEGER NOT NULL DEFAULT 0"),
+    # ... and whether an old one still matters: when the user asked, and what the coordinator said.
+    ("party_posts", "check_asked REAL"),
+    ("party_posts", "kept_at REAL"),
+    ("party_posts", "kept_note TEXT NOT NULL DEFAULT ''"),
     # 2026-12-24: what the coordinator is told without being woken for it (parties/).
     ("party_events", "quiet INTEGER NOT NULL DEFAULT 0"),
     # 2026-12-24: the user's own agent this one is (parties/roster.py), '' for one the coordinator made.

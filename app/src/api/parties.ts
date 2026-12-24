@@ -96,6 +96,11 @@ export type PartyQuestion = {
   body: string;
   options: string[];
   created_at: number;
+  /** You asked whether it still matters, and the coordinator is looking. */
+  checking?: boolean;
+  /** When the coordinator last said that it does, and why. */
+  kept_at?: number | null;
+  kept_note?: string;
 };
 
 /** When the phone is told of a question: at once and again while it waits, at once, or not. */
@@ -150,6 +155,7 @@ export type PartyInput = {
 const e = encodeURIComponent;
 
 export const partiesApi = {
+  checkQuestion: (id: string, thread: number) => call<PartyQuestion>('POST', `/parties/${e(id)}/threads/${thread}/check`),
   questions: () => call<PartyQuestion[]>('GET', '/party-questions'),
   list: (projectId = '') => call<Party[]>('GET', `/parties${projectId ? `?project_id=${e(projectId)}` : ''}`),
   defaults: () => call<{models: PartyModels; max_agents: number; crew?: string[]}>('GET', '/parties/defaults'),

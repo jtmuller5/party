@@ -83,6 +83,9 @@ CREATE TABLE IF NOT EXISTS party_posts (
     options    TEXT NOT NULL DEFAULT '[]',     -- JSON: the answers a question for the user offers
     closed_at  REAL,                           -- a question withdrawn without an answer
     reminded   INTEGER NOT NULL DEFAULT 0,     -- how many of questions.REMIND have passed
+    check_asked REAL,                          -- the user asked whether it still needs an answer
+    kept_at    REAL,                           -- the coordinator last said that it does
+    kept_note  TEXT NOT NULL DEFAULT '',       -- and why
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL                   -- a thread's last activity
 );

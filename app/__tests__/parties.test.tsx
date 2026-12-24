@@ -38,6 +38,11 @@ test('a question is answered where you see it: on Parties, in For you and in its
   await narrow(r, 'for you');
   await press(r, 'Something else');
   await narrow(r, 'answer');
+  expect(texts(r)).toContain('Asked 2m ago, ');
+  await press(r, 'Still needed?');
+  await settle(4);
+  expect(texts(r)).toContain('The coordinator is checking whether this still matters.');
+  await press(r, 'Something else');
   await type(r, 'Your answer', ' Only on the phone ');
   await press(r, 'Send');
   expect(comment).toHaveBeenCalledWith('pt_demo', 4, 'Only on the phone');
