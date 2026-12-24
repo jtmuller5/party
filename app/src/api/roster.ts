@@ -39,6 +39,10 @@ export const rosterApi = {
   draft: (text: string) => call<AgentDraft>('POST', '/roster/draft', {text}),
   add: (a: AgentFields) => call<RosterAgent>('POST', '/roster', a),
   change: (id: string, a: Partial<AgentFields>) => call<RosterAgent>('PATCH', `/roster/${e(id)}`, a),
+  /** For an agent a party's coordinator made: a name and a prompt from what it did, */
+  draftFrom: (partyId: string, member: string) => call<Pick<AgentFields, 'name' | 'role' | 'prompt'>>('POST', `/parties/${e(partyId)}/agents/${e(member)}/draft`),
+  /** and it is one of yours from then on. */
+  keep: (partyId: string, member: string, f: AgentFields) => call<RosterAgent>('POST', `/parties/${e(partyId)}/agents/${e(member)}/keep`, f),
   retire: (id: string) => call<void>('DELETE', `/roster/${e(id)}`),
 };
 

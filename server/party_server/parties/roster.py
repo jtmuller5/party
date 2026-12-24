@@ -151,12 +151,17 @@ def list_roster(app: Party = Depends(party)):
 @router.post("/roster")
 def add(body: AgentIn, app: Party = Depends(party)):
     with app.conn() as conn:
-        new, now = _checked(conn, body), time.time()
-        roster_id = store.new_id("pa_")
-        conn.execute("INSERT INTO party_roster (id, name, role, prompt, model, look, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                     (roster_id, new["name"], new["role"], new["prompt"], new["model"], new.get("look", ""), now, now))
+        roster_id = _insert(conn, _checked(conn, body))
         conn.commit()
         return row(conn, get(conn, roster_id))
+
+
+def _insert(conn, new: dict, earned: int = 0, tasks: int = 0) -> str:
+    roster_id, now = store.new_id("pa_"), time.time()
+    conn.execute("INSERT INTO party_roster (id, name, role, prompt, model, look, xp, tasks, created_at, updated_at)"
+                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (roster_id, new["name"], new["role"], new["prompt"], new["model"], new.get("look", ""), earned, tasks, now, now))
+    return roster_id
 
 
 DRAFTER = """You set up an AI agent from a short description of it. The agent works in a team: a coordinator gives it tasks in a software or research project. Answer with one JSON object and nothing else:
@@ -197,6 +202,10 @@ def draft(body: DraftIn, app: Party = Depends(party)):
     text = body.text.strip()[:PROMPT_MAX]
     if not text:
         raise HTTPException(400, "say what the agent should be like")
+    return _write(app, text)
+
+
+def _write(app: Party, text: str) -> dict:
     if not app.config.gateway:
         raise HTTPException(503, "Party has no LLM gateway set up to write it with")
     with app.conn() as conn:
@@ -211,6 +220,64 @@ def draft(body: DraftIn, app: Party = Depends(party)):
         except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
             errors.append(f"{model}: {e}")
     raise HTTPException(502, "could not write it: " + "; ".join(errors))
+
+
+# --- Keeping one the coordinator made ----------------------------------------------------
+
+def _made(conn, party_id: str, member_id: str):
+    m = store.get_member(conn, member_id)
+    if not m or m["party_id"] != party_id:
+        raise HTTPException(404, "no such agent")
+    if m["roster_id"]:
+        raise HTTPException(409, f"{m['name']} is one of your agents already.")
+    return m
+
+
+@router.post("/parties/{party_id}/agents/{member_id}/draft")
+def draft_from(party_id: str, member_id: str, app: Party = Depends(party)):
+    """A name and a prompt for an agent of a party, from what it did there. Saves nothing."""
+    with app.conn() as conn:
+        m = _made(conn, party_id, member_id)
+        flagged = [c["body"] for c in store.comments(conn, m["thread_id"]) if c["kind"] == "flag"]
+    got = _write(app, f"A {m['role']} to keep for later projects, because it did well. Describe the kind of work it is good at and how it "
+                      f"goes about it, in general terms, from this example of its work.\n\nThe task it had: {m['title']}\n{m['task'][:1500]}"
+                 + (f"\n\nIts report: {m['report'][:2500]}" if m["report"] else "")
+                 + (f"\n\nWhat its checker once found wrong, so what it should watch for: {flagged[-1][:600]}" if flagged else ""))
+    return got | {"role": m["role"]}
+
+
+@router.post("/parties/{party_id}/agents/{member_id}/keep")
+def keep(party_id: str, member_id: str, body: AgentIn, app: Party = Depends(party)):
+    """An agent the coordinator made becomes one of the user's own: on the roster, with what it
+    has earned, and under its new name in this party too. It goes on with what it was doing."""
+    with app.parties._tx() as tx:
+        conn = tx.conn
+        m, new = _made(conn, party_id, member_id), _checked(conn, body)
+        name, old = new["name"], m["name"]
+        if any(x["id"] != m["id"] and store.plain(x["name"]) == store.plain(name) for x in store.members(conn, party_id)):
+            raise HTTPException(409, f"There is another {name} in this party.")
+        passed = m["check_state"] == "ok"
+        roster_id = _insert(conn, new, _earned(conn, m["chat_id"]) + CHECK_XP * passed, int(passed))
+        store.update(conn, "party_members", m["id"], roster_id=roster_id, name=name, was=old)
+        for a, b in ((old, name), (f"{old}'s checker", f"{name}'s checker")):
+            conn.execute("UPDATE party_posts SET author = ? WHERE party_id = ? AND author = ?", (b, party_id, a))
+            conn.execute("UPDATE party_posts SET to_name = ? WHERE party_id = ? AND to_name = ?", (b, party_id, a))
+        conn.execute("UPDATE chats SET title = ? WHERE id = ?", (f"{name} · {m['title']}", m["chat_id"]))
+        conn.execute("UPDATE chats SET title = ? WHERE id = ?", (f"Checker of {name}", m["checker_chat"]))
+        app.parties._event(tx, party_id, f"The user kept {old} as one of their own agents. It is called {name} from now on, here too.", quiet=True)
+        out = row(conn, get(conn, roster_id))
+    return out
+
+
+def _earned(conn, chat_id: str) -> int:
+    """What its turns so far would have earned it (xp.turn_xp)."""
+    total, asked = 0, None
+    for r in conn.execute("SELECT role, created_at FROM messages WHERE chat_id = ? ORDER BY id", (chat_id,)):
+        if r["role"] == "user":
+            asked = asked or r["created_at"]
+        elif asked:
+            total, asked = total + xp.turn_xp(r["created_at"] - asked), None
+    return total
 
 
 def _one(conn, roster_id: str):

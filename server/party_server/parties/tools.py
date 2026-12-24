@@ -97,7 +97,7 @@ def create_agent(eng: Engine, tx, p, me, args) -> str:
     team = store.members(tx.conn, p["id"])
     if len(team) >= AGENTS_MAX:
         raise Refused(f"this party already had {AGENTS_MAX} agents, the most it may have: use message_agent on one of them, or finish")
-    name = f"{role.capitalize()} {sum(m['role'] == role and not m['roster_id'] for m in team) + 1}"
+    name = f"{role.capitalize()} {sum(m['role'] == role and (not m['roster_id'] or bool(m['was'])) for m in team) + 1}"
     now, member_id = time.time(), store.new_id("pm_")
     thread = store.post(tx.conn, p["id"], COORDINATOR, "coordinator", "task", title, task, to=name)
     tx.conn.execute("INSERT INTO party_members (id, party_id, role, name, title, task, agent_key, thread_id, seen_post, created_at, updated_at)"

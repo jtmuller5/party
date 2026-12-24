@@ -144,3 +144,40 @@ def test_agents_at_once_is_remembered(env, client, project):
     assert last() == 8
     client.patch(f"/parties/{room.id}", json={"max_agents": 2})
     assert last() == 2 and Room(env, client, project).get()["party"]["max_agents"] == 2
+
+
+def test_one_the_coordinator_made_is_kept(env, client, project, monkeypatch):
+    room = Room(env, client, project)
+    room.call("create_agent", role="researcher", title="Roads", task="Find out who mends the roads")
+    room.call("create_agent", role="researcher", title="Law", task="Find the law")
+    room.until("Researcher 1", "working")
+    room.call("forum_post", who="Researcher 1", kind="question", title="Which country?", body="?", to="user")
+    m = room.agent("Researcher 1")
+    url = f"/parties/{room.id}/agents/{m['id']}/keep"
+    assert client.post(url, json={"name": "Researcher 9", "role": "researcher"}).status_code == 400
+    got = client.post(url, json={"name": "Rae", "role": "researcher", "prompt": "You name your sources."})
+    assert got.status_code == 200 and got.json()["parties"] == 1 and got.json()["working"]
+    a = room.agent("Rae")
+    assert (a["id"], a["roster_id"], a["status"], a["level"]) == (m["id"], got.json()["id"], "working", 1)
+    assert room.agent("Researcher 1") == {} and [q["author"] for q in room.get()["questions"]] == ["Rae"]
+    assert client.post(url, json={"name": "Rex", "role": "researcher"}).status_code == 409
+    # Its old name still finds it, and nobody else gets that name.
+    assert "Told Rae" in room.call("message_agent", agent="Researcher 1", message="Go on")
+    assert "Researcher 3" in room.call("create_agent", role="researcher", title="T", task="t")
+    n = room.thread(a["thread_id"])["thread"]["id"]
+    room.call("forum_comment", thread=n, body="@Researcher 1 and @Rae: look")
+    assert [x["name"] for x in client.get("/roster").json()] == ["Rae"]
+
+
+def test_a_draft_from_what_an_agent_did(env, project, monkeypatch):
+    client, asked = env.client(gateway="http://gateway"), []
+    room = Room(env, client, client.post("/projects", json={"name": "Q", "path": str(env.project_dir), "kind": "app"}).json()
+                if not client.get("/projects").json() else client.get("/projects").json()[0])
+    room.call("create_agent", role="verifier", title="Try the form", task="Send it empty")
+    from party_server.parties import roster
+    monkeypatch.setattr(roster.competition_draft, "ask", lambda g, model, messages, app: asked.append(messages[1]["content"])
+                        or '{"name": "Vic", "role": "engineer", "prompt": "You try the odd cases."}')
+    m = room.agent("Verifier 1")
+    got = client.post(f"/parties/{room.id}/agents/{m['id']}/draft").json()
+    assert got == {"name": "Vic", "role": "verifier", "prompt": "You try the odd cases."}
+    assert "Send it empty" in asked[0] and client.get("/roster").json() == []

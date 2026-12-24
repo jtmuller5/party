@@ -277,6 +277,8 @@ work, and tagging it in the forum while it is `idle` makes your words its task.
 | `POST /roster` | `{name, role, prompt?, model?, look?}` |
 | `PATCH /roster/{id}` | Any of the same. A new prompt holds from the agent's next turn, in every party |
 | `DELETE /roster/{id}` | Retires it. It stays in the parties it is in |
+| `POST /parties/{id}/agents/{agent}/draft` | A name and a prompt for an agent the coordinator made, from what it did. Saves nothing. Needs the gateway |
+| `POST /parties/{id}/agents/{agent}/keep` | The fields of `POST /roster`: that agent is one of yours from now on, with what it earned, and carries its new name in the party too. 409 when it is one already |
 | `GET /party-groups` | `[{id, name, agents}]`: named sets of your agents, to pick together. `agents` are roster ids |
 | `POST /party-groups` | `{name, agents}` |
 | `PATCH /party-groups/{id}` | `{name?, agents?}` |

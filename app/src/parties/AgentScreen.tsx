@@ -1,4 +1,4 @@
-import React, {useState} from 'react';
+import React, {useEffect, useState} from 'react';
 import {Alert, ScrollView, Text, View} from 'react-native';
 
 import {errorText} from '../api/client';
@@ -13,17 +13,19 @@ import {Figure} from './Figure';
 import {drawnLook, Look, lookFrom} from './look';
 import {LookSheet} from './LookSheet';
 import {AgentMemory} from './Memory';
+import type {PartyAgent} from '../api/parties';
 
 /**
  * ONE OF YOUR AGENTS, or a new one. A new one can be described in a sentence: the server
- * writes the name, the role and the prompt, which stay yours to change before you save.
+ * writes the name, the role and the prompt, which stay yours to change before you save. With
+ * [from] it is one a party's coordinator made, to keep: written from what it did there.
  */
-export default function AgentScreen({agent, onSaved, onRetired}: {agent?: RosterAgent; onSaved: (a: RosterAgent) => void; onRetired?: () => void}) {
+export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: RosterAgent; from?: {partyId: string; member: PartyAgent}; onSaved: (a: RosterAgent) => void; onRetired?: () => void}) {
   const t = useTheme();
   const nav = useNav();
   const insets = useSafeAreaInsets();
   const models = useModels();
-  const [f, setF] = useState<AgentFields & {look: Look}>(() => (agent ? {name: agent.name, role: agent.role, prompt: agent.prompt, model: agent.model, look: lookFrom(agent.id, agent.look)} : {name: '', role: 'engineer', prompt: '', model: '', look: drawnLook(String(Math.random()))}));
+  const [f, setF] = useState<AgentFields & {look: Look}>(() => (agent ? {name: agent.name, role: agent.role, prompt: agent.prompt, model: agent.model, look: lookFrom(agent.id, agent.look)} : {name: '', role: from?.member.role ?? 'engineer', prompt: '', model: '', look: drawnLook(from?.member.id ?? String(Math.random()))}));
   const gone = models?.find(m => m.id === f.model)?.unavailable;
   const [about, setAbout] = useState('');
   const [writing, setWriting] = useState(false);
@@ -34,17 +36,19 @@ export default function AgentScreen({agent, onSaved, onRetired}: {agent?: Roster
   const write = async () => {
     setWriting(true);
     try {
-      set(await rosterApi.draft(about.trim()));
+      set(await (from ? rosterApi.draftFrom(from.partyId, from.member.id) : rosterApi.draft(about.trim())));
     } catch (e) {
       Alert.alert('Could not write it', errorText(e));
     }
     setWriting(false);
   };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => void (from && write()), []);
   const save = async () => {
     setSaving(true);
     try {
       const fields = {...f, name: f.name.trim(), prompt: f.prompt.trim()};
-      const saved = agent ? await rosterApi.change(agent.id, fields) : await rosterApi.add(fields);
+      const saved = agent ? await rosterApi.change(agent.id, fields) : from ? await rosterApi.keep(from.partyId, from.member.id, fields) : await rosterApi.add(fields);
       nav.pop();
       onSaved(saved);
     } catch (e) {
@@ -72,9 +76,10 @@ export default function AgentScreen({agent, onSaved, onRetired}: {agent?: Roster
 
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
-      <Header title={agent ? agent.name : 'New agent'} actions={<HeaderAction label={saving ? 'Saving…' : 'Save'} disabled={saving || writing || !f.name.trim()} onPress={save} />} />
+      <Header title={agent ? agent.name : from ? `Add ${from.member.name}` : 'New agent'} subtitle={writing && from ? 'Writing it from what it did…' : undefined} actions={<HeaderAction label={saving ? 'Saving…' : 'Save'} disabled={saving || writing || !f.name.trim()} onPress={save} />} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 16, paddingBottom: insets.bottom + 48}}>
-        {!agent && (
+        {!!from && <Text style={{color: t.muted, fontSize: 14, lineHeight: 20, marginBottom: 18}}>It joins your agents with the experience it has so far, and goes on with its work in this party under its new name.</Text>}
+        {!agent && !from && (
           <View style={{marginBottom: 22}}>
             <Heading text="Describe it" first />
             <Field

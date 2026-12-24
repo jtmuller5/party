@@ -776,10 +776,12 @@ class Engine:
         """Who is mentioned as @Engineer 1."""
         low, out = (body or "").lower(), []
         # The longest names first, each taken out once found: "@Ada Two" is not also "@Ada".
-        for n in sorted([m["name"] for m in store.members(tx.conn, p["id"])] + [COORDINATOR], key=len, reverse=True):
+        team = store.members(tx.conn, p["id"])
+        called = {m["was"]: m["name"] for m in team if m["was"]} | {m["name"]: m["name"] for m in team} | {COORDINATOR: COORDINATOR}
+        for n in sorted(called, key=len, reverse=True):
             low, hits = re.subn(r"@" + re.escape(n.lower()) + r"(?!\w)", " ", low)
-            if hits:
-                out.append(n)
+            if hits and called[n] not in out:
+                out.append(called[n])
         return out
 
     def _mentions(self, tx, p, body: str, words: str, told: set) -> None:

@@ -161,6 +161,8 @@ COLUMNS: list[tuple[str, str]] = [
     # 2026-12-24: what an agent of a party runs on while its own model is off, in words.
     ("parties", "model_note TEXT NOT NULL DEFAULT ''"),
     ("party_members", "model_note TEXT NOT NULL DEFAULT ''"),
+    # 2026-12-24: the name the coordinator gave it, for one the user has kept as their own since.
+    ("party_members", "was TEXT NOT NULL DEFAULT ''"),
     # 2026-12-24: questions for the user (parties/questions.py): remind | once | off, the
     # answers on offer, when it was closed unanswered, and how often the phone was told again.
     ("parties", "ask TEXT NOT NULL DEFAULT 'remind'"),

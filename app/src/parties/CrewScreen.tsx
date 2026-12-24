@@ -4,12 +4,14 @@ import {List} from 'lucide-react-native';
 
 import {agentStatus, partiesApi, Party, PartyAgent} from '../api/parties';
 import {roleLabel} from '../api/roster';
+import {toast} from '../components/Toast';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {Button} from '../loops/loop/form';
 import {openLoopChat} from '../loops/openChat';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
+import AgentScreen from './AgentScreen';
 import {AgentsSheet} from './AgentsSheet';
 import {Formation, GOLD, INK, NIGHT, Stander} from './Formation';
 import {usePolled} from './pieces';
@@ -109,6 +111,24 @@ export default function CrewScreen({id, onChanged}: {id: string; onChanged?: () 
               <Button
                 label="Open task"
                 onPress={() => nav.push(`thread-${thread.id}`, () => <ThreadScreen partyId={id} threadId={thread.id} title={thread.title} agents={agents} onChanged={changed} />)}
+              />
+            )}
+            {!!a && !a.roster_id && (
+              <Button
+                kind="outline"
+                label="Add to my agents"
+                onPress={() =>
+                  nav.push(`keep-${a.id}`, () => (
+                    <AgentScreen
+                      from={{partyId: id, member: a}}
+                      onSaved={saved => {
+                        setChosen(saved.id);
+                        toast(`${saved.name} is one of your agents now`);
+                        changed();
+                      }}
+                    />
+                  ))
+                }
               />
             )}
             {!!chat && <Button kind={thread ? 'outline' : undefined} label={a ? 'Transcript' : 'Open chat'} onPress={() => openLoopChat(nav, chat, one.name)} />}

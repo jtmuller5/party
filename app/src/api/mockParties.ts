@@ -211,6 +211,14 @@ export function mockParties(method: string, parts: string[], query: string, body
   if (parts[2] === 'agents') {
     const a = d.agents.find(x => x.id === parts[3]);
     if (!a) return undefined;
+    if (parts[4] === 'draft') return {name: 'Rae', role: a.role, prompt: 'You measure first, then you fix the largest cause.'};
+    if (parts[4] === 'keep') {
+      const kept = mockRoster('POST', ['roster'], body, now) as RosterAgent;
+      const th = d.threads.find(x => x.id === a.thread_id);
+      if (th) th.agent = kept.name;
+      Object.assign(a, {name: kept.name, roster_id: kept.id, look: kept.look, level: kept.level});
+      return kept;
+    }
     Object.assign(a, {status: 'stopped', busy: false});
     d.party.agents_working = d.agents.filter(x => x.busy).length;
     return a;

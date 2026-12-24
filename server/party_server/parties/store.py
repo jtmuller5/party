@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS party_members (
     checker_chat TEXT NOT NULL DEFAULT '',
     agent_key    TEXT NOT NULL,
     roster_id    TEXT NOT NULL DEFAULT '',     -- the user's own agent this one is, '' for one the coordinator made
+    was          TEXT NOT NULL DEFAULT '',     -- its name before the user kept it (roster.keep)
     thread_id    INTEGER NOT NULL DEFAULT 0,   -- its task's thread in the forum
     workdir      TEXT NOT NULL DEFAULT '',     -- its own git worktree, or the project's folder
     branch       TEXT NOT NULL DEFAULT '',     -- '' when it works in the project's folder
@@ -189,7 +190,9 @@ def members(conn, party_id: str) -> list:
 
 
 def member_named(conn, party_id: str, name: str):
-    return next((m for m in members(conn, party_id) if plain(m["name"]) == plain(name)), None)
+    """By its name, or by the one it had before the user kept it, which others may still use."""
+    team = members(conn, party_id)
+    return next((m for key in ("name", "was") for m in team if plain(name) and plain(m[key]) == plain(name)), None)
 
 
 def update(conn, table: str, row_id: str, **sets) -> None:

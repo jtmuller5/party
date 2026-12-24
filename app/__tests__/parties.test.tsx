@@ -104,6 +104,26 @@ test('who works on a party, in formation', async () => {
   await done(r);
 });
 
+test('one the coordinator made is kept as one of yours', async () => {
+  const keep = jest.spyOn(rosterApi, 'keep');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, /^Party Make/);
+  await press(r, 'Agents');
+  await narrow(r, 'crew with Keep');
+  await press(r, 'Add to my agents');
+  await settle(4);
+  await narrow(r, 'keep');
+  await press(r, 'Save');
+  await settle(4);
+  expect(keep.mock.calls[0].slice(0, 2)).toEqual(['pt_demo', 'm2']);
+  expect(keep.mock.calls[0][2]).toMatchObject({name: 'Rae', role: 'engineer', prompt: 'You measure first, then you fix the largest cause.', look: drawnLook('m2')});
+  expect(texts(r)).toContain('Load the icons after the first screen');
+  expect(texts(r)).toContain('Engineer · level 1');
+  expect(() => r.root.findByProps({accessibilityLabel: 'Add to my agents'})).toThrow();
+  await done(r);
+});
+
 test('models that are off are not offered, and one an agent has says so', async () => {
   const models = [{id: 'a', label: 'A'}, {id: 'b', label: 'B', unavailable: 'Its server does not answer'}];
   expect(modelOptions(models, '').map(o => o.value)).toEqual(['', 'a']);
