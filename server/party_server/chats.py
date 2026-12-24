@@ -380,6 +380,9 @@ class ChatRunner:
                 self._finish(chat_id, msg, error="the chat is open in the Claude app; bring it back to send")
                 return
             runs = chat["model"] or get_settings(conn)["chat_model"]
+        if chat["source"] == "party":
+            runs = self.app.parties.stand_in(chat, runs)
+        with self.app.conn() as conn:
             try:
                 model, extra = models.resolve(conn, runs, self.app.config.gateway)
             except LookupError as e:

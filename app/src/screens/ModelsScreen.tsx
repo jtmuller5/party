@@ -29,8 +29,8 @@ export function useChoices(): {choices: ChatModel[]; label: (id: string) => stri
   const listed = useModelList(d.gateway || null);
   const shared: ChatModel[] = listed.length
     ? listed
-    : d.models.filter(m => m.builtin && m.id).map(m => ({id: m.id, label: m.label, group: m.id.startsWith('gw:') ? 'Local servers' : 'Claude Code'}));
-  const choices = [...shared, ...d.models.filter(m => !m.builtin).map(m => ({id: m.id, label: m.label, group: 'Added here'}))];
+    : d.models.filter(m => m.builtin && m.id).map(m => ({id: m.id, label: m.label, unavailable: m.unavailable, group: m.id.startsWith('gw:') ? 'Local servers' : 'Claude Code'}));
+  const choices = [...shared, ...d.models.filter(m => !m.builtin).map(m => ({id: m.id, label: m.label, unavailable: m.unavailable, group: 'Added here'}))];
   const label = (id: string) => modelLabel([...choices, ...d.models], id);
   return {choices, label};
 }
@@ -126,7 +126,7 @@ export default function ModelsScreen() {
           </React.Fragment>
         ))}
         <SheetHeading text="Yours" />
-        {yours.map(m => row(m))}
+        {yours.map(m => row(m, m.unavailable))}
         {!yours.length && (
           <Text style={{color: t.muted, fontSize: 14, paddingHorizontal: 16, paddingTop: 4}}>
             None yet. Add your own server, or another model name on your Claude plan.

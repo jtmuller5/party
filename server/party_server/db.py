@@ -158,6 +158,9 @@ CREATE TABLE IF NOT EXISTS dismissed_suggestions (
 COLUMNS: list[tuple[str, str]] = [
     # 2026-12-24: when a party tells the user's phone: steps | end.
     ("parties", "notify TEXT NOT NULL DEFAULT 'steps'"),
+    # 2026-12-24: what an agent of a party runs on while its own model is off, in words.
+    ("parties", "model_note TEXT NOT NULL DEFAULT ''"),
+    ("party_members", "model_note TEXT NOT NULL DEFAULT ''"),
     # 2026-12-24: questions for the user (parties/questions.py): remind | once | off, the
     # answers on offer, when it was closed unanswered, and how often the phone was told again.
     ("parties", "ask TEXT NOT NULL DEFAULT 'remind'"),

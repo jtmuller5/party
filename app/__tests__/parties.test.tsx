@@ -7,6 +7,7 @@ import {Alert, Dimensions, PixelRatio} from 'react-native';
 
 import {canCheck, partiesApi, partyOfNote} from '../src/api/parties';
 import {groupsApi, memoryApi, rosterApi} from '../src/api/roster';
+import {modelOptions} from '../src/loops/loop/store';
 import {formation} from '../src/parties/Formation';
 import {drawnLook, lookFrom, shade} from '../src/parties/look';
 import {mentioned} from '../src/parties/Mentions';
@@ -100,6 +101,21 @@ test('who works on a party, in formation', async () => {
   await press(r, /^Coordinator, w/);
   expect(texts(r)).toContain('Open chat');
   await narrow(r, 'crew, coordinator');
+  await done(r);
+});
+
+test('models that are off are not offered, and one an agent has says so', async () => {
+  const models = [{id: 'a', label: 'A'}, {id: 'b', label: 'B', unavailable: 'Its server does not answer'}];
+  expect(modelOptions(models, '').map(o => o.value)).toEqual(['', 'a']);
+  expect(modelOptions(models, 'b').map(o => o.label)).toEqual(['Default (as chats)', 'A', 'B · off now']);
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Your agents');
+  await press(r, 'New agent');
+  expect(texts(r)).toContain("If it is ever off, the agent runs on the party's model");
+  await press(r, 'Model');
+  expect(texts(r)).toContain('Local Qwen on the workstation');
+  expect(texts(r)).not.toContain('The big one');
   await done(r);
 });
 

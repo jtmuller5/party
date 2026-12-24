@@ -70,13 +70,13 @@ export function useLoopState(store: LoopStore): LoopState {
  */
 export function useModels(): ModelInfo[] | null {
   const {choices} = useChoices();
-  return useMemo(() => choices.map(c => ({id: c.id, label: c.label, short: c.short})), [choices]);
+  return useMemo(() => choices.map(c => ({id: c.id, label: c.label, short: c.short, unavailable: c.unavailable})), [choices]);
 }
 
-/** The models to offer: those not hidden, plus [current] if it has since been hidden. */
+/** The models to offer: those not hidden that can be used now, plus [current], which says so when it is off. */
 export function modelOptions(models: ModelInfo[] | null, current: string) {
-  const list = (models ?? []).filter(m => m.enabled !== false || m.id === current);
+  const list = (models ?? []).filter(m => (m.enabled !== false && !m.unavailable) || m.id === current);
   if (current && !list.some(m => m.id === current)) list.unshift({id: current, label: current});
   // First, as a chat's model chip offers it: whatever chats run on.
-  return [{value: '', label: 'Default (as chats)'}, ...list.filter(m => m.id).map(m => ({value: m.id, label: m.label}))];
+  return [{value: '', label: 'Default (as chats)'}, ...list.filter(m => m.id).map(m => ({value: m.id, label: m.unavailable ? `${m.label} · off now` : m.label}))];
 }

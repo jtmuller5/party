@@ -3,7 +3,7 @@
 Optional (`gateway` in the config, empty by default). A gateway here is a server that
 
   - lists models at `GET <gateway>/models` → `{"models": [{id, label, provider, kind,
-    context?, max_output?}]}`,
+    context?, max_output?, unavailable?}]}`,
   - speaks the Anthropic Messages API for each local one at
     `<gateway>/anthropic/<app>/<model id>/v1/messages`, and counts those calls itself,
   - takes `POST <gateway>/usage/report` for a turn it did not see.
@@ -52,7 +52,9 @@ def models(gateway: str) -> list[dict]:
         rows = [{"id": PREFIX + m["id"], "label": m.get("label") or m["id"],
                  "base_url": f"{gateway}/anthropic/{APP}/{urllib.parse.quote(m['id'], safe=':')}",
                  "name": m["id"], "has_key": False, "context": m.get("context"),
-                 "max_output": m.get("max_output"), "builtin": True, "gateway": True}
+                 "max_output": m.get("max_output"), "builtin": True, "gateway": True,
+                 # Why it cannot be used now: its machine is not serving it.
+                 **({"unavailable": m["unavailable"]} if m.get("unavailable") else {})}
                 for m in _get(gateway + "/models")["models"] if m.get("kind") == "openai"]
     except Exception:  # noqa: BLE001 -- the gateway is down or is something else
         return []

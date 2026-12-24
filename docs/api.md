@@ -233,6 +233,10 @@ engineers share the folder and work one at a time.
   `checker`; `""` is the model chats use. A checker needs a model that Claude Code can run
   (Claude, or one behind the gateway), because it is held to read-only tools. It starts as
   `swarm:agents` when the server has that model. A change holds from each agent's next turn.
+- **A model that is off.** `GET /models` marks one its server is not serving with `unavailable`, the
+  reason. An agent whose model is off runs on the party's model for its role, else on what chats
+  use, and goes back by itself; `model_note` on the agent or the party says so meanwhile. The same
+  when a model goes in the middle of a turn. With none left the turn fails.
 - **`max_agents`** is how many work at once, 1 to 12 (default 4). The rest are queued.
 - **Party `status`**: `running`, `stalled` (it stopped making progress; `note` says why), `done`
   (`summary` has the result) or `stopped`. `questions` counts those waiting for you.

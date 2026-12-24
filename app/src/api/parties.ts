@@ -8,7 +8,7 @@ import {call} from './client';
 
 export type PartyStatus = 'running' | 'stalled' | 'done' | 'stopped';
 export type AgentRole = 'engineer' | 'researcher' | 'verifier';
-export type AuthorRole = AgentRole | 'coordinator' | 'checker' | 'user';
+export type AuthorRole = AgentRole | 'coordinator' | 'checker' | 'user' | 'party';
 export type CheckState = '' | 'ok' | 'flag' | 'unclear';
 export type ModelKey = 'coordinator' | AgentRole | 'checker';
 export type PartyModels = Record<ModelKey, string>;
@@ -50,6 +50,8 @@ export type Party = {
   /** The coordinator's last update, in a sentence. */
   headline?: string;
   ask?: AskMode;
+  /** While the coordinator's model is off: what it runs on instead. */
+  model_note?: string;
   /** When the phone is told of progress: of finished steps too, or only of the end. */
   notify?: 'steps' | 'end';
   /** Questions for the user nobody has answered. */
@@ -78,6 +80,8 @@ export type PartyAgent = {
   roster_id?: string;
   look?: Look | null;
   level?: number;
+  /** While its own model is off: what it runs on instead. */
+  model_note?: string;
   /** While it works: what it last said it was doing. */
   doing?: string;
 };

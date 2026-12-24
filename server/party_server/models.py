@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import secrets
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import time
 import urllib.error
@@ -58,7 +59,83 @@ def list_models(conn, gateway: str = "") -> list[dict]:
     out = [{"id": i, "label": label, "base_url": "", "name": i, "has_key": False,
             "context": None, "max_output": None, "builtin": True} for i, label in BUILTIN]
     return (out + gw.models(gateway)
-            + [model_row(r) for r in conn.execute("SELECT * FROM models ORDER BY created_at, id")])
+            + _own(conn.execute("SELECT * FROM models ORDER BY created_at, id").fetchall()))
+
+
+def _own(rows) -> list[dict]:
+    """The models added here, each with why it cannot be used now, if it cannot."""
+    if not rows:
+        return []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        why = list(pool.map(not_served, rows))
+    return [model_row(r) | ({"unavailable": w} if w else {}) for r, w in zip(rows, why)]
+
+
+_served: dict = {}   # (address, name) -> (when, why not)
+
+
+def not_served(r, timeout: float = 2) -> str:
+    """Why a model added here cannot be used now, '' when it can or nobody can tell. Asks its
+    server what it serves (`GET /v1/models`), at most once a minute."""
+    if not r["base_url"]:
+        return ""
+    key = (r["base_url"], r["name"])
+    hit = _served.get(key)
+    if hit and time.time() - hit[0] < 60:
+        return hit[1]
+    why = ""
+    req = urllib.request.Request(r["base_url"] + "/v1/models", headers={"Authorization": f"Bearer {r['api_key'] or 'none'}"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as got:
+            ids = [str(m["id"]) for m in json.loads(got.read())["data"]]
+        # A server of one model answers for that one whatever it is asked for. With more on its
+        # list it may know other names as well.
+        if len(ids) == 1 and ids[0] != r["name"]:
+            why = f"Its server has {ids[0]} now, not {r['name']}"
+    except urllib.error.HTTPError:
+        pass   # it is up, and has no such list
+    except (OSError, urllib.error.URLError):
+        why = "Its server does not answer"
+    except (ValueError, KeyError, TypeError):
+        pass
+    _served[key] = (time.time(), why)
+    return why
+
+
+def off(conn, model: str, gateway: str = "", ask: bool = False) -> str:
+    """Why a turn on `model` cannot run now, '' when it can. With `ask` its server is sent a
+    small message too, for when a turn on it just failed."""
+    if model.startswith(PREFIX):
+        r = conn.execute("SELECT * FROM models WHERE id = ?", (model,)).fetchone()
+        if not r:
+            return "it was removed"
+        why, row = not_served(r), dict(r)
+    elif model.startswith(gw.PREFIX) or model.startswith(DOOR_PREFIX):
+        rows = gw.models(gateway)
+        if not rows:
+            return "the gateway does not answer"
+        found = next((m for m in rows if m["id"] == gw.PREFIX + model.removeprefix(gw.PREFIX)), None)
+        if not found:
+            return "it is not on the gateway's list any more"
+        why, row = found.get("unavailable", ""), {**found, "api_key": ""}
+    else:
+        return ""
+    if not why and ask and row["base_url"]:
+        got = probe(row["base_url"], row["name"], row["api_key"])
+        why = "" if got["ok"] else got["detail"]
+    return why
+
+
+def label(conn, model: str, gateway: str = "") -> str:
+    """A model as a person knows it."""
+    if model.startswith(PREFIX):
+        r = conn.execute("SELECT label FROM models WHERE id = ?", (model,)).fetchone()
+        return r["label"] if r else "a model that was removed"
+    plain = model.removeprefix(gw.PREFIX)
+    for m in gw.models(gateway):
+        if m["id"] == gw.PREFIX + plain:
+            return m["label"]
+    return dict(BUILTIN).get(plain.removeprefix("claude:"), plain)
 
 
 def _row(conn, model_id: str):

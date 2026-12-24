@@ -257,6 +257,8 @@ export type Model = {
   has_key: boolean;
   context: number | null;
   max_output: number | null;
+  /** Why it cannot be used now: its server is off, or has another model. */
+  unavailable?: string;
   /** Claude Code's own: listed, not editable. */
   builtin: boolean;
 };

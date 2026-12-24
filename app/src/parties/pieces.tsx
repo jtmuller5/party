@@ -1,6 +1,6 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
-import {Bot, Code, Crown, LucideIcon, Search, ShieldCheck, TestTubeDiagonal, User} from 'lucide-react-native';
+import {PartyPopper, Bot, Code, Crown, LucideIcon, Search, ShieldCheck, TestTubeDiagonal, User} from 'lucide-react-native';
 
 import {AuthorRole, CheckState, checkText, ModelKey, MODEL_KEYS, canCheck, Party, PartyAgent, PartyModels} from '../api/parties';
 import {errorText} from '../api/client';
@@ -53,6 +53,7 @@ const ICONS: Record<AuthorRole, LucideIcon> = {
   verifier: TestTubeDiagonal,
   checker: ShieldCheck,
   user: User,
+  party: PartyPopper,
 };
 
 export function roleColor(t: Theme, role: AuthorRole): string {

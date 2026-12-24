@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from ..state import Party
 
 ROUNDS = 2                 # how often a checker sends one task back before the coordinator decides
+DOWN_FOR = 600.0           # a model that failed a turn is left alone this long
 CHECK_EVERY = 600.0        # a running turn is looked at this often...
 CHECK_STEPS = 10           # ...once this much more has happened in it
 TICK = 30.0
@@ -71,6 +72,7 @@ class Engine:
         self.app = app
         self.lock = threading.RLock()
         self._closing = threading.Event()
+        self._down: dict[str, tuple[float, str]] = {}   # models that failed a turn: when, and why (stand_in)
         self.merging = threading.Lock()   # one merge at a time (tools.py)
 
     # --- the lock and the database ---------------------------------------------------
@@ -133,8 +135,60 @@ class Engine:
         """A checker reads a lot and runs often, so it does not default to the plan's best
         model: the gateway's swarm if there is one, else the plan's small one."""
         from .. import gateway
-        ids = [m["id"].removeprefix(gateway.PREFIX) for m in gateway.models(self.app.config.gateway)]
+        ids = [m["id"].removeprefix(gateway.PREFIX) for m in gateway.models(self.app.config.gateway) if not m.get("unavailable")]
         return next((m for m in ("swarm:agents", "swarm") if m in ids), "haiku")
+
+    # --- a model that is off ----------------------------------------------------------
+
+    def _off(self, conn, model: str) -> str:
+        at, why = self._down.get(model, (0.0, ""))
+        return why if why and time.time() - at < DOWN_FOR else party_models.off(conn, model, self.app.config.gateway)
+
+    def _choices(self, conn, chat, runs: str) -> list[str]:
+        """What a chat of a party may run on, best first: its own model, the party's for its
+        role, and what chats use. A session cannot move to another CLI."""
+        from ..projects import get_settings
+        usual = get_settings(conn)["chat_model"]
+        p, m, checker = self._whose(conn, chat["id"])
+        out = [runs]
+        if checker:
+            out.append(self.default_checker())
+        elif m:
+            out.append(json.loads(p["models"]).get(m["role"], "") or usual)
+        out += [] if checker else [usual]
+        cli = "claude" if checker else (chat["harness"] or "claude") if chat["session_id"] else ""
+        return [x for i, x in enumerate(out) if x not in out[:i] and (not cli or party_models.harness(x) == cli)]
+
+    def stand_in(self, chat, runs: str) -> str:
+        """The model for a turn: `runs`, or while that one is off the next that is on. Its own
+        comes back by itself. With none on, `runs`, whose turn then fails and says why."""
+        with self.app.conn() as conn:
+            choices = self._choices(conn, chat, runs)
+            why = self._off(conn, runs)
+            use = next((x for x in choices if not (why if x == runs else self._off(conn, x))), runs)
+            name = lambda x: party_models.label(conn, x, self.app.config.gateway)   # noqa: E731
+            note = f"{name(runs)} is off, so it runs on {name(use)} until that is back." if use != runs else ""
+        with self._tx() as tx:
+            p, m, checker = self._whose(tx.conn, chat["id"])
+            if p and not checker and (m or p)["model_note"] != note:
+                store.update(tx.conn, "party_members" if m else "parties", (m or p)["id"], model_note=note)
+                if note and m:
+                    store.post(tx.conn, p["id"], "Party", "party", "comment", body=f"{note}\n\nWhy: {why}", thread=m["thread_id"])
+                elif note:
+                    self._notify(tx, p, "The coordinator's model is off", note, ok=False)
+        return use
+
+    def _went_away(self, chat_id: str) -> bool:
+        """A turn failed: was it its model that went, with another one to go on with?"""
+        with self.app.conn() as conn:
+            chat = conn.execute("SELECT * FROM chats WHERE id = ?", (chat_id,)).fetchone()
+            ran = chat["last_model"] if chat else ""
+            why = party_models.off(conn, ran or "", self.app.config.gateway, ask=True) if ran else ""
+            if not why:
+                return False
+            # Not tried again for a while, so this ends when there is none left.
+            self._down[ran] = (time.time(), why)
+            return any(not self._off(conn, x) for x in self._choices(conn, chat, chat["model"] or ran))
 
     def defaults(self, conn) -> dict:
         """The models of the last party, so they are chosen once."""
@@ -492,10 +546,15 @@ class Engine:
         None when it failed (`error`) or was stopped (no error)."""
         if self._closing.is_set():
             return   # the server is going down and took the turn with it: `recover` goes on
+        again = bool(error) and self._went_away(chat_id)
         with self._tx() as tx:
             p, m, checker = self._whose(tx.conn, chat_id)
             if not p or p["status"] not in ("running", "stalled"):
                 return
+            if again and not self._queued(tx.conn, chat_id) and not (m and m["status"] == "stopped"):
+                return self._say(tx, chat_id, msg["text"] if checker else
+                                 "The model you ran on went away in the middle of your turn, and you are on another now. "
+                                 f"Look at where you were and carry on. The message you were on:\n\n{msg['text']}", kind=msg["kind"])
             if checker:
                 return self._checked(tx, p, m, msg["kind"], reply, error)
             store.update(tx.conn, "parties", p["id"], turns=p["turns"] + 1)

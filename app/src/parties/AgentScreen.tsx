@@ -24,6 +24,7 @@ export default function AgentScreen({agent, onSaved, onRetired}: {agent?: Roster
   const insets = useSafeAreaInsets();
   const models = useModels();
   const [f, setF] = useState<AgentFields & {look: Look}>(() => (agent ? {name: agent.name, role: agent.role, prompt: agent.prompt, model: agent.model, look: lookFrom(agent.id, agent.look)} : {name: '', role: 'engineer', prompt: '', model: '', look: drawnLook(String(Math.random()))}));
+  const gone = models?.find(m => m.id === f.model)?.unavailable;
   const [about, setAbout] = useState('');
   const [writing, setWriting] = useState(false);
   const [dressing, setDressing] = useState(false);
@@ -115,6 +116,7 @@ export default function AgentScreen({agent, onSaved, onRetired}: {agent?: Roster
           options={modelOptions(models, f.model).map(o => (o.value ? o : {...o, label: 'As the party sets for its role'}))}
           onChange={model => set({model})}
         />
+        <Note text={gone ? `${gone.replace(/\.$/, '')}. Until it is back, this agent runs on the party's model for its role.` : "If it is ever off, the agent runs on the party's model for its role until it is back."} />
         {agent && (
           <>
             <Heading text="What the coordinator remembers" />

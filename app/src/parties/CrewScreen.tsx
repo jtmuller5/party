@@ -81,6 +81,7 @@ export default function CrewScreen({id, onChanged}: {id: string; onChanged?: () 
   const chat = a ? a.chat_id : party.coordinator_chat;
   const working = agents.filter(x => AT_WORK.has(x.status)).length;
   const flagged = a?.check_state === 'flag';
+  const modelNote = a ? a.model_note : party.model_note;
   const about = a ? (flagged ? `Checker: ${a.check_note}` : a.doing) : party.headline;
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
@@ -101,6 +102,7 @@ export default function CrewScreen({id, onChanged}: {id: string; onChanged?: () 
           <ScrollView style={{maxHeight: 130, marginTop: 6}}>
             {!!a && <Text style={{color: INK, fontSize: 15, lineHeight: 21}}>{a.title || 'No task yet. The coordinator gives it one, or you do by tagging it in the forum.'}</Text>}
             {!!about && <Text style={{color: flagged ? '#f0a35e' : SOFT, fontSize: 13, lineHeight: 18, marginTop: 4}}>{about}</Text>}
+            {!!modelNote && <Text style={{color: SOFT, fontSize: 13, lineHeight: 18, marginTop: 4}}>{modelNote}</Text>}
           </ScrollView>
           <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 10}}>
             {!!thread && (

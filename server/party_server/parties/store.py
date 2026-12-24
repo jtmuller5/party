@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS parties (
     nudges           INTEGER NOT NULL DEFAULT 0,
     notify           TEXT NOT NULL DEFAULT 'steps',    -- tells the phone of finished steps | only of the end (questions: `ask`)
     ask              TEXT NOT NULL DEFAULT 'remind',   -- tells the phone of questions: remind | once | off (questions.py)
+    model_note       TEXT NOT NULL DEFAULT '',         -- the coordinator's, as party_members.model_note
     created_at       REAL NOT NULL,
     updated_at       REAL NOT NULL,
     ended_at         REAL
@@ -63,6 +64,7 @@ CREATE TABLE IF NOT EXISTS party_members (
     checked_step INTEGER NOT NULL DEFAULT 0,   -- the last step its checker has seen
     checked_at   REAL NOT NULL DEFAULT 0,
     merged_at    REAL,
+    model_note   TEXT NOT NULL DEFAULT '',     -- while its own model is off: what it runs on instead, in words
     seen_post    INTEGER NOT NULL DEFAULT 0,
     created_at   REAL NOT NULL,
     updated_at   REAL NOT NULL
@@ -280,7 +282,7 @@ def doing(conn, m) -> str:
 
 def member_row(m, busy) -> dict:
     return {k: m[k] for k in ("id", "role", "name", "title", "task", "status", "chat_id", "checker_chat", "thread_id",
-                              "branch", "check_state", "check_note", "created_at", "updated_at", "roster_id")} | {
+                              "branch", "check_state", "check_note", "created_at", "updated_at", "roster_id", "model_note")} | {
         "look": json.loads(m["look"] or "null"),
         "level": xp.level_of(m["xp"])["level"] if m["roster_id"] else 0,
         "merged": bool(m["merged_at"]), "busy": bool(m["chat_id"]) and busy(m["chat_id"])}
@@ -292,7 +294,7 @@ def party_row(conn, p, busy) -> dict:
     return {"id": p["id"], "project_id": p["project_id"], "project_name": project["name"] if project else "",
             "title": p["title"], "goal": p["goal"], "status": p["status"], "note": p["note"], "summary": p["summary"],
             "models": json.loads(p["models"]), "max_agents": p["max_agents"], "coordinator_chat": p["coordinator_chat"],
-            "coordinator_busy": busy(p["coordinator_chat"]), "notify": p["notify"], "ask": p["ask"],
+            "coordinator_busy": busy(p["coordinator_chat"]), "notify": p["notify"], "ask": p["ask"], "model_note": p["model_note"],
             "headline": next((u["headline"] for u in updates(conn, p, 1)), ""), "turns": p["turns"],
             "created_at": p["created_at"], "updated_at": p["updated_at"], "ended_at": p["ended_at"],
             "agents": len(team), "agents_working": sum(m["status"] in ("starting", "working", "checking") for m in team),
