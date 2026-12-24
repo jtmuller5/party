@@ -213,7 +213,7 @@ engineers share the folder and work one at a time.
 | Call | Does |
 |---|---|
 | `GET /parties?project_id=` | Every party, or one project's |
-| `GET /parties/defaults` | `{models, max_agents, crew}`: the last party's models and crew, to start a form with |
+| `GET /parties/defaults` | `{models, max_agents, crew}`: as they were last set, to start a form with. `POST /parties` uses them for what it is not given, except the crew |
 | `POST /parties` | `{goal, project_id, title?, models?, max_agents?, crew?}`. An empty `project_id` makes a new project. `crew` lists agents of your own (below) |
 | `POST /parties/{id}/crew` | `{agent}`: one of your own agents joins. 409 when it is in already |
 | `GET /parties/{id}` | `{party, agents, threads}` |
@@ -261,6 +261,10 @@ work, and tagging it in the forum while it is `idle` makes your words its task.
 | `POST /roster` | `{name, role, prompt?, model?, look?}` |
 | `PATCH /roster/{id}` | Any of the same. A new prompt holds from the agent's next turn, in every party |
 | `DELETE /roster/{id}` | Retires it. It stays in the parties it is in |
+| `GET /party-groups` | `[{id, name, agents}]`: named sets of your agents, to pick together. `agents` are roster ids |
+| `POST /party-groups` | `{name, agents}` |
+| `PATCH /party-groups/{id}` | `{name?, agents?}` |
+| `DELETE /party-groups/{id}` | Deletes the group. Its agents stay |
 
 - **`model`**: `""` follows the party's model for its role.
 - **`look`**: `{body, arms, head, face}`, where the first three are `{shape, color}`. `null` until

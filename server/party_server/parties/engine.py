@@ -141,6 +141,17 @@ class Engine:
         return out
 
     @staticmethod
+    def last_max(conn) -> int:
+        """How many worked at once, as it was last set."""
+        r = (conn.execute("SELECT value AS n FROM settings WHERE key = 'party_max_agents'").fetchone()
+             or conn.execute("SELECT max_agents AS n FROM parties ORDER BY created_at DESC LIMIT 1").fetchone())
+        return int(r["n"]) if r else 4
+
+    @staticmethod
+    def _keep_max(conn, n: int) -> None:
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_max_agents', ?)", (str(n),))
+
+    @staticmethod
     def last_crew(conn) -> list[str]:
         """Who of the roster came along last time, and is still on it."""
         r = conn.execute("SELECT value FROM settings WHERE key = 'party_crew'").fetchone()
@@ -179,10 +190,12 @@ class Engine:
             out[k] = v
         return out
 
-    def create(self, project_id: str, goal: str, title: str, models: dict, max_agents: int, crew: Sequence[str] = ()) -> str:
+    def create(self, project_id: str, goal: str, title: str, models: dict, max_agents: Optional[int] = None, crew: Sequence[str] = ()) -> str:
         party_id, now = store.new_id("pt_"), time.time()
         with self._tx() as tx:
             chosen = self.defaults(tx.conn) | self.check_models(tx.conn, models)
+            max_agents = max_agents or self.last_max(tx.conn)
+            self._keep_max(tx.conn, max_agents)
             tx.conn.execute("INSERT INTO parties (id, project_id, title, goal, models, max_agents, agent_key, created_at, updated_at)"
                             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             (party_id, project_id, store.one_line(title or goal, 80), goal, json.dumps(chosen), max_agents,
@@ -301,6 +314,7 @@ class Engine:
                 store.update(tx.conn, "parties", party_id, title=store.one_line(title, 80))
             if max_agents:
                 store.update(tx.conn, "parties", party_id, max_agents=max_agents)
+                self._keep_max(tx.conn, max_agents)
                 tx.fill.add(party_id)
             if models:
                 chosen = json.loads(p["models"]) | self.check_models(tx.conn, models)

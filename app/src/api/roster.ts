@@ -42,6 +42,20 @@ export const rosterApi = {
   retire: (id: string) => call<void>('DELETE', `/roster/${e(id)}`),
 };
 
+/** Agents who go together: one tap ticks them all when a party starts. */
+export type PartyGroup = {id: string; name: string; /** Roster ids. */ agents: string[]; created_at: number; updated_at: number};
+type GroupFields = Pick<PartyGroup, 'name' | 'agents'>;
+
+export const groupsApi = {
+  list: () => call<PartyGroup[]>('GET', '/party-groups'),
+  add: (g: GroupFields) => call<PartyGroup>('POST', '/party-groups', g),
+  change: (id: string, g: Partial<GroupFields>) => call<PartyGroup>('PATCH', `/party-groups/${e(id)}`, g),
+  remove: (id: string) => call<void>('DELETE', `/party-groups/${e(id)}`),
+};
+
+/** Whether [picked] is exactly the group. */
+export const isGroup = (g: PartyGroup, picked: string[]) => g.agents.length === picked.length && g.agents.every(id => picked.includes(id));
+
 export const ROLES: {value: AgentRole; label: string; detail: string}[] = [
   {value: 'engineer', label: 'Engineer', detail: 'Changes code and files.'},
   {value: 'researcher', label: 'Researcher', detail: 'Finds things out and reports. Changes nothing.'},

@@ -6,7 +6,7 @@ import ReactTestRenderer from 'react-test-renderer';
 import {Alert, Dimensions, PixelRatio} from 'react-native';
 
 import {canCheck, partiesApi, partyOfNote} from '../src/api/parties';
-import {rosterApi} from '../src/api/roster';
+import {groupsApi, rosterApi} from '../src/api/roster';
 import {formation} from '../src/parties/Formation';
 import {drawnLook, lookFrom, shade} from '../src/parties/look';
 import {mentioned} from '../src/parties/Mentions';
@@ -81,13 +81,13 @@ test('starting one: goal, a new project, and only the models that were picked ar
   await press(r, 'Start a party');
   await narrow(r, 'new party');
   await press(r, 'Model for engineers');
-  const choice = r.root.findAll(n => n.props.accessibilityRole === 'radio' && typeof n.props.onPress === 'function' && n.props.accessibilityState?.selected === false && !/^\d+$/.test(n.props.accessibilityLabel));
+  const choice = r.root.findAll(n => n.props.accessibilityRole === 'radio' && typeof n.props.onPress === 'function' && n.props.accessibilityState?.selected === false && !/^(\d+|App crew)$/.test(n.props.accessibilityLabel));
   await ReactTestRenderer.act(async () => choice[0].props.onPress());
   await type(r, 'Goal', '  Find three ways to save power  ');
   await press(r, 'Start');
   await settle(4);
   const sent = create.mock.calls[0][0];
-  expect(sent).toMatchObject({goal: 'Find three ways to save power', project_id: '', max_agents: 4, crew: ['pa_max']});
+  expect(sent).toMatchObject({goal: 'Find three ways to save power', project_id: '', max_agents: 6, crew: ['pa_max']});
   expect(Object.keys(sent.models!)).toEqual(['engineer']);
   expect(sent.models!.engineer).toBeTruthy();
   // It opens its room.
@@ -241,4 +241,45 @@ test('the formation: nobody shares a block or stands over the edge, and looks ar
   expect(lookFrom('pa_1', odd)).toEqual({...drawnLook('pa_1'), head: {shape: drawnLook('pa_1').head.shape, color: '#ffffff'}});
   expect(lookFrom('pa_1', null)).toEqual(drawnLook('pa_1'));
   expect([shade('#808080', 0.5), shade('#808080', 1.5)]).toEqual(['#404040', '#c0c0c0']);
+});
+
+test('groups: made from who is ticked, picked with one tap, changed and deleted', async () => {
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const add = jest.spyOn(groupsApi, 'add');
+  const create = jest.spyOn(partiesApi, 'create');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Your agents');
+  await press(r, 'Party groups');
+  expect(texts(r)).toContain('Max, Ada');
+  await narrow(r, 'groups');
+  await press(r, 'New group');
+  await type(r, 'Group name', 'Just Ada');
+  await press(r, 'Ada, Researcher, level 2');
+  await narrow(r, 'group');
+  await press(r, 'Save');
+  expect(add).toHaveBeenCalledWith({name: 'Just Ada', agents: ['pa_ada']});
+  await settle(4);
+  await press(r, 'Group App crew');
+  await press(r, 'Delete group');
+  expect(alert.mock.calls[0][0]).toBe('Delete App crew?');
+  for (let i = 0; i < 3; i++) await press(r, 'Back');
+
+  await press(r, 'Start a party');
+  await press(r, 'New agent');
+  await type(r, 'Name', 'Rae');
+  await press(r, 'Save');
+  await press(r, 'Save as a group');
+  await type(r, 'Group name', 'New crew');
+  await press(r, 'Save');
+  await settle(4);
+  expect(add).toHaveBeenLastCalledWith({name: 'New crew', agents: ['pa_max', 'pa_2']});
+  expect(texts(r)).not.toContain('Save as a group');
+  await press(r, 'App crew');
+  await narrow(r, 'new party with groups');
+  await type(r, 'Goal', 'Tidy up');
+  await press(r, 'Start');
+  await settle(4);
+  expect(create.mock.calls[0][0].crew).toEqual(['pa_max', 'pa_ada']);
+  await done(r);
 });

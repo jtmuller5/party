@@ -168,7 +168,7 @@ and for the checkers.
 
 You can also keep agents of your own: describe one in a sentence or fill in its name, role, prompt
 and look. Pick who comes along when you start a party, tag them there with @, and they level up
-with the work they do. The calls are in [docs/api.md](docs/api.md#parties).
+with the work they do. Agents who go together can be saved as a group. The calls are in [docs/api.md](docs/api.md#parties).
 
 ## Competitions
 

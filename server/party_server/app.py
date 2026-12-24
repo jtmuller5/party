@@ -73,6 +73,7 @@ def create_app(config: Config) -> FastAPI:
     app.include_router(new_app.router)
     app.include_router(parties.router)
     app.include_router(parties.roster_router)
+    app.include_router(parties.groups_router)
     app.include_router(uploads.router)
     app.include_router(reports.router)
     app.include_router(handoff.router)

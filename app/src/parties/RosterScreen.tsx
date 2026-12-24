@@ -1,6 +1,6 @@
 import React, {useState} from 'react';
 import {ScrollView, Text, View} from 'react-native';
-import {UserPlus} from 'lucide-react-native';
+import {Component, UserPlus} from 'lucide-react-native';
 
 import {RosterAgent, rosterApi} from '../api/roster';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
@@ -9,6 +9,7 @@ import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import AgentScreen, {Level} from './AgentScreen';
+import {GroupsScreen} from './GroupScreen';
 import {Formation, GOLD, INK, NIGHT} from './Formation';
 import {usePolled} from './pieces';
 
@@ -37,7 +38,12 @@ export default function RosterScreen() {
       <Header
         title="Your agents"
         subtitle={data ? [`${data.length} ${data.length === 1 ? 'agent' : 'agents'}`, working ? `${working} working` : null].filter(Boolean).join(' · ') : undefined}
-        actions={<IconAction icon={UserPlus} label="New agent" onPress={() => open()} />}
+        actions={
+          <>
+            <IconAction icon={Component} label="Party groups" onPress={() => nav.push('groups', () => <GroupsScreen />)} />
+            <IconAction icon={UserPlus} label="New agent" onPress={() => open()} />
+          </>
+        }
       />
       {!data ? (
         error ? <ErrorNote text={error} onRetry={load} /> : <Loading />

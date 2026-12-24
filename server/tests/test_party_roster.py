@@ -119,3 +119,28 @@ def test_drafted_from_a_description(env, monkeypatch):
     assert len(client.get("/roster").json()) == 1   # nothing saved
     monkeypatch.setattr(competition_draft, "ask", lambda *a, **k: "I cannot")
     assert client.post("/roster/draft", json={"text": "x"}).status_code == 502
+
+
+def test_groups(client, ada):
+    bob = client.post("/roster", json={"name": "Bob", "role": "engineer"}).json()
+    both = [bob["id"], ada["id"]]
+    g = client.post("/party-groups", json={"name": " App  crew ", "agents": both + both}).json()
+    assert (g["name"], g["agents"]) == ("App crew", both)
+    for body, code in (({"name": "app crew", "agents": both}, 409), ({"name": " ", "agents": both}, 400),
+                       ({"name": "x", "agents": []}, 400), ({"name": "x", "agents": ["pa_no"]}, 404)):
+        assert client.post("/party-groups", json=body).status_code == code, body
+    assert client.patch(f"/party-groups/{g['id']}", json={"name": "APP crew"}).json()["name"] == "APP crew"
+    client.delete(f"/roster/{bob['id']}")
+    assert client.get("/party-groups").json()[0]["agents"] == [ada["id"]]   # a retired one is not offered
+    assert client.delete(f"/party-groups/{g['id']}").status_code == 204
+    assert client.get("/party-groups").json() == [] and len(client.get("/roster").json()) == 1
+    assert client.patch(f"/party-groups/{g['id']}", json={"name": "x"}).status_code == 404
+
+
+def test_agents_at_once_is_remembered(env, client, project):
+    last = lambda: client.get("/parties/defaults").json()["max_agents"]   # noqa: E731
+    assert last() == 4
+    room = Room(env, client, project, max_agents=8)
+    assert last() == 8
+    client.patch(f"/parties/{room.id}", json={"max_agents": 2})
+    assert last() == 2 and Room(env, client, project).get()["party"]["max_agents"] == 2

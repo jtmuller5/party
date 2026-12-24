@@ -1,4 +1,4 @@
-import type {RosterAgent} from './roster';
+import type {PartyGroup, RosterAgent} from './roster';
 import type {Party, PartyAgent, PartyComment, PartyDetail, PartyThread} from './parties';
 
 /** The demo's parties: one in the middle of its work, with a question for you and a flag. */
@@ -52,15 +52,35 @@ function demo(now: number): Demo {
 
 let demos: Demo[] | null = null;
 let roster: RosterAgent[] | null = null;
+let groups: PartyGroup[] | null = null;
 export const resetParties = () => {
   demos = null;
   roster = null;
+  groups = null;
 };
 
 const mine = (id: string, name: string, role: RosterAgent['role'], prompt: string, level: number, now: number): RosterAgent => ({
   id, name, role, prompt, model: '', look: null, tasks: level * 2, parties: level, working: false, level,
   xp: 4 * (level - 1) ** 2 + 3, xp_level: 4 * (level - 1) ** 2, xp_next: 4 * level ** 2, created_at: now, updated_at: now,
 });
+
+/** Answers /party-groups… for the demo. */
+export function mockGroups(method: string, parts: string[], body: any, now: number): unknown {
+  const all = (groups ??= [{id: 'pg_app', name: 'App crew', agents: ['pa_max', 'pa_ada'], created_at: now, updated_at: now}]);
+  if (parts.length === 1) {
+    if (method === 'GET') return [...all];
+    const made = {id: `pg_${all.length}`, created_at: now, updated_at: now, ...body};
+    all.push(made);
+    return made;
+  }
+  const g = all.find(x => x.id === parts[1]);
+  if (!g) return undefined;
+  if (method === 'DELETE') {
+    all.splice(all.indexOf(g), 1);
+    return {};
+  }
+  return Object.assign(g, body);
+}
 
 /** Answers /roster… for the demo. */
 export function mockRoster(method: string, parts: string[], body: any, now: number): unknown {
@@ -102,7 +122,7 @@ export function mockParties(method: string, parts: string[], query: string, body
     const project = /project_id=([^&]+)/.exec(query)?.[1];
     return all.map(d => d.party).filter(p => !project || p.project_id === decodeURIComponent(project));
   }
-  if (parts[1] === 'defaults') return {models, max_agents: 4, crew: ['pa_max']};
+  if (parts[1] === 'defaults') return {models, max_agents: 6, crew: ['pa_max']};
   const d = all.find(x => x.party.id === parts[1]);
   if (!d) return undefined;
   const row = (th: PartyThread): PartyThread => {

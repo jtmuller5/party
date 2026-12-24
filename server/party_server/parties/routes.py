@@ -40,7 +40,7 @@ def list_parties(project_id: str = "", app: Party = Depends(party)):
 @router.get("/parties/defaults")
 def defaults(app: Party = Depends(party)):
     with app.conn() as conn:
-        return {"models": app.parties.defaults(conn), "max_agents": 4, "crew": app.parties.last_crew(conn)}
+        return {"models": app.parties.defaults(conn), "max_agents": app.parties.last_max(conn), "crew": app.parties.last_crew(conn)}
 
 
 class PartyIn(BaseModel):
@@ -51,7 +51,8 @@ class PartyIn(BaseModel):
     # coordinator, engineer, researcher, verifier, checker: a chat's `model` each. What is
     # left out is the last party's.
     models: dict[str, str] = {}
-    max_agents: int = Field(4, ge=1, le=12)
+    # Left out, it is what the last party had, as with the models.
+    max_agents: Optional[int] = Field(None, ge=1, le=12)
     # The user's own agents that come along, by roster id (roster.py).
     crew: list[str] = Field([], max_length=20)
 

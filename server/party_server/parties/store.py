@@ -98,6 +98,15 @@ CREATE TABLE IF NOT EXISTS party_roster (
     updated_at REAL NOT NULL
 );
 
+-- Sets of them to tick together (groups.py).
+CREATE TABLE IF NOT EXISTS party_groups (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    agents     TEXT NOT NULL,                -- JSON: roster ids
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL
+);
+
 -- What the coordinator has not been told yet: delivered together in its next turn.
 CREATE TABLE IF NOT EXISTS party_events (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,

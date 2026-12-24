@@ -1,16 +1,17 @@
-import React, {useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useState} from 'react';
 import {Alert, ScrollView, View} from 'react-native';
 
 import {errorText} from '../api/client';
 import {MAX_AGENTS, partiesApi, Party, PartyModels} from '../api/parties';
-import {RosterAgent, rosterApi} from '../api/roster';
+import {groupsApi, isGroup, PartyGroup, RosterAgent, rosterApi} from '../api/roster';
 import {Header, HeaderAction} from '../components/ui';
-import {Button, Chips, Field, Heading, Note, Select} from '../loops/loop/form';
+import {Button, Chip, Chips, Field, Heading, Note, Select} from '../loops/loop/form';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {refresh, usePartyData} from '../store';
 import {useTheme} from '../theme';
 import AgentScreen from './AgentScreen';
+import {GroupScreen} from './GroupScreen';
 import {ModelFields} from './pieces';
 import {RosterRow} from './RosterRow';
 
@@ -31,11 +32,20 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
   const [models, setModels] = useState<PartyModels>(EMPTY);
   // Only what was picked here is sent; for the rest the server has the defaults.
   const [picked, setPicked] = useState<Partial<PartyModels>>({});
-  const [maxAgents, setMaxAgents] = useState(4);
+  // As it was last set, once the server has said so; null leaves it to the server.
+  const [maxAgents, setMaxAgents] = useState<number | null>(null);
   const [roster, setRoster] = useState<RosterAgent[]>([]);
   const [crew, setCrew] = useState<string[]>([]);
+  const [groups, setGroups] = useState<PartyGroup[]>([]);
   const [saving, setSaving] = useState(false);
 
+  const loadGroups = useCallback(() => {
+    groupsApi
+      .list()
+      .then(got => setGroups(Array.isArray(got) ? got : []))
+      .catch(() => {});
+  }, []);
+  useEffect(loadGroups, [loadGroups]);
   useEffect(() => {
     let live = true;
     partiesApi
@@ -43,6 +53,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
       .then(d => {
         if (!live) return;
         if (d?.models) setModels({...EMPTY, ...d.models});
+        if (d?.max_agents) setMaxAgents(n => n ?? d.max_agents);
         if (d?.crew) setCrew(c => (c.length ? c : d.crew!));
       })
       .catch(() => {});
@@ -58,6 +69,8 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
   }, []);
 
   const toggle = (id: string) => setCrew(c => (c.includes(id) ? c.filter(x => x !== id) : [...c, id]));
+  // Those of the last crew who have retired since do not count.
+  const coming = crew.filter(id => roster.some(a => a.id === id));
   const makeAgent = () =>
     nav.push('new-agent', () => (
       <AgentScreen
@@ -71,7 +84,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
   const start = async () => {
     setSaving(true);
     try {
-      const p = await partiesApi.create({goal: goal.trim(), project_id: project, models: picked, max_agents: maxAgents, crew: crew.filter(id => roster.some(a => a.id === id))});
+      const p = await partiesApi.create({goal: goal.trim(), project_id: project, models: picked, max_agents: maxAgents ?? undefined, crew: coming});
       if (!project) refresh();
       nav.pop();
       onCreated(p);
@@ -102,11 +115,24 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
         <Heading text="Project" />
         <Select title="Project" value={project} options={places} onChange={setProject} />
         <Heading text="Your agents" />
+        {groups.some(g => g.agents.length > 0) && (
+          <View style={{flexDirection: 'row', flexWrap: 'wrap', marginBottom: 4}}>
+            {groups
+              .filter(g => g.agents.length > 0)
+              .map(g => {
+                const on = isGroup(g, coming);
+                return <Chip key={g.id} label={g.name} on={on} onPress={() => setCrew(on ? [] : g.agents)} />;
+              })}
+          </View>
+        )}
         {roster.map(a => (
           <RosterRow key={a.id} agent={a} picked={crew.includes(a.id)} onPress={() => toggle(a.id)} />
         ))}
-        <View style={{alignItems: 'flex-start'}}>
+        <View style={{flexDirection: 'row', flexWrap: 'wrap'}}>
           <Button kind="text" label="New agent" onPress={makeAgent} />
+          {coming.length > 1 && !groups.some(g => isGroup(g, coming)) && (
+            <Button kind="text" label="Save as a group" onPress={() => nav.push('new-group', () => <GroupScreen agents={coming} onChanged={loadGroups} />)} />
+          )}
         </View>
         <Note text="They come along, and the coordinator gives them work first. It makes others when it needs more." />
         <ModelFields
@@ -114,7 +140,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
           onChange={(key, model) => setPicked(v => ({...v, [key]: model}))}
         />
         <Heading text="Agents at once" />
-        <Chips options={MAX_AGENTS.map(v => ({value: v, label: String(v)}))} value={maxAgents} onChange={setMaxAgents} />
+        <Chips options={MAX_AGENTS.map(v => ({value: v, label: String(v)}))} value={maxAgents ?? 0} onChange={setMaxAgents} />
       </ScrollView>
     </View>
   );
