@@ -50,6 +50,8 @@ test('an answer on offer is one tap', async () => {
   const comment = jest.spyOn(partiesApi, 'comment');
   const r = await startApp();
   await press(r, 'Parties');
+  // Under the party that asks it.
+  expect(texts(r)).toMatch(/Make the app start faster\|1 question\|.*Coordinator asks you.*May the splash screen change\?/);
   await press(r, 'Show grey boxes');
   expect(comment).toHaveBeenCalledWith('pt_demo', 4, 'Show grey boxes');
   await settle(4);
@@ -200,6 +202,7 @@ test('a project page lists its parties, and what opens one from a notification',
   const r = await startApp();
   await press(r, /^Level \d+ Party$/);
   expect(texts(r)).toContain('Parties · 1');
+  expect(texts(r)).toContain('May the splash screen change?');
   await done(r);
   expect(partyOfNote('party:p_1:pt_2')).toBe('pt_2');
   expect(partyOfNote('competition:p_1:x:1')).toBeNull();

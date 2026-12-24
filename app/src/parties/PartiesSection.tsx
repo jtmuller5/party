@@ -9,6 +9,7 @@ import NewPartyScreen from './NewPartyScreen';
 import {PartyRow} from './PartyRow';
 import PartyRoomScreen from './PartyRoomScreen';
 import {usePolled} from './pieces';
+import {QuestionsOf, useQuestions} from './Questions';
 
 /** A project's parties, or every project's with no id. Null until the first answer, and
  * on a server that has none, which then shows nothing about them. */
@@ -35,6 +36,7 @@ export function PartiesSection({
   const t = useTheme();
   const nav = useNav();
   const {parties, load} = state;
+  const asked = useQuestions();
   if (!parties) return null;
   const open = onOpen ?? ((p: Party) => nav.push(`party-${p.id}`, () => <PartyRoomScreen id={p.id} title={p.title} onChanged={load} />));
   const add = () =>
@@ -80,7 +82,10 @@ export function PartiesSection({
         </Pressable>
       </View>
       {parties.map(p => (
-        <PartyRow key={p.id} party={p} onPress={() => open(p)} />
+        <View key={p.id}>
+          <PartyRow party={p} onPress={() => open(p)} />
+          <QuestionsOf party={p} asked={asked} onOpen={() => open(p)} onAnswered={load} />
+        </View>
       ))}
     </View>
   );

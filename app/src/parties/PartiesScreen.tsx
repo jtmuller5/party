@@ -14,7 +14,7 @@ import {useParties} from './PartiesSection';
 import {PartyRow} from './PartyRow';
 import PartyRoomScreen from './PartyRoomScreen';
 import {Fab} from './pieces';
-import {QuestionCard, useQuestions} from './Questions';
+import {QuestionsOf, useQuestions} from './Questions';
 import RosterScreen from './RosterScreen';
 
 /** What the header says of them: how many run, how many wait for you. */
@@ -82,21 +82,6 @@ export function Parties({data, onOpen, bottom = 0}: {data: PartiesData; onOpen?:
               }}
             />
           }>
-          {asked.questions.map(q => (
-            <QuestionCard
-              key={q.id}
-              question={q}
-              from
-              onOpen={() => {
-                const p = parties.find(x => x.id === q.party_id);
-                if (p) open(p);
-              }}
-              onAnswered={() => {
-                asked.load();
-                load();
-              }}
-            />
-          ))}
           {!sorted.length && (
             <Text style={{color: t.muted, textAlign: 'center', padding: 24}}>
               Give a goal to a coordinator. It starts engineers, researchers and verifiers, and they work it out in a forum you can read and join.
@@ -104,7 +89,12 @@ export function Parties({data, onOpen, bottom = 0}: {data: PartiesData; onOpen?:
           )}
           {sorted.map(p => {
             const project = projects.find(x => x.id === p.project_id);
-            return <PartyRow key={p.id} party={p} onPress={() => open(p)} avatar={project ? <ProjectIcon project={project} size={40} /> : undefined} />;
+            return (
+              <View key={p.id}>
+                <PartyRow party={p} onPress={() => open(p)} avatar={project ? <ProjectIcon project={project} size={40} /> : undefined} />
+                <QuestionsOf party={p} asked={asked} onOpen={() => open(p)} onAnswered={load} />
+              </View>
+            );
           })}
         </ScrollView>
       )}

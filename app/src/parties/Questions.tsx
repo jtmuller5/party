@@ -3,7 +3,7 @@ import {Alert, Pressable, Text, View} from 'react-native';
 import {CircleHelp} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
-import {partiesApi, PartyQuestion} from '../api/parties';
+import {partiesApi, Party, PartyQuestion} from '../api/parties';
 import {Sheet} from '../components/Sheet';
 import {toast} from '../components/Toast';
 import {Md} from '../components/ui';
@@ -20,6 +20,27 @@ export function useQuestions() {
   }, []);
   const {data, load} = usePolled(get, 10000);
   return {questions: data ?? [], load};
+}
+
+/** What one party asks, under its row in a list of parties. */
+export function QuestionsOf({party, asked, onOpen, onAnswered}: {party: Party; asked: ReturnType<typeof useQuestions>; onOpen: () => void; onAnswered: () => void}) {
+  const its = asked.questions.filter(q => q.party_id === party.id);
+  if (!its.length) return null;
+  return (
+    <View style={{marginTop: 4, marginBottom: 8}}>
+      {its.map(q => (
+        <QuestionCard
+          key={q.id}
+          question={q}
+          onOpen={onOpen}
+          onAnswered={() => {
+            asked.load();
+            onAnswered();
+          }}
+        />
+      ))}
+    </View>
+  );
 }
 
 /** ONE QUESTION FOR YOU, answered where you see it: tap an answer, or write your own. */
