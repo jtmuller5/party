@@ -4,6 +4,7 @@ import type {Attachment, ChatServices} from 'chatkit';
 import {micListen} from 'chatkit-mic';
 
 import {toast} from './components/Toast';
+import {openPicture} from './openPicture';
 import {pickFiles, type Picked} from './files';
 
 /**
@@ -59,6 +60,7 @@ export const CHAT_SERVICES: ChatServices = {
   pickImages: picker(true),
   pickFiles: picker(false),
   receiveContent,
+  openImage: openPicture,
 };
 
 /**

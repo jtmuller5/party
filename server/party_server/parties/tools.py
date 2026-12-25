@@ -9,7 +9,7 @@ import time
 from typing import Optional
 
 from .. import models as party_models
-from . import memory, pools, questions, store, workspace
+from . import memory, pictures, pools, questions, store, workspace
 from .engine import AGENTS_MAX, Engine, Refused
 from .store import COORDINATOR
 
@@ -36,6 +36,13 @@ def _agent(conn, p, args: dict):
     return m
 
 
+def _images(eng: Engine, p, args: dict) -> list[dict]:
+    try:
+        return pictures.take(eng.app, p["id"], args.get("images"))
+    except pictures.Bad as e:
+        raise Refused(str(e))
+
+
 # --- the forum ----------------------------------------------------------------------------
 
 def forum_list(eng: Engine, tx, p, me, args) -> str:
@@ -50,23 +57,26 @@ def forum_read(eng: Engine, tx, p, me, args) -> str:
     t = store.get_thread(tx.conn, p["id"], _thread(args))
     if not t:
         raise Refused(f"there is no thread {args.get('thread')}")
-    out = [f"# {t['title']}\n[{t['kind']}] {t['author']}{' to ' + t['to_name'] if t['to_name'] else ''}\n\n{t['body']}"]
-    out += [f"## {c['author']}{'' if c['kind'] == 'comment' else ' (' + c['kind'] + ')'}\n\n{c['body']}"
+    out = [f"# {t['title']}\n[{t['kind']}] {t['author']}{' to ' + t['to_name'] if t['to_name'] else ''}\n\n{t['body']}{pictures.lines(eng.app, t)}"]
+    out += [f"## {c['author']}{'' if c['kind'] == 'comment' else ' (' + c['kind'] + ')'}\n\n{c['body']}{pictures.lines(eng.app, c)}"
             for c in store.comments(tx.conn, t["id"])]
     return "\n\n".join(out)
 
 
 def forum_post(eng: Engine, tx, p, me, args) -> str:
     name, role = (me["name"], me["role"]) if me else (COORDINATOR, "coordinator")
+    images = _images(eng, p, args)
     n = eng.add_thread(tx, p, name, role, _str(args, "kind"), _str(args, "title"), _str(args, "body"), _str(args, "to", False),
                        args.get("options"))
+    pictures.keep(tx.conn, n, images)
     wait = " If you cannot go on without the answer, end your turn: it will wake you." if args.get("kind") == "question" else ""
     return f"Posted as thread {n}.{wait}"
 
 
 def forum_comment(eng: Engine, tx, p, me, args) -> str:
     name, role = (me["name"], me["role"]) if me else (COORDINATOR, "coordinator")
-    eng.add_comment(tx, p, name, role, _thread(args), _str(args, "body"))
+    images = _images(eng, p, args)
+    pictures.keep(tx.conn, eng.add_comment(tx, p, name, role, _thread(args), _str(args, "body")), images)
     return "Commented."
 
 

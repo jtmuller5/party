@@ -6,10 +6,12 @@ import {SafeAreaProvider, useSafeAreaInsets} from './src/safeArea';
 import {loadConnection, saveConnection, useConnection} from './src/api/client';
 import {chatServices} from './src/chatServices';
 import {usePartyData} from './src/store';
+import {ConfettiHost} from './src/components/Confetti';
 import {ToastHost} from './src/components/Toast';
 import {Loading} from './src/components/ui';
 import {UpdateBar} from './src/components/UpdateBar';
 import {Navigator} from './src/nav';
+import {usePictureOpener} from './src/openPicture';
 import FirstRunScreen from './src/screens/FirstRunScreen';
 import PartyScreen from './src/screens/PartyScreen';
 import WideShell from './src/screens/WideShell';
@@ -27,6 +29,7 @@ function Home() {
   const insets = useSafeAreaInsets();
   // The Fold open (or any wide window): rail, list and page side by side (src/wide.tsx).
   const wide = useIsWide();
+  usePictureOpener();
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <View style={{flex: 1}}>{wide ? <WideShell /> : <PartyScreen />}</View>
@@ -79,6 +82,7 @@ export default function App(given: Given) {
       <Chat>
         <Root {...given} />
       </Chat>
+      <ConfettiHost />
       <ToastHost bottom={24} />
     </SafeAreaProvider>
   );

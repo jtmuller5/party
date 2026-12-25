@@ -1,6 +1,7 @@
 """The API of parties (docs/api.md, Parties)."""
 from __future__ import annotations
 
+import json
 from typing import Literal, Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -194,7 +195,7 @@ def read_thread(party_id: str, thread_id: int, app: Party = Depends(party)):
         if not t:
             raise HTTPException(404, "no such thread")
         summary = next(r for r in store.thread_rows(conn, party_id) if r["id"] == thread_id)
-        return {"thread": {**summary, "body": t["body"]},
+        return {"thread": {**summary, "body": t["body"], "images": json.loads(t["images"])},
                 "comments": [store.post_row(c) for c in store.comments(conn, thread_id)]}
 
 

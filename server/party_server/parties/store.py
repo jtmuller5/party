@@ -96,6 +96,7 @@ CREATE TABLE IF NOT EXISTS party_posts (
     check_asked REAL,                          -- the user asked whether it still needs an answer
     kept_at    REAL,                           -- the coordinator last said that it does
     kept_note  TEXT NOT NULL DEFAULT '',       -- and why
+    images     TEXT NOT NULL DEFAULT '[]',     -- JSON: the pictures shown with it (pictures.py)
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL                   -- a thread's last activity
 );
@@ -317,11 +318,12 @@ def party_row(conn, p, busy) -> dict:
 def post_row(r) -> dict:
     return {"id": r["id"], "thread_id": r["parent_id"], "author": r["author"], "role": r["role"], "kind": r["kind"],
             "title": r["title"], "body": r["body"], "to": r["to_name"], "created_at": r["created_at"],
-            "updated_at": r["updated_at"]}
+            "updated_at": r["updated_at"], "images": json.loads(r["images"])}
 
 
 def thread_rows(conn, party_id: str) -> list[dict]:
-    """The forum's threads, the newest activity first, each with its last comment in short."""
+    """The forum's threads, the newest activity first, each with its last comment in short and
+    the pictures last shown in it."""
     waiting = {q["id"] for q in open_questions(conn, party_id)}
     task_of = {m["thread_id"]: m for m in members(conn, party_id)}
     last = {r["parent_id"]: r for r in conn.execute(
@@ -330,12 +332,15 @@ def thread_rows(conn, party_id: str) -> list[dict]:
     count = {r["parent_id"]: r["n"] for r in conn.execute(
         "SELECT parent_id, COUNT(*) n FROM party_posts WHERE party_id = ? AND parent_id IS NOT NULL GROUP BY parent_id",
         (party_id,))}
+    shown = {r["parent_id"]: json.loads(r["images"]) for r in conn.execute(
+        "SELECT parent_id, images FROM party_posts WHERE party_id = ? AND parent_id IS NOT NULL AND images != '[]' ORDER BY id",
+        (party_id,))}
     out = []
     for r in conn.execute("SELECT * FROM party_posts WHERE party_id = ? AND parent_id IS NULL"
                           " ORDER BY updated_at DESC, id DESC", (party_id,)):
         c, m = last.get(r["id"]), task_of.get(r["id"])
         out.append({**post_row(r), "body": one_line(r["body"], PREVIEW), "comments": count.get(r["id"], 0),
-                    "open": r["id"] in waiting,
+                    "open": r["id"] in waiting, "images": shown.get(r["id"]) or json.loads(r["images"]),
                     "agent": m["name"] if m else "", "agent_status": m["status"] if m else "",
                     "check_state": m["check_state"] if m else "",
                     "last": {"author": c["author"], "role": c["role"], "kind": c["kind"],

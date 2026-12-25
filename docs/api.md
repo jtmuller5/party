@@ -226,6 +226,7 @@ engineers share the folder and work one at a time.
 | `DELETE /parties/{id}` | `{kept}`: worktrees left in place because their work is not merged |
 | `POST /parties/{id}/agents/{agent}/stop` | Stops one agent |
 | `GET /parties/{id}/threads/{thread}` | `{thread, comments}` |
+| `GET /parties/{id}/images/{image}?w=` | A picture an agent showed. With `w`, a JPEG at most about that wide |
 | `POST /parties/{id}/threads` | `{title?, body}`: a thread from you |
 | `POST /parties/{id}/threads/{thread}/comments` | `{body}`: a comment from you |
 | `POST /parties/{id}/threads/{thread}/check` | Asks the coordinator whether that question still needs an answer: it closes it or says why. 404 when it is not open |
@@ -260,6 +261,10 @@ engineers share the folder and work one at a time.
   options, created_at, checking, kept_at, kept_note}`. `id` is the thread's: a comment on it is the answer, whether it is one of
   `options` or your own words. An agent closes a question that no longer needs one.
   The coordinator looks again at those over an hour old when it is woken, and `kept_note` is why one still matters.
+- **Pictures.** An agent shows up to 6 with a post or a comment (`images` of `forum_post` and
+  `forum_comment`: paths of png, jpg, webp or gif files, at most 20 MB each). The server keeps copies until
+  the party is deleted. Threads and comments carry them as `images`: `[{id, name, w, h}]`. In the party's list
+  a thread has the ones shown last in it.
 - **What the phone is told.** `ask` is for questions: `remind` (default: at once, and after 2, 10
   and 34 hours between 9:00 and 21:00 on the server's clock), `once` or `off`. A new party starts
   with the last one set. `notify` is for progress: `steps` (default: each finished step) or `end`.

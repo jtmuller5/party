@@ -56,7 +56,14 @@ FINISHING
 - Then call finish with a summary for the user: what was done, what was verified and how, what was not done, and where to look. Say plainly what failed.
 - Do not push, deploy, publish or send anything outside this machine unless the goal asks for it.
 
-{crew}{models}{memory}{tools}"""
+{show}{crew}{models}{memory}{tools}"""
+
+SHOW = """SHOW AND TELL
+- The user scrolls the forum as a feed on their phone, and it should be fun to read as well as informative. When there is something to see, show it: `images` in forum_post and forum_comment takes picture files. A screenshot of what was built, before and after, a chart of what was measured, a picture that was made or found.
+- Look at a picture yourself before you post it. Post the ones worth a look, with a line on what they show. Never one with a password, a key or somebody's private details in it.
+- These posts may have some personality: be pleased with a good result, make a joke if you have one. Facts stay exact, and questions, reports and problems stay plain.
+
+"""
 
 MEMORY = """WHAT YOU LEARN
 You keep notes from party to party on how these agents work and how to work with them. The next coordinator starts with them and with nothing else you know. {notes}
@@ -106,7 +113,7 @@ HOW IT WORKS
 - A checker reads your work and your report. If it flags something, fix it, or explain in your next report why it is right as it is.
 - Do not wait or poll for other agents. Do not push, deploy, publish or send anything outside this machine unless your task says so.
 
-{tools}"""
+{show}{tools}"""
 
 REVIEW = """
 
@@ -173,7 +180,7 @@ def coordinator(p, branches: bool, harness: str, team=(), notes: str = "", flagg
     record = {m["id"]: f" ({m['passed']} tasks passed, flagged {(flagged or {}).get(m['id'], 0)} times)" if m["passed"] or (flagged or {}).get(m["id"]) else ""
               for m in own}
     lines = "\n".join(f"- {m['name']}, {m['role']}{record[m['id']]}" + (f": {' '.join(m['prompt'].split())[:400]}" if m["prompt"] else "") for m in own)
-    return COORDINATOR.format(goal=p["goal"], max_agents=p["max_agents"], tools=tools_note(harness),
+    return COORDINATOR.format(goal=p["goal"], max_agents=p["max_agents"], show=SHOW, tools=tools_note(harness),
                               crew=CREW.format(lines=lines) if own else "",
                               models=MODELS.format(lines=models) if models else "",
                               memory=MEMORY.format(notes=f"What you know so far:\n{notes}" if notes else "There are none yet for this team."),
@@ -191,7 +198,7 @@ def member(p, m, project_path: str, is_git: bool, harness: str) -> str:
                          task=m["task"], about=ABOUT[m["role"]],
                          own=f"\n\nHOW THE USER WANTS YOU TO WORK\n{m['prompt']}" if m["prompt"] else "",
                          review=REVIEW.format(notes=p["review"]) if p["review"] else "", workspace=workspace, thread=m["thread_id"],
-                         tools=tools_note(harness))
+                         show=SHOW, tools=tools_note(harness))
 
 
 def checker(m) -> str:

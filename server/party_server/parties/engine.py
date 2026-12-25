@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Optional, Sequence
 from fastapi import HTTPException
 
 from .. import models as party_models
-from . import crash, memory, pools, prompts, questions, roster, store, workspace
+from . import crash, memory, pictures, pools, prompts, questions, roster, store, workspace
 from .store import COORDINATOR, USER
 
 if TYPE_CHECKING:
@@ -417,6 +417,7 @@ class Engine:
             for table in ("party_events", "party_posts", "party_members"):
                 tx.conn.execute(f"DELETE FROM {table} WHERE party_id = ?", (party_id,))
             tx.conn.execute("DELETE FROM parties WHERE id = ?", (party_id,))
+            pictures.drop(self.app, party_id)
             tx.conn.execute("DELETE FROM loop_notifications WHERE loop_id = ?", (f"party:{p['project_id']}:{party_id}",))
         return kept
 

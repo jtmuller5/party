@@ -5,13 +5,14 @@ import {MessageCircle} from 'lucide-react-native';
 import {agentStatus, atWork, overview, PartyAgent, PartyThread} from '../api/parties';
 import {useTheme} from '../theme';
 import {ago} from '../units/stats';
+import {Pictures} from './Pictures';
 import {CheckTag, lookOf, RoleFace} from './pieces';
 
 /**
  * ONE THREAD AS A POST: who is on it, what it is about, and how it goes in plain words. The
  * post opens the agent's whole session, the bubble under it what was said in the thread.
  */
-export function Post({thread: th, agent: a, onOpen, onComments}: {thread: PartyThread; agent?: PartyAgent; onOpen: () => void; onComments: () => void}) {
+export function Post({partyId, thread: th, agent: a, onOpen, onComments}: {partyId: string; thread: PartyThread; agent?: PartyAgent; onOpen: () => void; onComments: () => void}) {
   const t = useTheme();
   const status = a?.status ?? th.agent_status;
   const working = !!a && atWork(a);
@@ -42,6 +43,7 @@ export function Post({thread: th, agent: a, onOpen, onComments}: {thread: PartyT
             {said}
           </Text>
         )}
+        <Pictures partyId={partyId} images={th.images} title={th.title} />
         <View style={{flexDirection: 'row', alignItems: 'center'}}>
           <Pressable accessibilityRole="button" accessibilityLabel={`${count} on ${th.title}`} hitSlop={6} onPress={onComments} style={{flexDirection: 'row', alignItems: 'center', minHeight: 40, paddingRight: 16}}>
             <MessageCircle color={t.muted} size={18} />

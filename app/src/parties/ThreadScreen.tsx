@@ -2,8 +2,8 @@ import React, {useCallback, useMemo} from 'react';
 import {KeyboardAvoidingView, Platform, View} from 'react-native';
 import {ChatItem, ChatView, Completion} from 'chatkit';
 
-import {errorText} from '../api/client';
-import {AuthorRole, partiesApi, PartyAgent, PartyComment, PartyThread} from '../api/parties';
+import {errorText, useConnection} from '../api/client';
+import {AuthorRole, imageUri, partiesApi, PartyAgent, PartyComment, PartyThread} from '../api/parties';
 import {ErrorNote, Header, Loading} from '../components/ui';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
@@ -23,6 +23,7 @@ const AT: Partial<Record<PartyAgent['status'], string>> = {starting: 'is startin
 export default function ThreadScreen({partyId, threadId, title, agents, onChanged}: {partyId: string; threadId: number; title: string; /** Who can be tagged, and how they look. */ agents: PartyAgent[]; onChanged?: () => void}) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
+  const conn = useConnection();
   const get = useCallback(() => partiesApi.thread(partyId, threadId), [partyId, threadId]);
   const {data, error, load, put} = usePolled(get, 5000);
   const send = async ({text}: {text: string}) => {
@@ -45,6 +46,7 @@ export default function ThreadScreen({partyId, threadId, title, agents, onChange
           role: mine ? 'user' : 'assistant',
           text: p.body || ('title' in p ? p.title : ''),
           caption: ago(p.created_at),
+          images: conn && !conn.demo ? p.images?.map(i => ({uri: imageUri(conn.url, partyId, i.id), headers: {Authorization: `Bearer ${conn.token}`}})) : undefined,
           author: mine
             ? undefined
             : {name: p.author, color: roleColor(t, p.role as AuthorRole), avatar: <RoleFace role={p.role} look={look} size={26} />, avatarKey: `${p.role} ${JSON.stringify(look ?? '')}`, tag, alert},
@@ -52,7 +54,7 @@ export default function ThreadScreen({partyId, threadId, title, agents, onChange
       };
     };
     return [say(data.thread), ...data.comments.map(c => say(c, KIND[c.kind], c.kind === 'flag'))];
-  }, [data, agents, t]);
+  }, [data, agents, t, conn, partyId]);
   const completions = useCallback(
     (draft: string): Completion[] =>
       mentioned(draft, agents).map(p => ({

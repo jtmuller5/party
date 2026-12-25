@@ -122,6 +122,9 @@ export type AskMode = 'remind' | 'once' | 'off';
 /** Where the party stands, as the coordinator tells you. */
 export type PartyUpdate = {id: number; headline: string; body: string; /** Something you wait for is done. */ finished: boolean; created_at: number};
 
+/** A picture an agent shows with a post. */
+export type PartyImage = {id: string; name: string; w: number; h: number};
+
 export type PartyThread = {
   id: number;
   author: string;
@@ -142,6 +145,8 @@ export type PartyThread = {
   last?: {author: string; role: AuthorRole; kind: string; text: string} | null;
   /** Where it stands in plain words, written by the server; empty until it is. */
   overview?: string;
+  /** In the feed the pictures last shown in it, in the thread its opening post's own. */
+  images?: PartyImage[];
 };
 
 export type PartyComment = {
@@ -152,6 +157,7 @@ export type PartyComment = {
   body: string;
   to?: string;
   created_at: number;
+  images?: PartyImage[];
 };
 
 export type PartyDetail = {party: Party; agents: PartyAgent[]; threads: PartyThread[]; /** Newest first. */ updates?: PartyUpdate[]; questions?: PartyQuestion[]};
@@ -192,6 +198,10 @@ export const partiesApi = {
   post: (id: string, title: string, body: string) => call<ThreadDetail>('POST', `/parties/${e(id)}/threads`, {title, body}),
   comment: (id: string, thread: number, body: string) => call<ThreadDetail>('POST', `/parties/${e(id)}/threads/${thread}/comments`, {body}),
 };
+
+/** Where the server has a picture (load it with the token, as icons are); [width] asks for a small one. */
+export const imageUri = (base: string, partyId: string, image: string, width?: number) =>
+  `${base}/parties/${e(partyId)}/images/${e(image)}${width ? `?w=${Math.round(width)}` : ''}`;
 
 const n = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 

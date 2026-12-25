@@ -3,7 +3,7 @@
  * thread and its comments, the agents, the settings, and the narrow large-text check.
  */
 import ReactTestRenderer from 'react-test-renderer';
-import {Alert, Dimensions, PixelRatio} from 'react-native';
+import {AccessibilityInfo, Alert, Animated, Dimensions, PixelRatio} from 'react-native';
 
 import {canCheck, feedOf, overview, partiesApi, partyOfNote} from '../src/api/parties';
 import {groupsApi, memoryApi, rosterApi} from '../src/api/roster';
@@ -539,5 +539,43 @@ test("a party's title opens its project, and Back comes back", async () => {
   expect(r.root.findAll(n => typeof n.type !== 'string' && n.props.projectId === 'p_party').length).toBeGreaterThan(0);
   await press(r, 'Back');
   expect(texts(r)).toContain('We know why the start is slow');
+  await done(r);
+});
+
+test('pictures in the feed: a tap opens them, and a grid counts what it leaves out', async () => {
+  const r = await startApp();
+  const real = partiesApi.get;
+  const images = Array.from({length: 6}, (_, i) => ({id: `i_${i}.png`, name: `shot ${i}.png`, w: 900, h: 1600}));
+  jest.spyOn(partiesApi, 'get').mockImplementation(async id => {
+    const d = await real(id);
+    return {...d, threads: d.threads.map(th => (th.id === 2 ? {...th, images} : th.id === 3 ? {...th, images: images.slice(0, 1)} : th))};
+  });
+  await press(r, 'Parties');
+  await press(r, /^Party Make/);
+  expect(texts(r)).toContain('+2');
+  await narrow(r, 'feed with pictures');
+  await press(r, 'Picture shot 1.png');
+  expect(texts(r)).toContain('2 / 6 · Where the start time goes');
+  await done(r);
+});
+
+test.each([false, true])('throwing a party throws confetti, unless less motion is asked for (%s)', async still => {
+  jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(still);
+  const r = await startApp();
+  const falling = () => r.root.findAll(n => (n.type as unknown) === 'View' && n.props.testID === 'confetti').length;
+  await press(r, 'Parties');
+  await press(r, 'Throw a party');
+  await type(r, 'Goal', 'Have a good time');
+  expect(falling()).toBe(0);
+  // Animations end at once under jest: this one takes its time.
+  const alert = jest.spyOn(Alert, 'alert');
+  const timing = Animated.timing;
+  jest.spyOn(Animated, 'timing').mockImplementation((v, c) => (c.duration !== 3600 ? timing(v, c) : {start: (end?: Animated.EndCallback) => void setTimeout(() => end?.({finished: true}), c.duration), stop: () => {}} as Animated.CompositeAnimation));
+  await press(r, 'Throw');
+  await settle(4);
+  expect(falling()).toBe(still ? 0 : 1);
+  await settle(40);
+  expect(falling()).toBe(0);
+  expect(alert).not.toHaveBeenCalled();
   await done(r);
 });

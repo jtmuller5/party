@@ -235,28 +235,25 @@ export function ZoomImage({
 
 const fileName = (path: string) => path.split('/').pop() || path;
 
-/** The viewer page: the grid's images side by side, one screen each. */
-export function ImageViewerScreen({
-  projectId,
-  slug,
-  paths,
-  index: first,
-  title,
-}: {
-  projectId: string;
-  slug: string;
-  paths: string[];
-  index: number;
-  title: string;
-}) {
-  const t = useTheme();
+/** The viewer for a competition's images, by their paths in its folder. */
+export function ImageViewerScreen({projectId, slug, paths, index, title}: {projectId: string; slug: string; paths: string[]; index: number; title: string}) {
   const conn = useConnection();
+  const source = (p: string) =>
+    conn && !conn.demo ? {uri: evidenceUri(conn.url, projectId, slug, p), headers: {Authorization: `Bearer ${conn.token}`}} : null;
+  return <PicturesScreen pictures={paths.map(p => ({key: p, name: fileName(p), source: source(p)}))} index={index} title={title} />;
+}
+
+export type Picture = {key: string; name: string; source: {uri: string; headers?: Record<string, string>} | null};
+
+/** The viewer page: the pictures side by side, one screen each. */
+export function PicturesScreen({pictures: paths, index: first, title}: {pictures: Picture[]; index: number; title?: string}) {
+  const t = useTheme();
   const insets = useSafeAreaInsets();
   const window = useWindowDimensions();
   const [box, setBox] = useState<Size>({width: window.width, height: Math.max(1, window.height - 120)});
   const [index, setIndex] = useState(Math.max(0, Math.min(first, paths.length - 1)));
   const [zoomed, setZoomed] = useState(false);
-  const list = useRef<FlatList<string>>(null);
+  const list = useRef<FlatList<Picture>>(null);
   const many = paths.length > 1;
   // The Mac (and any wide window) gets arrows too: a trackpad swipe is not a phone's.
   const arrows = many && (Platform.OS === 'macos' || window.width >= 700);
@@ -271,13 +268,10 @@ export function ImageViewerScreen({
     if (v && typeof v.index === 'number') setIndex(v.index);
   }).current;
 
-  const source = (p: string) =>
-    conn && !conn.demo ? {uri: evidenceUri(conn.url, projectId, slug, p), headers: {Authorization: `Bearer ${conn.token}`}} : null;
-
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
-        title={fileName(paths[index] ?? '')}
+        title={paths[index]?.name || 'Picture'}
         subtitle={[many ? `${index + 1} / ${paths.length}` : null, title].filter(Boolean).join(' · ')}
         actions={
           arrows ? (
@@ -301,15 +295,15 @@ export function ImageViewerScreen({
           pagingEnabled
           scrollEnabled={many && !zoomed}
           showsHorizontalScrollIndicator={false}
-          keyExtractor={p => p}
+          keyExtractor={p => p.key}
           initialScrollIndex={index}
           getItemLayout={(_d, i) => ({length: box.width, offset: box.width * i, index: i})}
           onViewableItemsChanged={onViewable}
           viewabilityConfig={{itemVisiblePercentThreshold: 60}}
           renderItem={({item, index: i}) => (
             <ZoomImage
-              key={`${item}-${box.width}x${box.height}`}
-              source={source(item)}
+              key={`${item.key}-${box.width}x${box.height}`}
+              source={item.source}
               box={box}
               label={`Image ${i + 1} of ${paths.length}`}
               onZoomed={z => i === index && setZoomed(z)}

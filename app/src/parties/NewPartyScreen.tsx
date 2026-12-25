@@ -4,6 +4,7 @@ import {Alert, ScrollView, View} from 'react-native';
 import {errorText} from '../api/client';
 import {MAX_AGENTS, partiesApi, Party, PartyModels, PartyPools} from '../api/parties';
 import {groupsApi, isGroup, PartyGroup, RosterAgent, rosterApi} from '../api/roster';
+import {throwConfetti} from '../components/Confetti';
 import {Header, HeaderAction} from '../components/ui';
 import {Button, Chip, Chips, Field, Heading, Note, Select} from '../loops/loop/form';
 import {useNav} from '../nav';
@@ -90,6 +91,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
       if (!project) refresh();
       nav.pop();
       onCreated(p);
+      throwConfetti();
     } catch (e) {
       setSaving(false);
       Alert.alert('Could not throw the party', errorText(e));

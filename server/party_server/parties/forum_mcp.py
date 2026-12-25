@@ -31,6 +31,8 @@ def text(description, **more):
 
 THREAD = {"type": "integer", "description": "The thread's number, from forum_list."}
 AGENT = text("The agent's name, such as \"Engineer 1\".")
+IMAGES = {"type": "array", "items": {"type": "string"},
+          "description": "Pictures to show with it in the user's feed: up to 6 paths of png, jpg, webp or gif files. The body says what they show."}
 FORUM = [
     tool("forum_list", "The forum's threads: number, kind, title, who posted, how many comments."),
     tool("forum_read", "One thread with all its comments.", ["thread"], thread=THREAD),
@@ -40,9 +42,10 @@ FORUM = [
          title=text("One line."), body=text("Markdown, short enough for a phone."),
          to=text("For a question: who should answer."),
          options={"type": "array", "items": {"type": "string"},
-                  "description": "For a question to the user: 2 to 4 short answers they can tap, such as \"Yes, do it\" or \"I sent it\". They can always write their own."}),
+                  "description": "For a question to the user: 2 to 4 short answers they can tap, such as \"Yes, do it\" or \"I sent it\". They can always write their own."},
+         images=IMAGES),
     tool("forum_comment", "Comment on a thread. Commenting on somebody's question answers it and tells them. Mention an "
-         "agent as @Engineer 1 to have it told.", ["thread", "body"], thread=THREAD, body=text("Markdown.")),
+         "agent as @Engineer 1 to have it told.", ["thread", "body"], thread=THREAD, body=text("Markdown."), images=IMAGES),
     tool("forum_close", "Close a question that no longer needs an answer, or was answered somewhere else, so that nobody is asked "
          "any more. Yours, or for the Coordinator anybody's.", ["thread", "why"], thread=THREAD, why=text("In a line: the answer, or why it no longer matters.")),
 ]
@@ -83,6 +86,9 @@ TOOLS = FORUM + (TEAM if COORDINATOR else [])
 
 def call(name, args):
     """(the answer in words, whether it is an error)"""
+    if isinstance(args, dict) and isinstance(args.get("images"), list):
+        # The server is in another folder: a path is made whole here, in the agent's own.
+        args = {**args, "images": [os.path.abspath(os.path.expanduser(p)) if isinstance(p, str) and p.strip() else p for p in args["images"]]}
     req = urllib.request.Request(f"{URL}/party-agent/{name}", data=json.dumps(args or {}).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "X-Party-Agent": KEY})
     try:

@@ -181,6 +181,8 @@ COLUMNS: list[tuple[str, str]] = [
     ("party_posts", "check_asked REAL"),
     ("party_posts", "kept_at REAL"),
     ("party_posts", "kept_note TEXT NOT NULL DEFAULT ''"),
+    # 2026-12-25: pictures in the feed (parties/pictures.py).
+    ("party_posts", "images TEXT NOT NULL DEFAULT '[]'"),
     # 2026-12-24: what the coordinator is told without being woken for it (parties/).
     ("party_events", "quiet INTEGER NOT NULL DEFAULT 0"),
     # 2026-12-24: the user's own agent this one is (parties/roster.py), '' for one the coordinator made.

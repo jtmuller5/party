@@ -111,7 +111,7 @@ export default function PartyRoomScreen({
           <Standing data={data} />
         </View>
         {feed.map(({thread, agent, session}) => (
-          <Post key={thread.id} thread={thread} agent={agent} onOpen={() => (session ? openLoopChat(nav, session, thread.title) : openThread(thread))} onComments={() => openThread(thread)} />
+          <Post key={thread.id} partyId={id} thread={thread} agent={agent} onOpen={() => (session ? openLoopChat(nav, session, thread.title) : openThread(thread))} onComments={() => openThread(thread)} />
         ))}
       </ScrollView>
       <Fab icon={SquarePen} label="New post" onPress={() => setSheet('post')} bottom={16 + insets.bottom} />
