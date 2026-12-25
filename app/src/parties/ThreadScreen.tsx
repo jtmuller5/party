@@ -1,119 +1,95 @@
-import React, {useCallback, useState} from 'react';
-import {ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
-import {SendHorizontal} from 'lucide-react-native';
+import React, {useCallback, useMemo} from 'react';
+import {KeyboardAvoidingView, Platform, View} from 'react-native';
+import {ChatItem, ChatView, Completion} from 'chatkit';
 
 import {errorText} from '../api/client';
-import {AuthorRole, partiesApi, PartyAgent, PartyComment} from '../api/parties';
-import {ErrorNote, Header, Loading, Md} from '../components/ui';
+import {AuthorRole, partiesApi, PartyAgent, PartyComment, PartyThread} from '../api/parties';
+import {ErrorNote, Header, Loading} from '../components/ui';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import {ago} from '../units/stats';
-import type {Look} from './look';
-import {MentionBar} from './Mentions';
+import {mentionAt, mentioned} from './Mentions';
 import {lookOf, RoleFace, roleColor, usePolled} from './pieces';
 
 const KIND: Record<PartyComment['kind'], string> = {comment: '', result: 'Result', check: 'Check', flag: 'Flag'};
+/** What the thread's agent is at, while it is at something. */
+const AT: Partial<Record<PartyAgent['status'], string>> = {starting: 'is starting', working: 'is working', checking: 'is being checked'};
 
-/** ONE THREAD: what opened it, its comments in order (one layer deep), and a box to add yours. */
+/**
+ * ONE THREAD, as a chat with those in it (chatkit): what opened it, its comments in order
+ * (one layer deep), each under its author's name and face, and a box to add yours. An @
+ * offers who can be tagged.
+ */
 export default function ThreadScreen({partyId, threadId, title, agents, onChanged}: {partyId: string; threadId: number; title: string; /** Who can be tagged, and how they look. */ agents: PartyAgent[]; onChanged?: () => void}) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const get = useCallback(() => partiesApi.thread(partyId, threadId), [partyId, threadId]);
   const {data, error, load, put} = usePolled(get, 5000);
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const send = async () => {
-    setBusy(true);
+  const send = async ({text}: {text: string}) => {
     try {
-      put(await partiesApi.comment(partyId, threadId, text.trim()));
-      setText('');
-      onChanged?.();
+      put(await partiesApi.comment(partyId, threadId, text));
     } catch (e) {
-      Alert.alert('Could not post it', errorText(e));
+      throw new Error(errorText(e)); // the chat keeps it, marked "Not sent"
     }
-    setBusy(false);
+    onChanged?.();
   };
+  const items = useMemo(() => {
+    if (!data) return [];
+    const say = (p: PartyThread | PartyComment, tag = '', alert = false): ChatItem => {
+      const mine = p.role === 'user';
+      const look = lookOf(agents.find(a => a.name === p.author));
+      return {
+        kind: 'message',
+        message: {
+          id: String(p.id),
+          role: mine ? 'user' : 'assistant',
+          text: p.body || ('title' in p ? p.title : ''),
+          caption: ago(p.created_at),
+          author: mine
+            ? undefined
+            : {name: p.author, color: roleColor(t, p.role as AuthorRole), avatar: <RoleFace role={p.role} look={look} size={26} />, avatarKey: `${p.role} ${JSON.stringify(look ?? '')}`, tag, alert},
+        },
+      };
+    };
+    return [say(data.thread), ...data.comments.map(c => say(c, KIND[c.kind], c.kind === 'flag'))];
+  }, [data, agents, t]);
+  const completions = useCallback(
+    (draft: string): Completion[] =>
+      mentioned(draft, agents).map(p => ({
+        label: `@${p.name}`,
+        insert: `@${p.name} `,
+        at: draft.length - (mentionAt(draft)?.length ?? 0) - 1,
+        avatar: <RoleFace role={p.role} look={lookOf(p)} size={24} />,
+      })),
+    [agents],
+  );
   const th = data?.thread;
-  const lookFor = (name: string) => lookOf(agents.find(a => a.name === name));
   // Who the server puts a comment to: the thread's agent, else the coordinator.
   const who = th?.agent || (th && ['engineer', 'researcher', 'verifier'].includes(th.role) ? th.author : 'Coordinator');
+  const at = th?.agent && th.agent_status ? AT[th.agent_status] : undefined;
   const subtitle = th
     ? [th.kind[0].toUpperCase() + th.kind.slice(1), th.open ? (th.to === 'user' ? 'waits for you' : 'not answered yet') : null, `${data.comments.length} ${data.comments.length === 1 ? 'comment' : 'comments'}`]
         .filter(Boolean)
         .join(' · ')
     : undefined;
   return (
-    <View style={{flex: 1, backgroundColor: t.bg}}>
+    <KeyboardAvoidingView style={{flex: 1, backgroundColor: t.bg}} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Header title={th?.title || title} subtitle={subtitle} />
       {!th ? (
-        error ? <ErrorNote text={error} onRetry={load} /> : <Loading />
+        <View style={{flex: 1, paddingBottom: insets.bottom}}>{error ? <ErrorNote text={error} onRetry={load} /> : <Loading />}</View>
       ) : (
-        <KeyboardAvoidingView style={{flex: 1}} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 16, paddingBottom: 24}}>
-            <Post author={th.author} role={th.role} look={lookFor(th.author)} at={th.created_at} body={th.body} />
-            <View style={{height: 1, backgroundColor: t.line, marginVertical: 14}} />
-            {data.comments.map(c => (
-              <View
-                key={c.id}
-                style={{
-                  marginBottom: 18,
-                  ...(c.kind === 'flag' ? {borderLeftWidth: 3, borderColor: t.error, paddingLeft: 10} : null),
-                }}>
-                <Post author={c.author} role={c.role} look={lookFor(c.author)} at={c.created_at} body={c.body} kind={KIND[c.kind]} flag={c.kind === 'flag'} />
-              </View>
-            ))}
-            {!data.comments.length && <Text style={{color: t.faint, fontSize: 14}}>No comments yet</Text>}
-            {!!error && <Text style={{color: t.error, fontSize: 13}}>{error}</Text>}
-          </ScrollView>
-          <View style={{paddingHorizontal: 12, borderTopWidth: 1, borderColor: t.line, backgroundColor: t.surface}}>
-            <MentionBar text={text} onChange={setText} agents={agents} />
-          </View>
-          <View style={{flexDirection: 'row', alignItems: 'flex-end', paddingHorizontal: 12, paddingTop: 8, paddingBottom: 8 + insets.bottom, backgroundColor: t.surface}}>
-            <TextInput
-              accessibilityLabel="Comment"
-              value={text}
-              onChangeText={setText}
-              multiline
-              placeholder={`${th.open && th.to === 'user' ? 'Answer' : 'Write to'} ${who}`}
-              placeholderTextColor={t.faint}
-              style={{flex: 1, maxHeight: 140, color: t.text, backgroundColor: t.surfaceHigh, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 9, fontSize: 15}}
-            />
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Post comment"
-              accessibilityState={{disabled: busy || !text.trim()}}
-              disabled={busy || !text.trim()}
-              hitSlop={6}
-              onPress={send}
-              style={{padding: 9, marginLeft: 6, opacity: busy || !text.trim() ? 0.4 : 1}}>
-              {busy ? <ActivityIndicator color={t.accent} /> : <SendHorizontal color={t.accent} size={24} />}
-            </Pressable>
-          </View>
-        </KeyboardAvoidingView>
+        <ChatView
+          chatKey={`party-thread-${partyId}-${threadId}`}
+          items={items}
+          busy={!!at}
+          working={at ? `${th.agent} ${at}` : undefined}
+          onSend={send}
+          canAttach={false}
+          completions={completions}
+          placeholder={`${th.open && th.to === 'user' ? 'Answer' : 'Write to'} ${who}`}
+          notice={error}
+        />
       )}
-    </View>
-  );
-}
-
-function Post({author, role, look, at, body, kind, flag}: {author: string; role: AuthorRole; look?: Look; at: number; body: string; kind?: string; flag?: boolean}) {
-  const t = useTheme();
-  return (
-    <View>
-      <View style={{flexDirection: 'row', alignItems: 'center', marginBottom: 6}}>
-        <RoleFace role={role} look={look} size={28} />
-        <Text numberOfLines={1} style={{flex: 1, color: roleColor(t, role), fontSize: 14, fontWeight: '700', marginLeft: 8}}>
-          {author}
-        </Text>
-        {!!kind && (
-          <Text numberOfLines={1} style={{flexShrink: 0, color: flag ? t.error : t.muted, fontSize: 12, fontWeight: '700', marginLeft: 8}}>
-            {kind}
-          </Text>
-        )}
-        <Text numberOfLines={1} style={{flexShrink: 0, color: t.faint, fontSize: 12, marginLeft: 8}}>
-          {ago(at)}
-        </Text>
-      </View>
-      <Md text={body} />
-    </View>
+    </KeyboardAvoidingView>
   );
 }

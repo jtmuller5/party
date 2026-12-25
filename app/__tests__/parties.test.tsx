@@ -176,8 +176,8 @@ test('the forum: flags shown, and an answer closes a question', async () => {
   await narrow(r, 'forum');
 
   await press(r, 'Thread May the splash screen change?, asks you');
-  await type(r, 'Comment', 'Yes, half a second is fine.');
-  await press(r, 'Post comment');
+  await type(r, 'Message', 'Yes, half a second is fine.');
+  await press(r, 'Send');
   expect(texts(r)).toContain('Yes, half a second is fine.');
   expect(texts(r)).toContain('Question · 1 comment');
   await narrow(r, 'thread');
@@ -191,6 +191,7 @@ test('a thread shows the result and what its checker flagged', async () => {
   await press(r, /^Task Load the icons after the first screen/);
   expect(texts(r)).toContain('Flag');
   expect(texts(r)).toContain('nothing was measured');
+  expect(texts(r)).toMatch(/ is (starting|working|being checked)/);   // the shared chat's working line
   await narrow(r, 'flagged thread');
   await done(r);
 });
@@ -352,10 +353,10 @@ test('tagging with @, and bringing one in', async () => {
   await narrow(r, 'agents with yours');
   await press(r, 'Forum');
   await press(r, 'Thread Plan');
-  await type(r, 'Comment', 'Have a look @m');
+  await type(r, 'Message', 'Have a look @m');
   await narrow(r, 'tagging');
-  await press(r, 'Tag Max');
-  await press(r, 'Post comment');
+  await press(r, '@Max');
+  await press(r, 'Send');
   expect(comment).toHaveBeenCalledWith('pt_demo', 1, 'Have a look @Max');
   await done(r);
   const agents = [{name: 'Ada', role: 'researcher', roster_id: 'a'}, {name: 'Ada Two', role: 'verifier', roster_id: 'b'}] as any;
