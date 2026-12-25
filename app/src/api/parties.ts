@@ -143,7 +143,10 @@ export type PartyThread = {
   agent_status?: PartyAgent['status'] | null;
   check_state?: CheckState;
   last?: {author: string; role: AuthorRole; kind: string; text: string} | null;
-  /** Where it stands in plain words, written by the server; empty until it is. */
+  /** Whose post it is in the feed: the agent that has it or did it, else who opened it. */
+  by?: string;
+  by_role?: AuthorRole;
+  /** Where it stands, as a tweet from them, written by the server; empty until it is. */
   overview?: string;
   /** In the feed the pictures last shown in it, in the thread its opening post's own. */
   images?: PartyImage[];
@@ -238,7 +241,7 @@ export function tasksOf(d: PartyDetail): {now: Task[]; next: Task[]; done: Task[
 
 export const atWork = (a: Pick<PartyAgent, 'status'>) => a.status === 'starting' || a.status === 'working' || a.status === 'checking';
 
-export type FeedPost = Task & {/** The chat of the agent that has it: its whole session. */ session?: string};
+export type FeedPost = Task & {/** Whose post it is, when it is an agent here. */ by?: PartyAgent; /** The chat of the agent that has it: its whole session. */ session?: string};
 
 /** The threads as a feed: what is being worked on, then the newest activity. A question for
  * you is left out while it is asked above the feed. */
@@ -250,8 +253,8 @@ export function feedOf(d: PartyDetail): FeedPost[] {
     .map(thread => {
       const has = d.agents.find(a => a.thread_id === thread.id);
       // An agent of yours that has moved on to its next task did this one in the same session.
-      const did = has || thread.kind !== 'task' ? has : d.agents.find(a => a.name === thread.last?.author);
-      return {thread, agent: has, session: did?.chat_id || undefined};
+      const did = has || thread.kind !== 'task' ? has : d.agents.find(a => a.name === (thread.by_role && thread.by_role !== 'coordinator' ? thread.by : thread.last?.author));
+      return {thread, agent: has, by: did ?? d.agents.find(a => a.name === (thread.by ?? thread.author)), session: did?.chat_id || undefined};
     })
     .sort((a, b) => on(a) - on(b) || b.thread.updated_at - a.thread.updated_at);
 }
@@ -264,16 +267,29 @@ const plain = (text: string) =>
     .replace(/\s+/g, ' ')
     .trim();
 
-/** How a thread goes: the server's words for it. Without them, what its agent is at now, else what was said last, else
- * what it is for. */
+const TWEET = 280;
+
+/** Whole sentences, as many as fit a post: the feed never stops in the middle of one it can end. */
+export function tweet(text: string): string {
+  const s = plain(text);
+  if (s.length <= TWEET && !s.endsWith('…')) return s;
+  const end = Math.max(...['. ', '! ', '? '].map(x => s.lastIndexOf(x, TWEET - 1)));
+  if (end > 0) return s.slice(0, end + 1);
+  return s.length <= TWEET ? s : `${s.slice(0, s.lastIndexOf(' ', TWEET - 1)).trimEnd()}…`;
+}
+
+/** How a thread goes, as a post that stands without its title: the server's words for it. Without them, what its agent
+ * is at now, else what was said last, else what it is for. */
 export function overview(th: PartyThread, a?: PartyAgent): string {
   if (th.overview) return th.overview;
-  if (a?.status === 'working' && a.check_state === 'flag') return plain(`Fixing what its checker found: ${a.check_note || a.doing || th.body}`);
-  if (a?.status === 'working' && a.doing) return plain(a.doing);
-  if (a?.status === 'queued') return plain(`Up next: ${th.body}`);
+  // Your own words stay yours, title and all.
+  if (th.role === 'user') return tweet(plain(th.body).startsWith(plain(th.title).replace(/…$/, '')) ? th.body : `${th.title.replace(/([^.!?…])$/, '$1.')} ${th.body}`);
+  if (a?.status === 'working' && a.check_state === 'flag') return tweet(`Fixing what my checker found: ${a.check_note || a.doing || th.body}`);
+  if (a?.status === 'working' && a.doing) return tweet(a.doing);
+  if (a?.status === 'queued') return tweet(`Up next: ${th.title}`);
   // A checker's word is on the post as a tag; the work itself is what to read.
-  if (th.last && th.last.role !== 'checker') return plain(th.last.text);
-  return plain(th.body);
+  if (th.last && th.last.role !== 'checker') return tweet(th.last.text);
+  return tweet(th.body) || th.title;
 }
 
 /** The room's subtitle: its state, how far it is, and its project. */

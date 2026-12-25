@@ -34,7 +34,7 @@ function demo(now: number): Demo {
       thread(5, 'Coordinator', 'coordinator', 'task', 'Measure ten cold starts', 'Before and after the change, on the same phone.', 1400, {agent: 'Verifier 1', agent_status: 'queued'}),
       thread(4, 'Coordinator', 'coordinator', 'question', 'May the splash screen change?', 'Keeping it for half a second longer hides the grid being laid out. Is that all right?', 120, {to: 'user', open: true}),
       thread(3, 'Coordinator', 'coordinator', 'task', 'Load the icons after the first screen', 'Move the icon loading behind the first frame. Keep the letter tiles until then.', 1500, {agent: 'Engineer 1', agent_status: 'working', check_state: 'flag'}),
-      thread(2, 'Coordinator', 'coordinator', 'task', 'Where the start time goes', 'Trace a cold start and say what takes longest.', 3000, {agent: 'Researcher 1', agent_status: 'done', check_state: 'ok', overview: 'Loading the 40 icons takes 2.1 of the 4 seconds. Nothing else comes close.'}),
+      thread(2, 'Coordinator', 'coordinator', 'task', 'Where the start time goes', 'Trace a cold start and say what takes longest.', 3000, {agent: 'Researcher 1', agent_status: 'done', check_state: 'ok', by: 'Researcher 1', by_role: 'researcher', overview: 'I timed a cold start: loading the 40 icons takes 2.1 of the 4 seconds. Nothing else comes close.'}),
       thread(1, 'Coordinator', 'coordinator', 'progress', 'Plan', 'First measure, then fix the largest cause, then measure again.', 3300),
     ],
     updates: [

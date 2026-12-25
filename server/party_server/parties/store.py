@@ -321,6 +321,16 @@ def post_row(r) -> dict:
             "updated_at": r["updated_at"], "images": json.loads(r["images"])}
 
 
+def speaker(conn, th, m) -> tuple[str, str]:
+    """(name, role) of whose post a thread is in the feed: the agent that has it, or that did it
+    before it moved on to its next task; else who opened it."""
+    if m:
+        return m["name"], m["role"]
+    did = conn.execute("SELECT author, role FROM party_posts WHERE parent_id = ? AND kind = 'result' ORDER BY id DESC LIMIT 1",
+                       (th["id"],)).fetchone() if th["kind"] == "task" else None
+    return (did["author"], did["role"]) if did else (th["author"], th["role"])
+
+
 def thread_rows(conn, party_id: str) -> list[dict]:
     """The forum's threads, the newest activity first, each with its last comment in short and
     the pictures last shown in it."""
@@ -339,9 +349,10 @@ def thread_rows(conn, party_id: str) -> list[dict]:
     for r in conn.execute("SELECT * FROM party_posts WHERE party_id = ? AND parent_id IS NULL"
                           " ORDER BY updated_at DESC, id DESC", (party_id,)):
         c, m = last.get(r["id"]), task_of.get(r["id"])
+        by, role = speaker(conn, r, m)
         out.append({**post_row(r), "body": one_line(r["body"], PREVIEW), "comments": count.get(r["id"], 0),
                     "open": r["id"] in waiting, "images": shown.get(r["id"]) or json.loads(r["images"]),
-                    "agent": m["name"] if m else "", "agent_status": m["status"] if m else "",
+                    "by": by, "by_role": role, "agent": m["name"] if m else "", "agent_status": m["status"] if m else "",
                     "check_state": m["check_state"] if m else "",
                     "last": {"author": c["author"], "role": c["role"], "kind": c["kind"],
                              "text": one_line(c["body"], PREVIEW)} if c else None})

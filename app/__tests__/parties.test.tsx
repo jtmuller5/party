@@ -5,7 +5,7 @@
 import ReactTestRenderer from 'react-test-renderer';
 import {AccessibilityInfo, Alert, Animated, Dimensions, PixelRatio} from 'react-native';
 
-import {canCheck, feedOf, overview, partiesApi, partyOfNote} from '../src/api/parties';
+import {canCheck, feedOf, overview, partiesApi, partyOfNote, tweet} from '../src/api/parties';
 import {groupsApi, memoryApi, rosterApi} from '../src/api/roster';
 import {modelOptions} from '../src/loops/loop/store';
 import {facesOf} from '../src/parties/AgentRow';
@@ -73,8 +73,9 @@ test('the party as a feed: the last update, and a post for each thread', async (
   await press(r, 'Parties');
   await press(r, /^Party Make/);
   const all = texts(r);
-  for (const x of ['Working · 1 of 3 tasks done · Party', 'Coordinator asks you', 'We know why the start is slow', 'Fixing what its checker found: It says', 'Up next: Before and after', 'Loading the 40 icons takes 2.1 of the 4 seconds.']) expect(all).toContain(x);
+  for (const x of ['Working · 1 of 3 tasks done · Party', 'Coordinator asks you', 'We know why the start is slow', 'Fixing what my checker found: It says', 'Up next: Measure ten cold starts', 'loading the 40 icons takes 2.1 of the 4 seconds.']) expect(all).toContain(x);
   expect(all).not.toContain('First I measure');
+  expect(all).not.toContain('Load the icons after the first screen'); // no titles
   await press(r, 'Earlier updates');
   expect(texts(r)).toContain('First I measure');
   await narrow(r, 'party');
@@ -224,6 +225,12 @@ test('what a post says: what is done now, in plain words', () => {
   expect(overview(th)).toBe('Read the log in a_b.ts');
   expect(overview(th, {status: 'working', doing: 'Timing it', check_state: ''} as any)).toBe('Timing it');
   expect(overview({...th, last: {...th.last, role: 'checker'}})).toBe('Do it');
+  // Whole sentences, however long it is; your own post keeps its title.
+  expect(tweet(`It takes 2.5 s now. ${'It was slower. '.repeat(30)}`)).toMatch(/^It takes 2\.5 s now\. .*slower\.$/);
+  expect(tweet('One is done. The second is alm…')).toBe('One is done.');
+  expect(tweet('word '.repeat(100)).length).toBeLessThanOrEqual(281);
+  expect(overview({role: 'user', title: 'Too slow', body: 'Look at the icons'} as any)).toBe('Too slow. Look at the icons');
+  expect(overview({role: 'user', title: 'Look at the icons', body: 'Look at the icons'} as any)).toBe('Look at the icons');
   const d = {threads: [{id: 1, kind: 'task', updated_at: 1, last: {author: 'Max'}}], agents: [{name: 'Max', thread_id: 9, chat_id: 'c_max', status: 'working'}]} as any;
   expect(feedOf(d)[0]).toMatchObject({session: 'c_max', agent: undefined});   // Max has moved on
 });
