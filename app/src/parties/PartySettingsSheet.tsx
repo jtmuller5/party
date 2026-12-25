@@ -5,8 +5,8 @@ import {errorText} from '../api/client';
 import {AskMode, MAX_AGENTS, partiesApi, Party} from '../api/parties';
 import {Sheet} from '../components/Sheet';
 import {toast} from '../components/Toast';
-import {Button, Chips, Heading, Note} from '../loops/loop/form';
-import {ModelFields} from './pieces';
+import {Button, Chips, Heading, Note, Toggle} from '../loops/loop/form';
+import {ModelFields, RANDOM_AGENTS} from './pieces';
 
 /** A PARTY'S SETTINGS: models and size apply as they are changed; delete is last and asks. */
 export function PartySettingsSheet({
@@ -24,7 +24,7 @@ export function PartySettingsSheet({
 }) {
   const [busy, setBusy] = useState('');
   // Shown at once; the next read of the party brings the server's own.
-  const [mine, setMine] = useState<{models?: Party['models']; max?: number; notify?: 'steps' | 'end'; ask?: AskMode}>({});
+  const [mine, setMine] = useState<{models?: Party['models']; max?: number; notify?: 'steps' | 'end'; ask?: AskMode; varied?: boolean}>({});
   const models = mine.models ?? party.models;
   const act = async (what: string, run: () => Promise<unknown>) => {
     setBusy(what);
@@ -108,6 +108,16 @@ export function PartySettingsSheet({
           onChange={v => {
             setMine(m => ({...m, max: v}));
             act('max', () => partiesApi.change(party.id, {max_agents: v}));
+          }}
+        />
+        <View style={{height: 12}} />
+        <Toggle
+          title="Random agents"
+          detail={`${RANDOM_AGENTS} For agents made from now on.`}
+          value={mine.varied ?? !!party.varied}
+          onChange={varied => {
+            setMine(m => ({...m, varied}));
+            act('varied', () => partiesApi.change(party.id, {varied}));
           }}
         />
         <View style={{height: 24}} />

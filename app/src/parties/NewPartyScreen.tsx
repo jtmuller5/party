@@ -5,20 +5,20 @@ import {errorText} from '../api/client';
 import {MAX_AGENTS, partiesApi, Party, PartyModels} from '../api/parties';
 import {groupsApi, isGroup, PartyGroup, RosterAgent, rosterApi} from '../api/roster';
 import {Header, HeaderAction} from '../components/ui';
-import {Button, Chip, Chips, Field, Heading, Note, Select} from '../loops/loop/form';
+import {Button, Chip, Chips, Field, Heading, Note, Select, Toggle} from '../loops/loop/form';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {refresh, usePartyData} from '../store';
 import {useTheme} from '../theme';
 import AgentScreen from './AgentScreen';
 import {GroupScreen} from './GroupScreen';
-import {ModelFields} from './pieces';
+import {ModelFields, RANDOM_AGENTS} from './pieces';
 import {RosterRow} from './RosterRow';
 
 const EMPTY: PartyModels = {coordinator: '', engineer: '', researcher: '', verifier: '', checker: ''};
 
 /**
- * STARTING A PARTY: the goal, the project it is for (a new one is made and named by the
+ * THROWING A PARTY: the goal, the project it is for (a new one is made and named by the
  * server), which of your own agents come along, and a model for each kind of agent. The
  * crew and the models start as the last party's.
  */
@@ -34,6 +34,8 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
   const [picked, setPicked] = useState<Partial<PartyModels>>({});
   // As it was last set, once the server has said so; null leaves it to the server.
   const [maxAgents, setMaxAgents] = useState<number | null>(null);
+  // null, too, until the server has said how it was last set.
+  const [varied, setVaried] = useState<boolean | null>(null);
   const [roster, setRoster] = useState<RosterAgent[]>([]);
   const [crew, setCrew] = useState<string[]>([]);
   const [groups, setGroups] = useState<PartyGroup[]>([]);
@@ -54,6 +56,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
         if (!live) return;
         if (d?.models) setModels({...EMPTY, ...d.models});
         if (d?.max_agents) setMaxAgents(n => n ?? d.max_agents);
+        setVaried(v => v ?? !!d?.varied);
         if (d?.crew) setCrew(c => (c.length ? c : d.crew!));
       })
       .catch(() => {});
@@ -84,13 +87,13 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
   const start = async () => {
     setSaving(true);
     try {
-      const p = await partiesApi.create({goal: goal.trim(), project_id: project, models: picked, max_agents: maxAgents ?? undefined, crew: coming});
+      const p = await partiesApi.create({goal: goal.trim(), project_id: project, models: picked, max_agents: maxAgents ?? undefined, crew: coming, varied: varied ?? undefined});
       if (!project) refresh();
       nav.pop();
       onCreated(p);
     } catch (e) {
       setSaving(false);
-      Alert.alert('Could not start the party', errorText(e));
+      Alert.alert('Could not throw the party', errorText(e));
     }
   };
 
@@ -100,7 +103,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
   ];
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
-      <Header title="Start a party" actions={<HeaderAction label={saving ? 'Starting…' : 'Start'} disabled={saving || !goal.trim()} onPress={start} />} />
+      <Header title="Throw a party" actions={<HeaderAction label={saving ? 'Throwing…' : 'Throw'} disabled={saving || !goal.trim()} onPress={start} />} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 16, paddingBottom: insets.bottom + 48}}>
         <Heading text="Goal" first />
         <Field
@@ -135,6 +138,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
           )}
         </View>
         <Note text="They come along, and the coordinator gives them work first. It makes others when it needs more." />
+        <Toggle title="Random agents" detail={RANDOM_AGENTS} value={!!varied} onChange={setVaried} />
         <ModelFields
           models={{...models, ...picked}}
           onChange={(key, model) => setPicked(v => ({...v, [key]: model}))}

@@ -50,6 +50,8 @@ export type Party = {
   /** The coordinator's last update, in a sentence. */
   headline?: string;
   ask?: AskMode;
+  /** The agents the coordinator makes each get a way of working at random. */
+  varied?: boolean;
   /** While the coordinator's model is off: what it runs on instead. */
   model_note?: string;
   /** When the phone is told of progress: of finished steps too, or only of the end. */
@@ -82,6 +84,8 @@ export type PartyAgent = {
   level?: number;
   /** While its own model is off: what it runs on instead. */
   model_note?: string;
+  /** Its way of working in a varied party: "Skeptic". */
+  outlook?: string;
   /** While it works: what it last said it was doing. */
   doing?: string;
 };
@@ -154,6 +158,7 @@ export type PartyInput = {
   max_agents?: number;
   /** Your own agents that come along, by roster id. */
   crew?: string[];
+  varied?: boolean;
 };
 
 const e = encodeURIComponent;
@@ -162,12 +167,14 @@ export const partiesApi = {
   checkQuestion: (id: string, thread: number) => call<PartyQuestion>('POST', `/parties/${e(id)}/threads/${thread}/check`),
   questions: () => call<PartyQuestion[]>('GET', '/party-questions'),
   list: (projectId = '') => call<Party[]>('GET', `/parties${projectId ? `?project_id=${e(projectId)}` : ''}`),
-  defaults: () => call<{models: PartyModels; max_agents: number; crew?: string[]}>('GET', '/parties/defaults'),
+  defaults: () => call<{models: PartyModels; max_agents: number; crew?: string[]; varied?: boolean}>('GET', '/parties/defaults'),
   create: (p: PartyInput) => call<Party>('POST', '/parties', p),
   get: (id: string) => call<PartyDetail>('GET', `/parties/${e(id)}`),
-  change: (id: string, c: {title?: string; models?: Partial<PartyModels>; max_agents?: number; notify?: 'steps' | 'end'; ask?: AskMode}) => call<Party>('PATCH', `/parties/${e(id)}`, c),
+  change: (id: string, c: {title?: string; models?: Partial<PartyModels>; max_agents?: number; notify?: 'steps' | 'end'; ask?: AskMode; varied?: boolean}) => call<Party>('PATCH', `/parties/${e(id)}`, c),
   stop: (id: string) => call<Party>('POST', `/parties/${e(id)}/stop`),
   resume: (id: string) => call<Party>('POST', `/parties/${e(id)}/resume`, {}),
+  /** One more question or theme: part of the goal from now on. */
+  extend: (id: string, text: string) => call<Party>('POST', `/parties/${e(id)}/extend`, {text}),
   remove: (id: string) => call<{kept: string[]}>('DELETE', `/parties/${e(id)}`),
   stopAgent: (id: string, agent: string) => call<unknown>('POST', `/parties/${e(id)}/agents/${e(agent)}/stop`),
   /** One of your own agents joins a party that is under way. */

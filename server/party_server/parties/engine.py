@@ -210,6 +210,15 @@ class Engine:
         conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_max_agents', ?)", (str(n),))
 
     @staticmethod
+    def last_varied(conn) -> bool:
+        r = conn.execute("SELECT value FROM settings WHERE key = 'party_varied'").fetchone()
+        return bool(r) and r["value"] == "1"
+
+    @staticmethod
+    def _keep_varied(conn, on: bool) -> None:
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_varied', ?)", (str(int(on)),))
+
+    @staticmethod
     def last_crew(conn) -> list[str]:
         """Who of the roster came along last time, and is still on it."""
         r = conn.execute("SELECT value FROM settings WHERE key = 'party_crew'").fetchone()
@@ -248,15 +257,18 @@ class Engine:
             out[k] = v
         return out
 
-    def create(self, project_id: str, goal: str, title: str, models: dict, max_agents: Optional[int] = None, crew: Sequence[str] = ()) -> str:
+    def create(self, project_id: str, goal: str, title: str, models: dict, max_agents: Optional[int] = None, crew: Sequence[str] = (),
+               varied: Optional[bool] = None) -> str:
         party_id, now = store.new_id("pt_"), time.time()
         with self._tx() as tx:
             chosen = self.defaults(tx.conn) | self.check_models(tx.conn, models)
             max_agents = max_agents or self.last_max(tx.conn)
             self._keep_max(tx.conn, max_agents)
-            tx.conn.execute("INSERT INTO parties (id, project_id, title, goal, models, max_agents, ask, agent_key, created_at, updated_at)"
-                            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            (party_id, project_id, store.one_line(title or goal, 80), goal, json.dumps(chosen), max_agents, questions.last_ask(tx.conn),
+            varied = self.last_varied(tx.conn) if varied is None else varied
+            self._keep_varied(tx.conn, varied)
+            tx.conn.execute("INSERT INTO parties (id, project_id, title, goal, models, max_agents, varied, ask, agent_key, created_at, updated_at)"
+                            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (party_id, project_id, store.one_line(title or goal, 80), goal, json.dumps(chosen), max_agents, int(varied), questions.last_ask(tx.conn),
                              secrets.token_urlsafe(24), now, now))
             tx.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_models', ?)", (json.dumps(chosen),))
             chat = self._new_chat(tx, project_id, f"{COORDINATOR} · {store.one_line(title or goal, 60)}", chosen["coordinator"], None)
@@ -300,6 +312,22 @@ class Engine:
             if store.get_party(tx.conn, party_id)["status"] == "running":
                 raise HTTPException(409, "This party is already running.")
             self._resume(tx, party_id, words)
+
+    def extend(self, party_id: str, words: str, goal_max: int) -> None:
+        """One more question or theme. It becomes part of the goal, which every agent and
+        checker is given anew each turn, and a party that had ended goes on with it."""
+        with self._tx() as tx:
+            p = store.get_party(tx.conn, party_id)
+            goal = f"{p['goal']}\n\nAdded later:\n{words}"
+            if len(goal) > goal_max:
+                raise HTTPException(400, f"With this the goal would be over {goal_max} characters. Throw a new party for it.")
+            store.update(tx.conn, "parties", party_id, goal=goal)
+            text = ("The user added this to the goal; the goal you are given has it now:\n\n" + words +
+                    "\n\nPlan it in beside what is under way, post the new plan, and hand out the work. Everything asked before still counts.")
+            if p["status"] == "running":
+                self._event(tx, party_id, text)
+            else:
+                self._resume(tx, party_id, text)
 
     def heard(self, tx, party_id: str) -> None:
         """What the user writes gets an answer: a party that finished or got stuck goes on.
@@ -363,7 +391,8 @@ class Engine:
             tx.conn.execute("DELETE FROM loop_notifications WHERE loop_id = ?", (f"party:{p['project_id']}:{party_id}",))
         return kept
 
-    def change(self, party_id: str, title: Optional[str], models: Optional[dict], max_agents: Optional[int], notify: Optional[str] = None, ask: Optional[str] = None) -> None:
+    def change(self, party_id: str, title: Optional[str], models: Optional[dict], max_agents: Optional[int], notify: Optional[str] = None, ask: Optional[str] = None,
+               varied: Optional[bool] = None) -> None:
         """New models hold from each agent's next turn, unless that would move it to another
         CLI, where it could not carry its session on: then only for agents made after."""
         with self._tx() as tx:
@@ -375,6 +404,9 @@ class Engine:
             if ask:
                 store.update(tx.conn, "parties", party_id, ask=ask)
                 tx.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_ask', ?)", (ask,))
+            if varied is not None:
+                store.update(tx.conn, "parties", party_id, varied=int(varied))
+                self._keep_varied(tx.conn, varied)
             if max_agents:
                 store.update(tx.conn, "parties", party_id, max_agents=max_agents)
                 self._keep_max(tx.conn, max_agents)

@@ -93,7 +93,7 @@ export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: bo
                   <CheckTag state={a.check_state} />
                 </View>
                 <Text numberOfLines={1} style={{color: a.status === 'failed' ? t.error : t.muted, fontSize: 13, marginTop: 2}}>
-                  {[a.level ? `Lv ${a.level}` : null, agentStatus(a.status), a.merged ? 'merged' : null, a.title].filter(Boolean).join(' · ')}
+                  {[a.level ? `Lv ${a.level}` : a.outlook || null, agentStatus(a.status), a.merged ? 'merged' : null, a.title].filter(Boolean).join(' · ')}
                 </Text>
               </View>
               <Chevron color={t.muted} size={18} style={{marginLeft: 8}} />

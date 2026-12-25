@@ -98,7 +98,7 @@ export function Parties({data, onOpen, bottom = 0}: {data: PartiesData; onOpen?:
           })}
         </ScrollView>
       )}
-      <Fab icon={PartyPopper} label="Start a party" onPress={start} bottom={16 + bottom} />
+      <Fab icon={PartyPopper} label="Throw a party" onPress={start} bottom={16 + bottom} />
     </View>
   );
 }

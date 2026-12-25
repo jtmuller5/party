@@ -52,7 +52,7 @@ export default function RosterScreen() {
       ) : !one ? (
         <ScrollView contentContainerStyle={{padding: 24, alignItems: 'center'}}>
           <Text style={{color: t.muted, textAlign: 'center', marginBottom: 16}}>
-            Make an engineer, a researcher or a verifier with a name and a way of working. Pick who comes along when you start a party, and tag them there with @.
+            Make an engineer, a researcher or a verifier with a name and a way of working. Pick who comes along when you throw a party, and tag them there with @.
           </Text>
           <Button label="Make your first" onPress={() => open()} />
         </ScrollView>

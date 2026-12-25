@@ -1,9 +1,12 @@
 import React, {useCallback, useState} from 'react';
-import {Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
+import {Alert, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
 import {Check, ChevronDown, ChevronRight, ChevronUp, Clock, LucideIcon, MessageCircle, MessagesSquare, Settings2, TriangleAlert, Users, X} from 'lucide-react-native';
 
 import {agentStatus, partiesApi, Party, PartyAgent, PartyDetail, PartyQuestion, PartyThread, PartyUpdate, roomLine, tasksOf} from '../api/parties';
+import {errorText} from '../api/client';
+import {Sheet} from '../components/Sheet';
 import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
+import {Button, Field, Note} from '../loops/loop/form';
 import {openLoopChat} from '../loops/openChat';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
@@ -40,7 +43,7 @@ export default function PartyRoomScreen({
   const insets = useSafeAreaInsets();
   const get = useCallback(() => partiesApi.get(id), [id]);
   const {data, error, load} = usePolled(get, 5000);
-  const [sheet, setSheet] = useState<'settings' | null>(null);
+  const [sheet, setSheet] = useState<'settings' | 'add' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const changed = () => {
     load();
@@ -98,6 +101,9 @@ export default function PartyRoomScreen({
           <QuestionCard key={q.id} question={q} onOpen={() => openQuestion(q)} onAnswered={changed} />
         ))}
         <Standing data={data} />
+        <View style={{marginTop: 12}}>
+          <Button kind="outline" label="Add a question or theme" onPress={() => setSheet('add')} />
+        </View>
         {now.length > 0 && <Title text="Working now" />}
         {now.map(({thread, agent}) => (
           <Working key={thread.id} thread={thread} agent={agent} onPress={() => openThread(thread)} />
@@ -110,6 +116,7 @@ export default function PartyRoomScreen({
         <Goal party={party} />
       </ScrollView>
       <Fab icon={MessageCircle} label="Coordinator" onPress={() => openLoopChat(nav, party.coordinator_chat, 'Coordinator')} bottom={16 + insets.bottom} />
+      <AddSheet open={sheet === 'add'} onClose={() => setSheet(null)} party={party} onAdded={changed} />
       <PartySettingsSheet
         open={sheet === 'settings'}
         onClose={() => setSheet(null)}
@@ -121,6 +128,35 @@ export default function PartyRoomScreen({
         }}
       />
     </View>
+  );
+}
+
+/** MORE FOR THE SAME PARTY: it joins the goal, so every agent works with it from then on. */
+function AddSheet({open, onClose, party, onAdded}: {open: boolean; onClose: () => void; party: Party; onAdded: () => void}) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const add = async () => {
+    setBusy(true);
+    try {
+      await partiesApi.extend(party.id, text.trim());
+      setText('');
+      onClose();
+      onAdded();
+    } catch (e) {
+      Alert.alert('Could not add it', errorText(e));
+    }
+    setBusy(false);
+  };
+  const over = party.status === 'done' || party.status === 'stopped';
+  return (
+    <Sheet open={open} onClose={onClose} title="Add a question or theme">
+      <View style={{paddingHorizontal: 16, paddingBottom: 8}}>
+        <Field accessibilityLabel="Question or theme" value={text} onChangeText={setText} multiline autoCapitalize="sentences" placeholder="Also look at what it would cost to run." />
+        <Note text={over ? 'The party starts again with this added to its goal.' : 'It is added to the goal, and the coordinator plans it in.'} />
+        <View style={{height: 12}} />
+        <Button label="Add" onPress={add} busy={busy} disabled={!text.trim()} />
+      </View>
+    </Sheet>
   );
 }
 

@@ -12,6 +12,9 @@ import {Look, lookFrom} from './look';
 
 /** Shared by the party screens: polling, who is who, and the models of the pools. */
 
+/** What the switch does, on the new party page and in a party's settings. */
+export const RANDOM_AGENTS = 'Each engineer, researcher and verifier the coordinator makes gets a different way of working, for more varied answers.';
+
 /** Reads [get] now and every [ms] while mounted. What was read stays when a read fails. */
 export function usePolled<T>(get: () => Promise<T>, ms: number) {
   const [data, setData] = useState<T | null>(null);

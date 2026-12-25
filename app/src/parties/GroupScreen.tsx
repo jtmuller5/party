@@ -36,7 +36,7 @@ export function GroupsScreen() {
         <ScrollView contentContainerStyle={{paddingHorizontal: 12, paddingTop: 8, paddingBottom: 96 + insets.bottom}}>
           {!data.groups.length && (
             <Text style={{color: t.muted, textAlign: 'center', padding: 24}}>
-              Put agents who work well together in a group. When you start a party, one tap brings them all.
+              Put agents who work well together in a group. When you throw a party, one tap brings them all.
             </Text>
           )}
           {data.groups.map(g => {

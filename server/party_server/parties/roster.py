@@ -21,7 +21,7 @@ from .. import competition_draft
 from .. import models as party_models
 from .. import xp
 from ..state import Party, party
-from . import store
+from . import outlooks, store
 
 PROMPT_MAX = 8000
 CHECK_XP = 3   # for a task whose work its checker found in order
@@ -241,6 +241,7 @@ def draft_from(party_id: str, member_id: str, app: Party = Depends(party)):
         flagged = [c["body"] for c in store.comments(conn, m["thread_id"]) if c["kind"] == "flag"]
     got = _write(app, f"A {m['role']} to keep for later projects, because it did well. Describe the kind of work it is good at and how it "
                       f"goes about it, in general terms, from this example of its work.\n\nThe task it had: {m['title']}\n{m['task'][:1500]}"
+                 + (f"\n\nIts way of working, which the user liked: {m['outlook']}. {outlooks.words(m['role'], m['outlook'])}" if m["outlook"] else "")
                  + (f"\n\nIts report: {m['report'][:2500]}" if m["report"] else "")
                  + (f"\n\nWhat its checker once found wrong, so what it should watch for: {flagged[-1][:600]}" if flagged else ""))
     return got | {"role": m["role"]}

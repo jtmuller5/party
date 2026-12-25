@@ -7,7 +7,7 @@ import os
 import secrets
 import time
 
-from . import memory, questions, store, workspace
+from . import memory, outlooks, questions, store, workspace
 from .engine import AGENTS_MAX, Engine, Refused
 from .store import COORDINATOR
 
@@ -100,11 +100,12 @@ def create_agent(eng: Engine, tx, p, me, args) -> str:
     name = f"{role.capitalize()} {sum(m['role'] == role and (not m['roster_id'] or bool(m['was'])) for m in team) + 1}"
     now, member_id = time.time(), store.new_id("pm_")
     thread = store.post(tx.conn, p["id"], COORDINATOR, "coordinator", "task", title, task, to=name)
-    tx.conn.execute("INSERT INTO party_members (id, party_id, role, name, title, task, agent_key, thread_id, seen_post, created_at, updated_at)"
-                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (member_id, p["id"], role, name, store.one_line(title), task, secrets.token_urlsafe(24), thread, thread, now, now))
+    outlook = outlooks.draw(role, [m["outlook"] for m in team if m["role"] == role]) if p["varied"] else ""
+    tx.conn.execute("INSERT INTO party_members (id, party_id, role, name, title, task, agent_key, thread_id, seen_post, outlook, created_at, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (member_id, p["id"], role, name, store.one_line(title), task, secrets.token_urlsafe(24), thread, thread, outlook, now, now))
     tx.fill.add(p["id"])
-    return f"{name} has the task (thread {thread}). It starts now, or as soon as there is room. You are woken when it is done."
+    return f"{name}{f', the {outlook},' if outlook else ''} has the task (thread {thread}). It starts now, or as soon as there is room. You are woken when it is done."
 
 
 def list_agents(eng: Engine, tx, p, me, args) -> str:

@@ -212,13 +212,13 @@ test('starting one: goal, a new project, and only the models that were picked ar
   const create = jest.spyOn(partiesApi, 'create');
   const r = await startApp();
   await press(r, 'Parties');
-  await press(r, 'Start a party');
+  await press(r, 'Throw a party');
   await narrow(r, 'new party');
   await press(r, 'Model for engineers');
   const choice = r.root.findAll(n => n.props.accessibilityRole === 'radio' && typeof n.props.onPress === 'function' && n.props.accessibilityState?.selected === false && !/^(\d+|App crew)$/.test(n.props.accessibilityLabel));
   await ReactTestRenderer.act(async () => choice[0].props.onPress());
   await type(r, 'Goal', '  Find three ways to save power  ');
-  await press(r, 'Start');
+  await press(r, 'Throw');
   await settle(4);
   const sent = create.mock.calls[0][0];
   expect(sent).toMatchObject({goal: 'Find three ways to save power', project_id: '', max_agents: 6, crew: ['pa_max']});
@@ -321,14 +321,14 @@ test('who comes along: the last crew is ticked, and one made on the way joins it
   const create = jest.spyOn(partiesApi, 'create');
   const r = await startApp();
   await press(r, 'Parties');
-  await press(r, 'Start a party');
+  await press(r, 'Throw a party');
   await press(r, 'Ada, Researcher, level 2');
   await press(r, 'Max, Verifier, level 4');
   await press(r, 'New agent');
   await type(r, 'Name', 'Rae');
   await press(r, 'Save');
   await type(r, 'Goal', 'Tidy up');
-  await press(r, 'Start');
+  await press(r, 'Throw');
   await settle(4);
   expect(create.mock.calls[0][0].crew).toEqual(['pa_ada', 'pa_2']);
   await press(r, 'Agents');
@@ -407,7 +407,7 @@ test('groups: made from who is ticked, picked with one tap, changed and deleted'
   expect(alert.mock.calls[0][0]).toBe('Delete App crew?');
   for (let i = 0; i < 3; i++) await press(r, 'Back');
 
-  await press(r, 'Start a party');
+  await press(r, 'Throw a party');
   await press(r, 'New agent');
   await type(r, 'Name', 'Rae');
   await press(r, 'Save');
@@ -420,8 +420,41 @@ test('groups: made from who is ticked, picked with one tap, changed and deleted'
   await press(r, 'App crew');
   await narrow(r, 'new party with groups');
   await type(r, 'Goal', 'Tidy up');
-  await press(r, 'Start');
+  await press(r, 'Throw');
   await settle(4);
   expect(create.mock.calls[0][0].crew).toEqual(['pa_max', 'pa_ada']);
+  await done(r);
+});
+
+test('more for the same party: a question or theme joins its goal', async () => {
+  const extend = jest.spyOn(partiesApi, 'extend');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, /^Party Make/);
+  await press(r, 'Add a question or theme');
+  await narrow(r, 'add to a party');
+  await type(r, 'Question or theme', ' What would it cost? ');
+  await press(r, 'Add');
+  await settle(4);
+  expect(extend.mock.calls[0][1]).toBe('What would it cost?');
+  await press(r, 'Show the goal');
+  expect(texts(r)).toContain('Added later:\nWhat would it cost?');
+  await done(r);
+});
+
+test('random agents are switched on for a new party, and later in its settings', async () => {
+  const create = jest.spyOn(partiesApi, 'create');
+  const change = jest.spyOn(partiesApi, 'change');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Throw a party');
+  await type(r, 'Goal', 'Name the app');
+  await press(r, 'Random agents');
+  await press(r, 'Throw');
+  await settle(4);
+  expect(create.mock.calls[0][0].varied).toBe(true);
+  await press(r, 'Party settings');
+  await press(r, 'Random agents');
+  expect(change).toHaveBeenLastCalledWith(expect.any(String), {varied: false});
   await done(r);
 });

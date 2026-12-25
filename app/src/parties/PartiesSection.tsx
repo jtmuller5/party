@@ -53,12 +53,12 @@ export function PartiesSection({
     return (
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel="Start a party"
+        accessibilityLabel="Throw a party"
         onPress={add}
         style={({pressed}) => ({flexDirection: 'row', alignItems: 'center', marginHorizontal: 12, marginTop: 4, paddingHorizontal: 4, paddingVertical: 8, opacity: pressed ? 0.6 : 1})}>
         <PartyPopper color={t.accent} size={18} />
         <Text numberOfLines={1} style={{flex: 1, color: t.accent, fontWeight: '600', marginLeft: 8}}>
-          Start a party
+          Throw a party
         </Text>
       </Pressable>
     );
@@ -71,7 +71,7 @@ export function PartiesSection({
         </Text>
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="Start a party"
+          accessibilityLabel="Throw a party"
           hitSlop={10}
           onPress={add}
           style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, paddingBottom: 8}}>
