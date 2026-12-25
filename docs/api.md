@@ -213,11 +213,12 @@ engineers share the folder and work one at a time.
 | Call | Does |
 |---|---|
 | `GET /parties?project_id=` | Every party, or one project's |
-| `GET /parties/defaults` | `{models, max_agents, crew, varied}`: as they were last set, to start a form with. `POST /parties` uses them for what it is not given, except the crew |
-| `POST /parties` | `{goal, project_id, title?, models?, max_agents?, crew?, varied?}`. An empty `project_id` makes a new project. `crew` lists agents of your own (below) |
+| `GET /parties/defaults` | `{models, max_agents, crew, pools}`: as they were last set, to start a form with. `POST /parties` uses them for what it is not given, except the crew |
+| `POST /parties` | `{goal, project_id, title?, models?, max_agents?, crew?, pools?}`. An empty `project_id` makes a new project. `crew` lists agents of your own (below) |
 | `POST /parties/{id}/crew` | `{agent}`: one of your own agents joins. 409 when it is in already |
 | `GET /parties/{id}` | `{party, agents, threads, updates, questions}` |
-| `PATCH /parties/{id}` | `{title?, models?, max_agents?, notify?, ask?, varied?}` |
+| `PATCH /parties/{id}` | `{title?, models?, max_agents?, notify?, ask?, pools?}` |
+| `POST /parties/{id}/crash` | `{text?}`: stops everybody at once, has three critics go over the work, then starts again with their notes. 409 before anybody had a task |
 | `POST /parties/{id}/extend` | `{text}`: one more question or theme. It is added to the goal, and a party that had ended goes on with it |
 | `GET /party-questions` | The open questions for you, of every party that is going, the oldest first |
 | `POST /parties/{id}/stop` | Stops every agent |
@@ -239,9 +240,14 @@ engineers share the folder and work one at a time.
   use, and goes back by itself; `model_note` on the agent or the party says so meanwhile. The same
   when a model goes in the middle of a turn. With none left the turn fails.
 - **`max_agents`** is how many work at once, 1 to 12 (default 4). The rest are queued.
-- **`varied`** gives each agent the coordinator makes a way of working at random (a skeptic, a
-  historian, a saboteur…), its `outlook`, and has the coordinator put open questions to several of
-  them. Your own agents keep the prompts you gave them. A change holds for agents made after it.
+- **`pools`** allows several models for `engineer`, `researcher` or `verifier`: `{"researcher":
+  ["claude:opus", "gw:local:glm"]}`. The coordinator chooses one for each agent when it first gives it
+  a task; where it does not, one is drawn, the least used first. `models` then has the first of
+  them. Setting a role in `models` leaves it that one alone. An agent's `model` is the one it has.
+  One whose model is no longer allowed moves to the first that is, if its CLI can.
+- **Crashing a party.** While the critics work, `crashing` is true and the coordinator waits. Then it
+  gets their reports, changes the plan, and starts the stopped agents again, each in a new session
+  and with the critics' notes in its prompt. Files, branches, the forum and old transcripts stay.
 - **Party `status`**: `running`, `stalled` (it stopped making progress; `note` says why), `done`
   (`summary` has the result) or `stopped`. `questions` counts those waiting for you.
 - **Agent `status`**: `idle` (one of your own, with no task yet), `queued`, `starting`, `working`, `checking`, `waiting`, `done`, `failed` or

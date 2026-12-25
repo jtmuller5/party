@@ -12,6 +12,8 @@ export type AuthorRole = AgentRole | 'coordinator' | 'checker' | 'user' | 'party
 export type CheckState = '' | 'ok' | 'flag' | 'unclear';
 export type ModelKey = 'coordinator' | AgentRole | 'checker';
 export type PartyModels = Record<ModelKey, string>;
+/** Several models for a kind of agent; what is left out has the one in `models`. */
+export type PartyPools = Partial<Record<AgentRole, string[]>>;
 
 /** Each pool of agents that has a model of its own, in the order they are shown. */
 export const MODEL_KEYS: {key: ModelKey; label: string}[] = [
@@ -50,8 +52,10 @@ export type Party = {
   /** The coordinator's last update, in a sentence. */
   headline?: string;
   ask?: AskMode;
-  /** The agents the coordinator makes each get a way of working at random. */
-  varied?: boolean;
+  /** The models allowed for each kind of agent, for the coordinator to choose from. */
+  pools?: PartyPools;
+  /** You crashed it: everybody has stopped, and critics are going over the work. */
+  crashing?: boolean;
   /** While the coordinator's model is off: what it runs on instead. */
   model_note?: string;
   /** When the phone is told of progress: of finished steps too, or only of the end. */
@@ -84,8 +88,8 @@ export type PartyAgent = {
   level?: number;
   /** While its own model is off: what it runs on instead. */
   model_note?: string;
-  /** Its way of working in a varied party: "Skeptic". */
-  outlook?: string;
+  /** The model it runs on, once it has started; empty is what chats use. */
+  model?: string;
   /** While it works: what it last said it was doing. */
   doing?: string;
 };
@@ -158,7 +162,7 @@ export type PartyInput = {
   max_agents?: number;
   /** Your own agents that come along, by roster id. */
   crew?: string[];
-  varied?: boolean;
+  pools?: PartyPools;
 };
 
 const e = encodeURIComponent;
@@ -167,12 +171,14 @@ export const partiesApi = {
   checkQuestion: (id: string, thread: number) => call<PartyQuestion>('POST', `/parties/${e(id)}/threads/${thread}/check`),
   questions: () => call<PartyQuestion[]>('GET', '/party-questions'),
   list: (projectId = '') => call<Party[]>('GET', `/parties${projectId ? `?project_id=${e(projectId)}` : ''}`),
-  defaults: () => call<{models: PartyModels; max_agents: number; crew?: string[]; varied?: boolean}>('GET', '/parties/defaults'),
+  defaults: () => call<{models: PartyModels; max_agents: number; crew?: string[]; pools?: PartyPools}>('GET', '/parties/defaults'),
   create: (p: PartyInput) => call<Party>('POST', '/parties', p),
   get: (id: string) => call<PartyDetail>('GET', `/parties/${e(id)}`),
-  change: (id: string, c: {title?: string; models?: Partial<PartyModels>; max_agents?: number; notify?: 'steps' | 'end'; ask?: AskMode; varied?: boolean}) => call<Party>('PATCH', `/parties/${e(id)}`, c),
+  change: (id: string, c: {title?: string; models?: Partial<PartyModels>; max_agents?: number; notify?: 'steps' | 'end'; ask?: AskMode; pools?: PartyPools}) => call<Party>('PATCH', `/parties/${e(id)}`, c),
   stop: (id: string) => call<Party>('POST', `/parties/${e(id)}/stop`),
   resume: (id: string) => call<Party>('POST', `/parties/${e(id)}/resume`, {}),
+  /** Stops everybody, has critics go over the work, and starts again with their notes. */
+  crash: (id: string, text: string) => call<Party>('POST', `/parties/${e(id)}/crash`, {text}),
   /** One more question or theme: part of the goal from now on. */
   extend: (id: string, text: string) => call<Party>('POST', `/parties/${e(id)}/extend`, {text}),
   remove: (id: string) => call<{kept: string[]}>('DELETE', `/parties/${e(id)}`),
@@ -195,6 +201,7 @@ export function partyState(p: Party): string {
   if (p.status === 'stalled') return 'Stalled';
   if (p.status === 'done') return 'Done';
   if (p.status === 'stopped') return 'Stopped';
+  if (p.crashing) return 'Under review';
   return p.agents_working ? `${p.agents_working} working` : p.coordinator_busy ? 'Coordinating' : 'Running';
 }
 
@@ -220,7 +227,7 @@ export function tasksOf(d: PartyDetail): {now: Task[]; next: Task[]; done: Task[
 export function roomLine(d: PartyDetail): string {
   const {now, next, done} = tasksOf(d);
   const total = now.length + next.length + done.length;
-  const state = d.party.status === 'running' ? (now.length || d.party.coordinator_busy ? 'Working' : 'Waiting') : partyState({...d.party, questions: 0});
+  const state = d.party.crashing ? 'Under review' : d.party.status === 'running' ? (now.length || d.party.coordinator_busy ? 'Working' : 'Waiting') : partyState({...d.party, questions: 0});
   return [state, total ? `${done.length} of ${total} tasks done` : null, d.party.project_name].filter(Boolean).join(' · ');
 }
 

@@ -171,7 +171,7 @@ export default function WideShell() {
     ) : sel?.kind === 'competition' ? (
       <CompetitionScreen projectId={sel.projectId} slug={sel.id} title={sel.name} />
     ) : sel?.kind === 'party' ? (
-      <PartyRoomScreen id={sel.id} title={sel.name} onDeleted={() => setSel(null)} />
+      <PartyRoomScreen id={sel.id} title={sel.name} onDeleted={() => setSel(null)} onOpenProject={pid => { const p = project(pid); if (p) openProject(p); }} />
     ) : sel?.kind === 'new' ? (
       <ChatScreen projectId={sel.projectId} projectName={sel.projectName} initialDraft={sel.draft} />
     ) : dest === 'parties' || dest === 'competitions' || dest === 'chats' ? (

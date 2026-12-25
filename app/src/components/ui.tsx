@@ -2,7 +2,7 @@ import React from 'react';
 import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
 import Markdown from 'react-native-markdown-display';
 import {useSafeAreaInsets} from '../safeArea';
-import {ChevronLeft, LucideIcon, PanelLeft, PanelLeftClose} from 'lucide-react-native';
+import {ChevronLeft, ChevronRight, LucideIcon, PanelLeft, PanelLeftClose} from 'lucide-react-native';
 
 import {useNav} from '../nav';
 import {useTheme} from '../theme';
@@ -19,12 +19,17 @@ export function Header({
   subtitle,
   actions,
   onBack,
+  onTitle,
+  titleLabel,
 }: {
   title: string;
   subtitle?: string;
   actions?: React.ReactNode;
   /** A back arrow that does this, for a page that is not on the stack (the wide list). */
   onBack?: () => void;
+  /** A tap on the title goes somewhere: [titleLabel] says where. */
+  onTitle?: () => void;
+  titleLabel?: string;
 }) {
   const t = useTheme();
   const nav = useNav();
@@ -55,16 +60,19 @@ export function Header({
           {pane.listOpen ? <PanelLeftClose color={t.text} size={22} strokeWidth={2} /> : <PanelLeft color={t.text} size={22} strokeWidth={2} />}
         </Pressable>
       )}
-      <View style={{flex: 1}}>
-        <Text numberOfLines={1} style={[styles.title, {color: t.text}]}>
-          {title}
-        </Text>
+      <Pressable accessible={!!onTitle} accessibilityRole={onTitle ? 'button' : undefined} accessibilityLabel={onTitle ? titleLabel : undefined} disabled={!onTitle} onPress={onTitle} style={{flex: 1}}>
+        <View style={{flexDirection: 'row', alignItems: 'center'}}>
+          <Text numberOfLines={1} style={[styles.title, {color: t.text, flexShrink: 1}]}>
+            {title}
+          </Text>
+          {!!onTitle && <ChevronRight color={t.muted} size={18} style={{marginLeft: 2, flexShrink: 0}} />}
+        </View>
         {!!subtitle && (
           <Text numberOfLines={1} style={[styles.subtitle, {color: t.muted}]}>
             {subtitle}
           </Text>
         )}
-      </View>
+      </Pressable>
       <View style={styles.actions}>{actions}</View>
     </View>
   );

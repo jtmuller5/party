@@ -6,8 +6,10 @@ from __future__ import annotations
 import os
 import secrets
 import time
+from typing import Optional
 
-from . import memory, outlooks, questions, store, workspace
+from .. import models as party_models
+from . import memory, pools, questions, store, workspace
 from .engine import AGENTS_MAX, Engine, Refused
 from .store import COORDINATOR
 
@@ -82,30 +84,58 @@ def forum_close(eng: Engine, tx, p, me, args) -> str:
 
 # --- the team -----------------------------------------------------------------------------
 
+def _model(eng: Engine, conn, p, role: str, said: str) -> Optional[str]:
+    """The model for an agent that has none yet: the one asked for, else one of the role's pool."""
+    pool = pools.of(p, role)
+    if said:
+        got = pools.named(conn, pool, said, eng.app.config.gateway, eng.usual(conn))
+        if got is None:
+            raise Refused(f"model: {said!r} is not one the user allows for a {role}. Allowed: "
+                          + ", ".join(party_models.label(conn, x or eng.usual(conn), eng.app.config.gateway) or "the default" for x in pool))
+        return got if len(pool) > 1 else None
+    return pools.draw(pool, [m["model"] for m in store.members(conn, p["id"]) if m["role"] == role]) if len(pool) > 1 else None
+
+
+def _on(eng: Engine, conn, p, role: str, model: Optional[str]) -> str:
+    return "" if model is None else f", on {party_models.label(conn, model or eng.usual(conn), eng.app.config.gateway) or 'the default model'},"
+
+
+def _not_now(p) -> None:
+    if p["crash"]:
+        raise Refused("the user crashed the party, and critics are going over the work: nobody starts before they are done. End your turn; you are woken then")
+
+
 def create_agent(eng: Engine, tx, p, me, args) -> str:
+    _not_now(p)
     title, task = _str(args, "title"), _str(args, "task")
     if _str(args, "agent", False):
         m = _agent(tx.conn, p, args)
         if m["status"] in store.ACTIVE or m["status"] == "waiting":
             raise Refused(f"{m['name']} is busy with \"{m['title']}\" ({m['status']}): message_agent reaches it, or give this to another")
+        said = _str(args, "model", False)
+        if m["own_model"] or m["chat_id"]:
+            if said:
+                raise Refused(f"{m['name']} keeps the model it has: leave `model` out")
+        else:
+            store.update(tx.conn, "party_members", m["id"], model=_model(eng, tx.conn, p, m["role"], said))
         thread = store.post(tx.conn, p["id"], COORDINATOR, "coordinator", "task", title, task, to=m["name"])
         eng.assign(tx, m, title, task, thread)
         return f"{m['name']} has the task (thread {thread}). It starts now, or as soon as there is room. You are woken when it is done."
     role = _str(args, "role").lower()
     if role not in store.ROLES:
         raise Refused(f"role: one of {', '.join(store.ROLES)}")
+    model = _model(eng, tx.conn, p, role, _str(args, "model", False))
     team = store.members(tx.conn, p["id"])
     if len(team) >= AGENTS_MAX:
         raise Refused(f"this party already had {AGENTS_MAX} agents, the most it may have: use message_agent on one of them, or finish")
-    name = f"{role.capitalize()} {sum(m['role'] == role and (not m['roster_id'] or bool(m['was'])) for m in team) + 1}"
+    name = f"{role.capitalize()} {sum(m['role'] == role and not m['critic'] and (not m['roster_id'] or bool(m['was'])) for m in team) + 1}"
     now, member_id = time.time(), store.new_id("pm_")
     thread = store.post(tx.conn, p["id"], COORDINATOR, "coordinator", "task", title, task, to=name)
-    outlook = outlooks.draw(role, [m["outlook"] for m in team if m["role"] == role]) if p["varied"] else ""
-    tx.conn.execute("INSERT INTO party_members (id, party_id, role, name, title, task, agent_key, thread_id, seen_post, outlook, created_at, updated_at)"
+    tx.conn.execute("INSERT INTO party_members (id, party_id, role, name, title, task, agent_key, thread_id, seen_post, model, created_at, updated_at)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (member_id, p["id"], role, name, store.one_line(title), task, secrets.token_urlsafe(24), thread, thread, outlook, now, now))
+                    (member_id, p["id"], role, name, store.one_line(title), task, secrets.token_urlsafe(24), thread, thread, model, now, now))
     tx.fill.add(p["id"])
-    return f"{name}{f', the {outlook},' if outlook else ''} has the task (thread {thread}). It starts now, or as soon as there is room. You are woken when it is done."
+    return f"{name}{_on(eng, tx.conn, p, role, model)} has the task (thread {thread}). It starts now, or as soon as there is room. You are woken when it is done."
 
 
 def list_agents(eng: Engine, tx, p, me, args) -> str:
@@ -119,6 +149,7 @@ def list_agents(eng: Engine, tx, p, me, args) -> str:
 
 
 def message_agent(eng: Engine, tx, p, me, args) -> str:
+    _not_now(p)
     m = _agent(tx.conn, p, args)
     if m["status"] == "idle":
         raise Refused(f"{m['name']} has no task yet: give it one with create_agent and agent \"{m['name']}\"")

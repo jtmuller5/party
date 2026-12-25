@@ -2,17 +2,17 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {Alert, ScrollView, View} from 'react-native';
 
 import {errorText} from '../api/client';
-import {MAX_AGENTS, partiesApi, Party, PartyModels} from '../api/parties';
+import {MAX_AGENTS, partiesApi, Party, PartyModels, PartyPools} from '../api/parties';
 import {groupsApi, isGroup, PartyGroup, RosterAgent, rosterApi} from '../api/roster';
 import {Header, HeaderAction} from '../components/ui';
-import {Button, Chip, Chips, Field, Heading, Note, Select, Toggle} from '../loops/loop/form';
+import {Button, Chip, Chips, Field, Heading, Note, Select} from '../loops/loop/form';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {refresh, usePartyData} from '../store';
 import {useTheme} from '../theme';
 import AgentScreen from './AgentScreen';
 import {GroupScreen} from './GroupScreen';
-import {ModelFields, RANDOM_AGENTS} from './pieces';
+import {ModelFields, withModels} from './pieces';
 import {RosterRow} from './RosterRow';
 
 const EMPTY: PartyModels = {coordinator: '', engineer: '', researcher: '', verifier: '', checker: ''};
@@ -31,11 +31,10 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
   const [project, setProject] = useState(projectId);
   const [models, setModels] = useState<PartyModels>(EMPTY);
   // Only what was picked here is sent; for the rest the server has the defaults.
-  const [picked, setPicked] = useState<Partial<PartyModels>>({});
+  const [picked, setPicked] = useState<{models: Partial<PartyModels>; pools: PartyPools}>({models: {}, pools: {}});
+  const [pools, setPools] = useState<PartyPools>({});
   // As it was last set, once the server has said so; null leaves it to the server.
   const [maxAgents, setMaxAgents] = useState<number | null>(null);
-  // null, too, until the server has said how it was last set.
-  const [varied, setVaried] = useState<boolean | null>(null);
   const [roster, setRoster] = useState<RosterAgent[]>([]);
   const [crew, setCrew] = useState<string[]>([]);
   const [groups, setGroups] = useState<PartyGroup[]>([]);
@@ -56,7 +55,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
         if (!live) return;
         if (d?.models) setModels({...EMPTY, ...d.models});
         if (d?.max_agents) setMaxAgents(n => n ?? d.max_agents);
-        setVaried(v => v ?? !!d?.varied);
+        if (d?.pools) setPools(d.pools);
         if (d?.crew) setCrew(c => (c.length ? c : d.crew!));
       })
       .catch(() => {});
@@ -87,7 +86,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
   const start = async () => {
     setSaving(true);
     try {
-      const p = await partiesApi.create({goal: goal.trim(), project_id: project, models: picked, max_agents: maxAgents ?? undefined, crew: coming, varied: varied ?? undefined});
+      const p = await partiesApi.create({goal: goal.trim(), project_id: project, ...picked, max_agents: maxAgents ?? undefined, crew: coming});
       if (!project) refresh();
       nav.pop();
       onCreated(p);
@@ -138,10 +137,10 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
           )}
         </View>
         <Note text="They come along, and the coordinator gives them work first. It makes others when it needs more." />
-        <Toggle title="Random agents" detail={RANDOM_AGENTS} value={!!varied} onChange={setVaried} />
         <ModelFields
-          models={{...models, ...picked}}
-          onChange={(key, model) => setPicked(v => ({...v, [key]: model}))}
+          models={{...models, ...picked.models}}
+          pools={{...pools, ...picked.pools}}
+          onChange={(key, ids) => setPicked(v => withModels(v, key, ids))}
         />
         <Heading text="Agents at once" />
         <Chips options={MAX_AGENTS.map(v => ({value: v, label: String(v)}))} value={maxAgents ?? 0} onChange={setMaxAgents} />

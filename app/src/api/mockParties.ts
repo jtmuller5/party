@@ -157,7 +157,7 @@ export function mockParties(method: string, parts: string[], query: string, body
     if (method === 'POST') {
       const made = demo(now);
       made.party = {...made.party, id: `pt_${all.length}`, title: String(body.goal).slice(0, 80), goal: body.goal, project_id: body.project_id || 'p_party',
-        project_name: projectName(body.project_id || 'p_party'), models: {...models, ...body.models}, max_agents: body.max_agents ?? 4, varied: !!body.varied, coordinator_busy: true, headline: '',
+        project_name: projectName(body.project_id || 'p_party'), models: {...models, ...body.models}, max_agents: body.max_agents ?? 4, pools: body.pools ?? {}, coordinator_busy: true, headline: '',
         agents: 0, agents_working: 0, flags: 0, threads: 0, questions: 0, created_at: now, updated_at: now};
       const crew = (roster ?? []).filter(a => body.crew?.includes(a.id));
       made.party.agents = crew.length;
@@ -228,11 +228,15 @@ export function mockParties(method: string, parts: string[], query: string, body
     return {kept: []};
   }
   if (parts[2] === 'stop') return Object.assign(d.party, {status: 'stopped'});
+  if (parts[2] === 'crash') {
+    d.agents.forEach(a => Object.assign(a, {status: a.status === 'idle' ? 'idle' : 'stopped', busy: false}));
+    return Object.assign(d.party, {status: 'running', crashing: true, coordinator_busy: false, agents_working: 0});
+  }
   if (parts[2] === 'extend') return Object.assign(d.party, {status: 'running', coordinator_busy: true, goal: `${d.party.goal}\n\nAdded later:\n${body.text}`});
   if (parts[2] === 'resume') return Object.assign(d.party, {status: 'running'});
   if (method === 'PATCH') {
-    const {models: m, ...rest} = body ?? {};
-    return Object.assign(d.party, rest, m ? {models: {...d.party.models, ...m}} : {});
+    const {models: m, pools, ...rest} = body ?? {};
+    return Object.assign(d.party, rest, m ? {models: {...d.party.models, ...m}} : {}, pools ? {pools: {...d.party.pools, ...pools}} : {});
   }
   return {party: d.party, agents: d.agents, threads: d.threads.map(row), updates: d.updates, questions: asked(d)} satisfies PartyDetail;
 }

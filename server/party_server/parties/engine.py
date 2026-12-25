@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Optional, Sequence
 from fastapi import HTTPException
 
 from .. import models as party_models
-from . import memory, prompts, questions, roster, store, workspace
+from . import crash, memory, pools, prompts, questions, roster, store, workspace
 from .store import COORDINATOR, USER
 
 if TYPE_CHECKING:
@@ -145,16 +145,15 @@ class Engine:
         return why if why and time.time() - at < DOWN_FOR else party_models.off(conn, model, self.app.config.gateway)
 
     def _choices(self, conn, chat, runs: str) -> list[str]:
-        """What a chat of a party may run on, best first: its own model, the party's for its
-        role, and what chats use. A session cannot move to another CLI."""
-        from ..projects import get_settings
-        usual = get_settings(conn)["chat_model"]
+        """What a chat of a party may run on, best first: its own model, those the party allows
+        for its role, and what chats use. A session cannot move to another CLI."""
+        usual = self.usual(conn)
         p, m, checker = self._whose(conn, chat["id"])
         out = [runs]
         if checker:
             out.append(self.default_checker())
         elif m:
-            out.append(json.loads(p["models"]).get(m["role"], "") or usual)
+            out += [x or usual for x in pools.of(p, m["role"])]
         out += [] if checker else [usual]
         cli = "claude" if checker else (chat["harness"] or "claude") if chat["session_id"] else ""
         return [x for i, x in enumerate(out) if x not in out[:i] and (not cli or party_models.harness(x) == cli)]
@@ -209,14 +208,21 @@ class Engine:
     def _keep_max(conn, n: int) -> None:
         conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_max_agents', ?)", (str(n),))
 
-    @staticmethod
-    def last_varied(conn) -> bool:
-        r = conn.execute("SELECT value FROM settings WHERE key = 'party_varied'").fetchone()
-        return bool(r) and r["value"] == "1"
+    def last_pools(self, conn) -> dict:
+        r = conn.execute("SELECT value FROM settings WHERE key = 'party_pools'").fetchone()
+        saved = {k: [x for x in v if party_models.known(conn, x)] for k, v in (json.loads(r["value"]) if r else {}).items() if k in store.ROLES}
+        return {k: v for k, v in saved.items() if len(v) > 1}
 
     @staticmethod
-    def _keep_varied(conn, on: bool) -> None:
-        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_varied', ?)", (str(int(on)),))
+    def _keep_models(conn, models: dict, allowed: dict) -> None:
+        for key, value in (("party_models", models), ("party_pools", allowed)):
+            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, json.dumps(value)))
+
+    @staticmethod
+    def usual(conn) -> str:
+        """What chats run on."""
+        from ..projects import get_settings
+        return get_settings(conn)["chat_model"]
 
     @staticmethod
     def last_crew(conn) -> list[str]:
@@ -237,6 +243,9 @@ class Engine:
 
     def assign(self, tx, m, title: str, task: str, thread: int) -> None:
         """A task for an agent that has none, or is done with its last."""
+        if crash.clean_head(tx, m):
+            task += ("\n\n(The party was stopped and started over, and you begin with a clean head: you do not remember what you did before. "
+                     "Your thread and the forum have it.)")
         if m["branch"]:
             task += ("\n\n(You worked in this party before. The project may have moved on: first merge its current branch into yours.)")
         store.update(tx.conn, "party_members", m["id"], title=store.one_line(title), task=task, thread_id=thread, status="queued",
@@ -257,20 +266,33 @@ class Engine:
             out[k] = v
         return out
 
+    def check_pools(self, conn, given: Optional[dict]) -> dict:
+        out = {}
+        for role, ids in (given or {}).items():
+            if role not in store.ROLES:
+                raise HTTPException(400, f"pools: no such role {role!r} (use {', '.join(store.ROLES)})")
+            ids = list(dict.fromkeys(str(x or "").strip()[:100] for x in ids))
+            if not ids:
+                raise HTTPException(400, f"pools.{role}: allow at least one model")
+            for x in ids:
+                if not party_models.known(conn, x):
+                    raise HTTPException(400, f"pools.{role}: no such model")
+            out[role] = ids
+        return out
+
     def create(self, project_id: str, goal: str, title: str, models: dict, max_agents: Optional[int] = None, crew: Sequence[str] = (),
-               varied: Optional[bool] = None) -> str:
+               allowed: Optional[dict] = None) -> str:
         party_id, now = store.new_id("pt_"), time.time()
         with self._tx() as tx:
-            chosen = self.defaults(tx.conn) | self.check_models(tx.conn, models)
+            chosen, allowed = pools.merged(self.defaults(tx.conn), self.last_pools(tx.conn), self.check_models(tx.conn, models),
+                                           self.check_pools(tx.conn, allowed))
             max_agents = max_agents or self.last_max(tx.conn)
             self._keep_max(tx.conn, max_agents)
-            varied = self.last_varied(tx.conn) if varied is None else varied
-            self._keep_varied(tx.conn, varied)
-            tx.conn.execute("INSERT INTO parties (id, project_id, title, goal, models, max_agents, varied, ask, agent_key, created_at, updated_at)"
+            tx.conn.execute("INSERT INTO parties (id, project_id, title, goal, models, max_agents, pools, ask, agent_key, created_at, updated_at)"
                             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            (party_id, project_id, store.one_line(title or goal, 80), goal, json.dumps(chosen), max_agents, int(varied), questions.last_ask(tx.conn),
+                            (party_id, project_id, store.one_line(title or goal, 80), goal, json.dumps(chosen), max_agents, json.dumps(allowed), questions.last_ask(tx.conn),
                              secrets.token_urlsafe(24), now, now))
-            tx.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_models', ?)", (json.dumps(chosen),))
+            self._keep_models(tx.conn, chosen, allowed)
             chat = self._new_chat(tx, project_id, f"{COORDINATOR} · {store.one_line(title or goal, 60)}", chosen["coordinator"], None)
             store.update(tx.conn, "parties", party_id, coordinator_chat=chat)
             picked = roster.picked(tx.conn, crew)
@@ -285,7 +307,7 @@ class Engine:
             self._stop(tx, store.get_party(tx.conn, party_id), note)
 
     def _stop(self, tx, p, note: str) -> None:
-        store.update(tx.conn, "parties", p["id"], status="stopped", note=note, ended_at=time.time())
+        store.update(tx.conn, "parties", p["id"], status="stopped", note=note, ended_at=time.time(), crash="")
         self._silence(tx, p["coordinator_chat"])
         for m in store.members(tx.conn, p["id"]):
             if m["status"] in store.ACTIVE or m["status"] == "waiting":
@@ -328,6 +350,13 @@ class Engine:
                 self._event(tx, party_id, text)
             else:
                 self._resume(tx, party_id, text)
+
+    def crash(self, party_id: str, words: str = "") -> None:
+        with self._tx() as tx:
+            p = store.get_party(tx.conn, party_id)
+            if not any(m["title"] and not m["critic"] for m in store.members(tx.conn, party_id)):
+                raise HTTPException(409, "Nobody has done anything in this party yet.")
+            crash.begin(self, tx, p, words)
 
     def heard(self, tx, party_id: str) -> None:
         """What the user writes gets an answer: a party that finished or got stuck goes on.
@@ -392,7 +421,7 @@ class Engine:
         return kept
 
     def change(self, party_id: str, title: Optional[str], models: Optional[dict], max_agents: Optional[int], notify: Optional[str] = None, ask: Optional[str] = None,
-               varied: Optional[bool] = None) -> None:
+               allowed: Optional[dict] = None) -> None:
         """New models hold from each agent's next turn, unless that would move it to another
         CLI, where it could not carry its session on: then only for agents made after."""
         with self._tx() as tx:
@@ -404,23 +433,23 @@ class Engine:
             if ask:
                 store.update(tx.conn, "parties", party_id, ask=ask)
                 tx.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_ask', ?)", (ask,))
-            if varied is not None:
-                store.update(tx.conn, "parties", party_id, varied=int(varied))
-                self._keep_varied(tx.conn, varied)
             if max_agents:
                 store.update(tx.conn, "parties", party_id, max_agents=max_agents)
                 self._keep_max(tx.conn, max_agents)
                 tx.fill.add(party_id)
-            if models:
-                chosen = json.loads(p["models"]) | self.check_models(tx.conn, models)
-                store.update(tx.conn, "parties", party_id, models=json.dumps(chosen))
-                tx.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('party_models', ?)", (json.dumps(chosen),))
+            if models or allowed:
+                new, new_pools = self.check_models(tx.conn, models), self.check_pools(tx.conn, allowed)
+                chosen, now = pools.merged(json.loads(p["models"]), json.loads(p["pools"]), new, new_pools)
+                store.update(tx.conn, "parties", party_id, models=json.dumps(chosen), pools=json.dumps(now))
+                self._keep_models(tx.conn, chosen, now)
                 chats = [(p["coordinator_chat"], "coordinator")]
                 for m in store.members(tx.conn, party_id):
+                    if m["role"] in {*new, *new_pools} and m["model"] not in (now.get(m["role"]) or []):
+                        store.update(tx.conn, "party_members", m["id"], model=None)
                     chats += [(m["chat_id"], "" if m["own_model"] else m["role"]), (m["checker_chat"], "checker")]
                 for chat_id, role in chats:
                     c = tx.conn.execute("SELECT model FROM chats WHERE id = ?", (chat_id,)).fetchone()
-                    if c and role in models and party_models.harness(c["model"]) == party_models.harness(chosen[role]):
+                    if c and role in {*new, *new_pools} and c["model"] not in now.get(role, []) and party_models.harness(c["model"]) == party_models.harness(chosen[role]):
                         tx.conn.execute("UPDATE chats SET model = ? WHERE id = ?", (chosen[role], chat_id))
 
     # --- agents ------------------------------------------------------------------------
@@ -471,7 +500,7 @@ class Engine:
             if not m:
                 return
             chat = m["chat_id"] or self._new_chat(tx, p["project_id"], f"{m['name']} · {m['title']}",
-                                                  m["own_model"] or json.loads(store.get_party(tx.conn, p["id"])["models"])[m["role"]], workdir)
+                                                  m["own_model"] or (pools.of(store.get_party(tx.conn, p["id"]), m["role"])[0] if m["model"] is None else m["model"]), workdir)
             store.update(tx.conn, "party_members", member_id, chat_id=chat, workdir=workdir, branch=branch, base=base)
             if m["status"] == "starting":   # not stopped meanwhile
                 store.update(tx.conn, "party_members", member_id, status="working", checked_at=time.time())
@@ -480,8 +509,11 @@ class Engine:
     def _tell(self, tx, m, text: str, interrupt: bool = False, author: str = COORDINATOR) -> None:
         """Put words before an agent; it starts again if it had finished. In a party the user
         stopped nobody starts: the coordinator has the words, for when it goes on."""
-        if store.get_party(tx.conn, m["party_id"])["status"] == "stopped":
+        p = store.get_party(tx.conn, m["party_id"])
+        if p["status"] == "stopped":
             return
+        if p["crash"] and not crash.is_critic(m):
+            return self._event(tx, p["id"], f"{author} wrote to {m['name']} while the critics were at work, and it has not read it:\n{text}", quiet=True)
         if m["status"] == "idle":
             # One of the user's agents, spoken to before it had anything to do: that is its task.
             title = store.one_line(text.split("\n\n", 1)[-1], 80)
@@ -494,6 +526,7 @@ class Engine:
                 store.update(tx.conn, "party_members", m["id"], status="queued")
                 tx.fill.add(m["party_id"])
             return
+        crash.clean_head(tx, m)
         news = self._news(tx, m["party_id"], m["name"], m["seen_post"], "party_members", m["id"], text)
         self._say(tx, m["chat_id"], text + news)
         store.update(tx.conn, "party_members", m["id"], status="working", checked_at=time.time())
@@ -528,6 +561,8 @@ class Engine:
     def _wake(self, tx, party_id: str) -> bool:
         """Give the coordinator what happened, all of it in one turn, if it is not in one now."""
         p = store.get_party(tx.conn, party_id)
+        if p["crash"] and (p["status"] != "running" or not crash.over(self, tx, p)):
+            return False
         events = tx.conn.execute("SELECT id, text, quiet FROM party_events WHERE party_id = ? ORDER BY id", (party_id,)).fetchall()
         if all(e["quiet"] for e in events) or p["status"] != "running" or self._queued(tx.conn, p["coordinator_chat"]):
             return False
@@ -611,8 +646,8 @@ class Engine:
             store.add_update(tx.conn, p["id"], store.plain_line(reply), reply)
 
     def _coordinator_turn(self, tx, p, reply: Optional[str], error: str) -> None:
-        if p["status"] != "running":
-            return
+        if p["status"] != "running" or (p["crash"] and reply is None):
+            return   # (a crash stopped its turn)
         if reply is None:
             return self._stall(tx, p, f"The coordinator's turn failed: {error}" if error else "You stopped the coordinator's turn.")
         if self._wake(tx, p["id"]):
@@ -901,11 +936,11 @@ class Engine:
 
     # --- how a turn runs (chats.py asks) ----------------------------------------------------------
 
-    @staticmethod
-    def _brief(conn, p, branches: bool, harness: str) -> str:
+    def _brief(self, conn, p, branches: bool, harness: str) -> str:
         team = store.members(conn, p["id"])
         notes = memory.lines(memory.known(conn, team), {m["roster_id"]: m["name"] for m in team if m["roster_id"]})
-        return prompts.coordinator(p, branches, harness, team, notes, {m["id"]: memory.flags(conn, m["roster_id"]) for m in team if m["roster_id"]})
+        return prompts.coordinator(p, branches, harness, team, notes, {m["id"]: memory.flags(conn, m["roster_id"]) for m in team if m["roster_id"]},
+                                   pools.lines(conn, p, store.ROLES, self.app.config.gateway, self.usual(conn), self._off))
 
     def turn_args(self, chat, harness: str) -> tuple[list[str], bool]:
         """(what `claude` is given besides the usual, whether the session is carried on)"""

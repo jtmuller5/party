@@ -2,9 +2,9 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
 import {PartyPopper, Bot, Code, Crown, LucideIcon, Search, ShieldCheck, TestTubeDiagonal, User} from 'lucide-react-native';
 
-import {AuthorRole, CheckState, checkText, ModelKey, MODEL_KEYS, canCheck, Party, PartyAgent, PartyModels} from '../api/parties';
+import {AuthorRole, CheckState, checkText, ModelKey, MODEL_KEYS, canCheck, Party, PartyAgent, PartyModels, PartyPools} from '../api/parties';
 import {errorText} from '../api/client';
-import {Heading, Note, Select} from '../loops/loop/form';
+import {Heading, Note, Select, SelectMany} from '../loops/loop/form';
 import {modelOptions, useModels} from '../loops/loop/store';
 import {Theme, useTheme} from '../theme';
 import {Portrait} from './Figure';
@@ -12,8 +12,15 @@ import {Look, lookFrom} from './look';
 
 /** Shared by the party screens: polling, who is who, and the models of the pools. */
 
-/** What the switch does, on the new party page and in a party's settings. */
-export const RANDOM_AGENTS = 'Each engineer, researcher and verifier the coordinator makes gets a different way of working, for more varied answers.';
+/** [change] with a pick of ModelFields in it, as the server takes it. */
+export const withModels = (change: {models: Partial<PartyModels>; pools: PartyPools}, key: ModelKey, ids: string[]) =>
+  key === 'coordinator' || key === 'checker' ? {...change, models: {...change.models, [key]: ids[0]}} : {...change, pools: {...change.pools, [key]: ids}};
+
+/** The name of the model an agent runs on; '' for the one chats use. */
+export function useModelName(): (id: string | undefined) => string {
+  const known = useModels();
+  return id => (id ? known?.find(m => m.id === id)?.label ?? id.replace(/^gw:/, '') : '');
+}
 
 /** Reads [get] now and every [ms] while mounted. What was read stays when a read fails. */
 export function usePolled<T>(get: () => Promise<T>, ms: number) {
@@ -105,22 +112,26 @@ export function partyColor(t: Theme, p: Party): string {
 }
 
 /** One model for the coordinator and one for each pool of agents. */
-export function ModelFields({models, onChange}: {models: PartyModels; onChange: (key: ModelKey, model: string) => void}) {
+export function ModelFields({models, pools = {}, onChange}: {models: PartyModels; pools?: PartyPools; onChange: (key: ModelKey, ids: string[]) => void}) {
   const known = useModels();
   return (
     <>
       <Heading text="Models" />
-      {MODEL_KEYS.map(({key, label}) => (
-        <View key={key} style={{marginBottom: 12}}>
-          <Select
-            label={label}
-            title={`Model for ${label.toLowerCase()}`}
-            value={models[key] ?? ''}
-            options={modelOptions(known, models[key] ?? '').filter(o => key !== 'checker' || canCheck(o.value))}
-            onChange={m => onChange(key, m)}
-          />
-        </View>
-      ))}
+      {MODEL_KEYS.map(({key, label}) => {
+        const several = key !== 'coordinator' && key !== 'checker';
+        const now = (several && pools[key]) || [models[key] ?? ''];
+        // What is picked stays listed even when it is off.
+        const options = [...modelOptions(known, ''), ...now.flatMap(id => modelOptions(known, id).filter(o => o.value === id))].filter((o, i, all) => all.findIndex(x => x.value === o.value) === i);
+        return (
+          <View key={key} style={{marginBottom: 12}}>
+            {several ? (
+              <SelectMany label={label} title={`Models for ${label.toLowerCase()}`} note="Pick several and the coordinator chooses one for each agent." values={now} options={options} onChange={ids => onChange(key, ids)} />
+            ) : (
+              <Select label={label} title={`Model for ${label.toLowerCase()}`} value={now[0]} options={options.filter(o => key !== 'checker' || canCheck(o.value))} onChange={m => onChange(key, [m])} />
+            )}
+          </View>
+        );
+      })}
       <Note text="Every agent gets a checker, which reads its work and flags what does not make sense." />
     </>
   );

@@ -215,7 +215,7 @@ test('starting one: goal, a new project, and only the models that were picked ar
   await press(r, 'Parties');
   await press(r, 'Throw a party');
   await narrow(r, 'new party');
-  await press(r, 'Model for engineers');
+  await press(r, 'Models for engineers');
   const choice = r.root.findAll(n => n.props.accessibilityRole === 'radio' && typeof n.props.onPress === 'function' && n.props.accessibilityState?.selected === false && !/^(\d+|App crew)$/.test(n.props.accessibilityLabel));
   await ReactTestRenderer.act(async () => choice[0].props.onPress());
   await type(r, 'Goal', '  Find three ways to save power  ');
@@ -223,8 +223,8 @@ test('starting one: goal, a new project, and only the models that were picked ar
   await settle(4);
   const sent = create.mock.calls[0][0];
   expect(sent).toMatchObject({goal: 'Find three ways to save power', project_id: '', max_agents: 6, crew: ['pa_max']});
-  expect(Object.keys(sent.models!)).toEqual(['engineer']);
-  expect(sent.models!.engineer).toBeTruthy();
+  expect([sent.models, Object.keys(sent.pools!)]).toEqual([{}, ['engineer']]);
+  expect(sent.pools!.engineer).toHaveLength(2);
   // It opens its room.
   expect(texts(r)).toContain('The coordinator is making a plan. Its first update shows up here.');
   await done(r);
@@ -443,19 +443,59 @@ test('more for the same party: a question or theme joins its goal', async () => 
   await done(r);
 });
 
-test('random agents are switched on for a new party, and later in its settings', async () => {
+test('several models for a role: ticked in one sheet, sent as a pool, and changed later', async () => {
   const create = jest.spyOn(partiesApi, 'create');
   const change = jest.spyOn(partiesApi, 'change');
   const r = await startApp();
   await press(r, 'Parties');
   await press(r, 'Throw a party');
   await type(r, 'Goal', 'Name the app');
-  await press(r, 'Random agents');
+  await press(r, 'Models for researchers');
+  const rows = () => r.root.findAll(n => n.props.accessibilityRole === 'radio' && typeof n.props.onPress === 'function' && !/^(\d+|App crew)$/.test(n.props.accessibilityLabel));
+  const on = () => rows().filter(n => n.props.accessibilityState?.selected);
+  expect(on().length).toBe(1);
+  await ReactTestRenderer.act(async () => on()[0].props.onPress());
+  expect(on().length).toBe(1); // the last one stays
+  await ReactTestRenderer.act(async () => rows().find(n => !n.props.accessibilityState?.selected)!.props.onPress());
+  expect(on().length).toBe(2);
+  await narrow(r, 'several models');
   await press(r, 'Throw');
   await settle(4);
-  expect(create.mock.calls[0][0].varied).toBe(true);
+  const {pools, models} = create.mock.calls[0][0];
+  expect(pools!.researcher).toHaveLength(2);
+  expect([Object.keys(pools!), models]).toEqual([['researcher'], {}]);
   await press(r, 'Party settings');
-  await press(r, 'Random agents');
-  expect(change).toHaveBeenLastCalledWith(expect.any(String), {varied: false});
+  await press(r, 'Models for researchers');
+  await ReactTestRenderer.act(async () => on()[on().length - 1].props.onPress());
+  expect(change.mock.calls[change.mock.calls.length - 1][1].pools!.researcher).toHaveLength(1);
+  await done(r);
+});
+
+test('crashing a party: from its settings, with a word on why, after saying what it does', async () => {
+  const crash = jest.spyOn(partiesApi, 'crash');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, /^Party Make/);
+  await press(r, 'Party settings');
+  await press(r, 'Crash the party');
+  expect(crash).not.toHaveBeenCalled();
+  await narrow(r, 'crash');
+  await type(r, 'What bothers you', ' It is too complicated ');
+  await press(r, 'Crash it');
+  await settle(4);
+  expect(crash.mock.calls[0][1]).toBe('It is too complicated');
+  expect(texts(r)).toContain('Under review');
+  await done(r);
+});
+
+test("a party's title opens its project, and Back comes back", async () => {
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, /^Party Make/);
+  await press(r, 'Open the project Party');
+  await settle(4);
+  expect(r.root.findAll(n => typeof n.type !== 'string' && n.props.projectId === 'p_party').length).toBeGreaterThan(0);
+  await press(r, 'Back');
+  expect(texts(r)).toContain('We know why the start is slow');
   await done(r);
 });

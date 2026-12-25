@@ -8,8 +8,6 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from . import outlooks
-
 TOOL = Path(__file__).with_name("forum_mcp.py")
 
 ABOUT = {
@@ -58,7 +56,7 @@ FINISHING
 - Then call finish with a summary for the user: what was done, what was verified and how, what was not done, and where to look. Say plainly what failed.
 - Do not push, deploy, publish or send anything outside this machine unless the goal asks for it.
 
-{crew}{varied}{memory}{tools}"""
+{crew}{models}{memory}{tools}"""
 
 MEMORY = """WHAT YOU LEARN
 You keep notes from party to party on how these agents work and how to work with them. The next coordinator starts with them and with nothing else you know. {notes}
@@ -76,8 +74,11 @@ The user picked these for this party. Give them the work that suits them first, 
 
 """
 
-VARIED = """DIFFERENT EYES
-The user wants varied input. Every agent you make gets a way of working drawn at random (create_agent tells you which), so two agents on the same question look in different places. Make use of it: give an open question, a design choice or a judgement to two or three agents who do not see each other's work, with the same task, and compare what comes back. Tell the user where they agreed, where they did not, and what you make of it. Work with one right way to do it still goes to one agent.
+MODELS = """MODELS TO CHOOSE FROM
+The user allows more than one model for these kinds of agent. You choose with `model` in create_agent, for each agent when you first give it a task; it keeps that one. Left out, one is drawn, the least used first.
+{lines}
+- Choose by the task: what it needs, and how the models have done in this party so far.
+- For an open question, a design choice or a judgement, give the same task to agents on different models who do not see each other's work, and compare. Tell the user where they agreed, where they did not, and what you make of it.
 
 """
 
@@ -94,7 +95,7 @@ YOUR TASK: {title}
 {task}
 </task>
 
-{about} Do your task, not the whole goal.{own}
+{about} Do your task, not the whole goal.{own}{review}
 
 HOW IT WORKS
 - {workspace}
@@ -106,6 +107,14 @@ HOW IT WORKS
 - Do not wait or poll for other agents. Do not push, deploy, publish or send anything outside this machine unless your task says so.
 
 {tools}"""
+
+REVIEW = """
+
+WHAT THE CRITICS FOUND
+The party was stopped once and its work gone over by critics; then it started again. Their notes, for your task as far as they touch it. Your task goes first where the two differ, and a note you find to be wrong you say so about in your report.
+<notes>
+{notes}
+</notes>"""
 
 ENGINEER_BRANCH = ("You work in your own git worktree, this folder, on the branch {branch}. Commit your work there before you "
                    "end your turn: only commits can be merged. The Coordinator merges it. Files git ignores (installed "
@@ -159,22 +168,16 @@ def _article(role: str) -> str:
     return "an" if role == "engineer" else "a"
 
 
-def coordinator(p, branches: bool, harness: str, team=(), notes: str = "", flagged: Optional[dict] = None) -> str:
+def coordinator(p, branches: bool, harness: str, team=(), notes: str = "", flagged: Optional[dict] = None, models: str = "") -> str:
     own = [m for m in team if m["roster_id"]]
     record = {m["id"]: f" ({m['passed']} tasks passed, flagged {(flagged or {}).get(m['id'], 0)} times)" if m["passed"] or (flagged or {}).get(m["id"]) else ""
               for m in own}
     lines = "\n".join(f"- {m['name']}, {m['role']}{record[m['id']]}" + (f": {' '.join(m['prompt'].split())[:400]}" if m["prompt"] else "") for m in own)
     return COORDINATOR.format(goal=p["goal"], max_agents=p["max_agents"], tools=tools_note(harness),
                               crew=CREW.format(lines=lines) if own else "",
-                              varied=VARIED if p["varied"] else "",
+                              models=MODELS.format(lines=models) if models else "",
                               memory=MEMORY.format(notes=f"What you know so far:\n{notes}" if notes else "There are none yet for this team."),
                               workspace=COORD_BRANCHES if branches else COORD_SHARED)
-
-
-def _outlook(m) -> str:
-    said = outlooks.words(m["role"], m["outlook"])
-    return (f"\n\nYOUR WAY OF WORKING: {m['outlook']}\n{said} Others in the party look at things in other ways, so lean into yours. "
-            "It never changes what is true: report what you find even when it goes against it.") if said else ""
 
 
 def member(p, m, project_path: str, is_git: bool, harness: str) -> str:
@@ -186,7 +189,8 @@ def member(p, m, project_path: str, is_git: bool, harness: str) -> str:
         workspace = SHARED
     return MEMBER.format(name=m["name"], article=_article(m["role"]), role=m["role"], goal=p["goal"], title=m["title"],
                          task=m["task"], about=ABOUT[m["role"]],
-                         own=f"\n\nHOW THE USER WANTS YOU TO WORK\n{m['prompt']}" if m["prompt"] else _outlook(m), workspace=workspace, thread=m["thread_id"],
+                         own=f"\n\nHOW THE USER WANTS YOU TO WORK\n{m['prompt']}" if m["prompt"] else "",
+                         review=REVIEW.format(notes=p["review"]) if p["review"] else "", workspace=workspace, thread=m["thread_id"],
                          tools=tools_note(harness))
 
 

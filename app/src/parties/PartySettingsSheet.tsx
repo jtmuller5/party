@@ -5,8 +5,8 @@ import {errorText} from '../api/client';
 import {AskMode, MAX_AGENTS, partiesApi, Party} from '../api/parties';
 import {Sheet} from '../components/Sheet';
 import {toast} from '../components/Toast';
-import {Button, Chips, Heading, Note, Toggle} from '../loops/loop/form';
-import {ModelFields, RANDOM_AGENTS} from './pieces';
+import {Button, Chips, Heading, Note} from '../loops/loop/form';
+import {ModelFields, withModels} from './pieces';
 
 /** A PARTY'S SETTINGS: models and size apply as they are changed; delete is last and asks. */
 export function PartySettingsSheet({
@@ -15,16 +15,19 @@ export function PartySettingsSheet({
   party,
   onChanged,
   onDeleted,
+  onCrash,
 }: {
   open: boolean;
   onClose: () => void;
   party: Party;
   onChanged: () => void;
   onDeleted: () => void;
+  /** Opens the sheet that crashes it. */
+  onCrash: () => void;
 }) {
   const [busy, setBusy] = useState('');
   // Shown at once; the next read of the party brings the server's own.
-  const [mine, setMine] = useState<{models?: Party['models']; max?: number; notify?: 'steps' | 'end'; ask?: AskMode; varied?: boolean}>({});
+  const [mine, setMine] = useState<{models?: Party['models']; max?: number; notify?: 'steps' | 'end'; ask?: AskMode; pools?: Party['pools']}>({});
   const models = mine.models ?? party.models;
   const act = async (what: string, run: () => Promise<unknown>) => {
     setBusy(what);
@@ -67,6 +70,13 @@ export function PartySettingsSheet({
           busy={busy === 'run'}
           onPress={() => act('run', () => (running ? partiesApi.stop(party.id) : partiesApi.resume(party.id)))}
         />
+        {party.agents > 0 && !party.crashing && (
+          <>
+            <View style={{height: 10}} />
+            <Button kind="outline" danger label="Crash the party" onPress={onCrash} />
+            <Note text="Stops everybody, has three critics go over the work, then starts again with their notes." />
+          </>
+        )}
         <Heading text="Questions on my phone" />
         <Chips
           options={[
@@ -95,12 +105,14 @@ export function PartySettingsSheet({
         />
         <ModelFields
           models={models}
-          onChange={(key, model) => {
-            setMine(v => ({...v, models: {...models, [key]: model}}));
-            act('models', () => partiesApi.change(party.id, {models: {[key]: model}}));
+          pools={{...party.pools, ...mine.pools}}
+          onChange={(key, ids) => {
+            const change = withModels({models: {}, pools: {}}, key, ids);
+            setMine(v => ({...v, models: {...models, ...change.models}, pools: {...v.pools, ...change.pools}}));
+            act('models', () => partiesApi.change(party.id, change));
           }}
         />
-        <Note text="A new model starts with each agent's next turn. An agent that would have to change tools for it keeps its old one." />
+        <Note text="An agent whose model is no longer picked changes with its next turn. One that would have to change tools for it keeps its old one." />
         <Heading text="Agents at once" />
         <Chips
           options={MAX_AGENTS.map(v => ({value: v, label: String(v)}))}
@@ -108,16 +120,6 @@ export function PartySettingsSheet({
           onChange={v => {
             setMine(m => ({...m, max: v}));
             act('max', () => partiesApi.change(party.id, {max_agents: v}));
-          }}
-        />
-        <View style={{height: 12}} />
-        <Toggle
-          title="Random agents"
-          detail={`${RANDOM_AGENTS} For agents made from now on.`}
-          value={mine.varied ?? !!party.varied}
-          onChange={varied => {
-            setMine(m => ({...m, varied}));
-            act('varied', () => partiesApi.change(party.id, {varied}));
           }}
         />
         <View style={{height: 24}} />

@@ -13,6 +13,7 @@ import time
 from typing import Optional
 
 from .. import xp
+from . import pools
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS parties (
@@ -34,7 +35,9 @@ CREATE TABLE IF NOT EXISTS parties (
     notify           TEXT NOT NULL DEFAULT 'steps',    -- tells the phone of finished steps | only of the end (questions: `ask`)
     ask              TEXT NOT NULL DEFAULT 'remind',   -- tells the phone of questions: remind | once | off (questions.py)
     model_note       TEXT NOT NULL DEFAULT '',         -- the coordinator's, as party_members.model_note
-    varied           INTEGER NOT NULL DEFAULT 0,       -- agents the coordinator makes get an outlook at random
+    pools            TEXT NOT NULL DEFAULT '{}',       -- JSON: role -> the models allowed for it, where they are several (pools.py)
+    crash            TEXT NOT NULL DEFAULT '',         -- JSON while critics go over the work (crash.py), '' otherwise
+    review           TEXT NOT NULL DEFAULT '',         -- what they said, for every agent since
     created_at       REAL NOT NULL,
     updated_at       REAL NOT NULL,
     ended_at         REAL
@@ -66,7 +69,9 @@ CREATE TABLE IF NOT EXISTS party_members (
     checked_step INTEGER NOT NULL DEFAULT 0,   -- the last step its checker has seen
     checked_at   REAL NOT NULL DEFAULT 0,
     merged_at    REAL,
-    outlook      TEXT NOT NULL DEFAULT '',     -- its way of working in a varied party, by name (outlooks.py)
+    model        TEXT,                         -- the one it was given of its role's pool; NULL follows the party's first
+    critic       INTEGER NOT NULL DEFAULT 0,   -- made by a crash, to go over the others' work
+    fresh        INTEGER NOT NULL DEFAULT 0,   -- its next task starts a new session
     model_note   TEXT NOT NULL DEFAULT '',     -- while its own model is off: what it runs on instead, in words
     seen_post    INTEGER NOT NULL DEFAULT 0,
     created_at   REAL NOT NULL,
@@ -180,7 +185,7 @@ def get_party(conn, party_id: str):
 
 # With what only the roster knows of an agent that is one of the user's.
 MEMBERS = ("SELECT m.*, COALESCE(r.look, '') AS look, COALESCE(r.xp, 0) AS xp, COALESCE(r.tasks, 0) AS passed, COALESCE(r.prompt, '') AS prompt,"
-           " COALESCE(r.model, '') AS own_model FROM party_members m LEFT JOIN party_roster r ON r.id = m.roster_id")
+           " COALESCE(r.model, '') AS own_model, (SELECT c.model FROM chats c WHERE c.id = m.chat_id) AS chat_model FROM party_members m LEFT JOIN party_roster r ON r.id = m.roster_id")
 
 
 def get_member(conn, member_id: str):
@@ -287,8 +292,8 @@ def doing(conn, m) -> str:
 
 def member_row(m, busy) -> dict:
     return {k: m[k] for k in ("id", "role", "name", "title", "task", "status", "chat_id", "checker_chat", "thread_id",
-                              "branch", "check_state", "check_note", "created_at", "updated_at", "roster_id", "model_note", "outlook")} | {
-        "look": json.loads(m["look"] or "null"),
+                              "branch", "check_state", "check_note", "created_at", "updated_at", "roster_id", "model_note")} | {
+        "look": json.loads(m["look"] or "null"), "model": m["chat_model"] or "",
         "level": xp.level_of(m["xp"])["level"] if m["roster_id"] else 0,
         "merged": bool(m["merged_at"]), "busy": bool(m["chat_id"]) and busy(m["chat_id"])}
 
@@ -298,8 +303,8 @@ def party_row(conn, p, busy) -> dict:
     project = conn.execute("SELECT name FROM projects WHERE id = ?", (p["project_id"],)).fetchone()
     return {"id": p["id"], "project_id": p["project_id"], "project_name": project["name"] if project else "",
             "title": p["title"], "goal": p["goal"], "status": p["status"], "note": p["note"], "summary": p["summary"],
-            "models": json.loads(p["models"]), "max_agents": p["max_agents"], "coordinator_chat": p["coordinator_chat"],
-            "coordinator_busy": busy(p["coordinator_chat"]), "notify": p["notify"], "ask": p["ask"], "varied": bool(p["varied"]), "model_note": p["model_note"],
+            "models": json.loads(p["models"]), "pools": {r: pools.of(p, r) for r in ROLES}, "max_agents": p["max_agents"], "coordinator_chat": p["coordinator_chat"],
+            "coordinator_busy": busy(p["coordinator_chat"]), "notify": p["notify"], "ask": p["ask"], "crashing": bool(p["crash"]), "model_note": p["model_note"],
             "headline": next((u["headline"] for u in updates(conn, p, 1)), ""), "turns": p["turns"],
             "created_at": p["created_at"], "updated_at": p["updated_at"], "ended_at": p["ended_at"],
             "agents": len(team), "agents_working": sum(m["status"] in ("starting", "working", "checking") for m in team),

@@ -51,6 +51,7 @@ TEAM = [
          "there is room.", ["title", "task"],
          agent=text("One of the party's agents by name, instead of a new one."),
          role=text("For a new agent: engineer builds, researcher finds out, verifier tests.", enum=["engineer", "researcher", "verifier"]),
+         model=text("For an agent that has not worked yet: which of the models listed for its kind it runs on, by name. Left out, one is drawn."),
          title=text("The task in a few words."), task=text("The whole task, so that it stands on its own.")),
     tool("list_agents", "Your agents: status, task, their checker's word, and whether their branch is merged."),
     tool("message_agent", "Write to an agent. It reads it when its current turn ends; one that has finished starts again.",

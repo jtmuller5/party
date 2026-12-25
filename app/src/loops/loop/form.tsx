@@ -168,6 +168,53 @@ export function Select<T extends string | number>({
   );
 }
 
+/** One or more of a list: the field names them, and its sheet stays open while they are
+ * ticked. The last one left cannot be unticked. */
+export function SelectMany<T extends string | number>({
+  label,
+  title,
+  note,
+  values,
+  options,
+  onChange,
+}: {
+  label?: string;
+  title: string;
+  note?: string;
+  values: T[];
+  options: {value: T; label: string; detail?: string}[];
+  onChange: (v: T[]) => void;
+}) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  const named = values.map(v => options.find(o => o.value === v)?.label ?? String(v));
+  const toggle = (v: T) => {
+    const next = values.includes(v) ? values.filter(x => x !== v) : [...values, v];
+    if (next.length) onChange(next);
+  };
+  return (
+    <View>
+      {!!label && <Text style={{color: t.muted, fontSize: 13, marginBottom: 4}}>{label}</Text>}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={title}
+        onPress={() => setOpen(true)}
+        style={{flexDirection: 'row', alignItems: 'center', backgroundColor: t.surfaceHigh, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11}}>
+        <Text numberOfLines={2} style={{flex: 1, color: t.text, fontSize: 15}}>
+          {named.join(', ')}
+        </Text>
+        <ChevronDown color={t.muted} size={18} />
+      </Pressable>
+      <Sheet open={open} onClose={() => setOpen(false)} title={title}>
+        {!!note && <Text style={{color: t.muted, fontSize: 13, lineHeight: 18, paddingHorizontal: 16, paddingBottom: 6}}>{note}</Text>}
+        {options.map(o => (
+          <SheetRow key={String(o.value)} label={o.label} detail={o.detail} selected={values.includes(o.value)} onPress={() => toggle(o.value)} />
+        ))}
+      </Sheet>
+    </View>
+  );
+}
+
 export function Toggle({
   title,
   detail,

@@ -156,9 +156,14 @@ CREATE TABLE IF NOT EXISTS dismissed_suggestions (
 
 # Columns added after the first release: (table, column definition). Append only.
 COLUMNS: list[tuple[str, str]] = [
-    # 2026-12-24: agents the coordinator makes get a way of working at random (parties/outlooks.py).
-    ("parties", "varied INTEGER NOT NULL DEFAULT 0"),
-    ("party_members", "outlook TEXT NOT NULL DEFAULT ''"),
+    # 2026-12-24: several models allowed for a role, and which of them an agent was given (parties/pools.py).
+    ("parties", "pools TEXT NOT NULL DEFAULT '{}'"),
+    ("party_members", "model TEXT"),
+    # 2026-12-24: crashing a party (parties/crash.py): its critics, what they said, and who begins again with a new session.
+    ("parties", "crash TEXT NOT NULL DEFAULT ''"),
+    ("parties", "review TEXT NOT NULL DEFAULT ''"),
+    ("party_members", "critic INTEGER NOT NULL DEFAULT 0"),
+    ("party_members", "fresh INTEGER NOT NULL DEFAULT 0"),
     # 2026-12-24: when a party tells the user's phone: steps | end.
     ("parties", "notify TEXT NOT NULL DEFAULT 'steps'"),
     # 2026-12-24: what an agent of a party runs on while its own model is off, in words.

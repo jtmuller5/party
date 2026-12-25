@@ -41,7 +41,7 @@ def list_parties(project_id: str = "", app: Party = Depends(party)):
 def defaults(app: Party = Depends(party)):
     with app.conn() as conn:
         return {"models": app.parties.defaults(conn), "max_agents": app.parties.last_max(conn), "crew": app.parties.last_crew(conn),
-                "varied": app.parties.last_varied(conn)}
+                "pools": app.parties.last_pools(conn)}
 
 
 class PartyIn(BaseModel):
@@ -56,8 +56,8 @@ class PartyIn(BaseModel):
     max_agents: Optional[int] = Field(None, ge=1, le=12)
     # The user's own agents that come along, by roster id (roster.py).
     crew: list[str] = Field([], max_length=20)
-    # The agents the coordinator makes each get a way of working at random (outlooks.py).
-    varied: Optional[bool] = None
+    # Several models for engineer, researcher or verifier, for the coordinator to choose from (pools.py).
+    pools: dict[str, list[str]] = {}
 
 
 @router.post("/parties")
@@ -69,12 +69,13 @@ def create(body: PartyIn, app: Party = Depends(party)):
     if len(goal) > GOAL_MAX:
         raise HTTPException(400, f"goal: at most {GOAL_MAX} characters")
     with app.conn() as conn:
+        app.parties.check_pools(conn, body.pools)
         app.parties.check_models(conn, body.models)   # before a folder is made for it
         roster.picked(conn, body.crew)
         if body.project_id and not conn.execute("SELECT 1 FROM projects WHERE id = ?", (body.project_id,)).fetchone():
             raise HTTPException(404, "no such project")
     project_id = body.project_id or make_project(app, goal)["id"]
-    return _row(app, app.parties.create(project_id, goal, body.title.strip(), body.models, body.max_agents, body.crew, body.varied))
+    return _row(app, app.parties.create(project_id, goal, body.title.strip(), body.models, body.max_agents, body.crew, body.pools))
 
 
 @router.get("/parties/{party_id}")
@@ -91,7 +92,7 @@ def read(party_id: str, app: Party = Depends(party)):
 class PartyPatch(BaseModel):
     notify: Optional[Literal["steps", "end"]] = None   # what the phone is told: finished steps too, or only the end
     ask: Optional[Literal["remind", "once", "off"]] = None   # and of questions for the user
-    varied: Optional[bool] = None   # for agents made from now on
+    pools: Optional[dict[str, list[str]]] = None
     title: Optional[str] = None
     models: Optional[dict[str, str]] = None
     max_agents: Optional[int] = Field(None, ge=1, le=12)
@@ -100,7 +101,7 @@ class PartyPatch(BaseModel):
 @router.patch("/parties/{party_id}")
 def patch(party_id: str, body: PartyPatch, app: Party = Depends(party)):
     _row(app, party_id)
-    app.parties.change(party_id, (body.title or "").strip() or None, body.models, body.max_agents, body.notify, body.ask, body.varied)
+    app.parties.change(party_id, (body.title or "").strip() or None, body.models, body.max_agents, body.notify, body.ask, body.pools)
     return _row(app, party_id)
 
 
@@ -119,6 +120,18 @@ class ResumeIn(BaseModel):
 def resume(party_id: str, body: Optional[ResumeIn] = None, app: Party = Depends(party)):
     _row(app, party_id)
     app.parties.resume(party_id, body.text.strip() if body else "")
+    return _row(app, party_id)
+
+
+class CrashIn(BaseModel):
+    text: str = Field("", max_length=4000)   # what bothers the user about it
+
+
+@router.post("/parties/{party_id}/crash")
+def crash(party_id: str, body: Optional[CrashIn] = None, app: Party = Depends(party)):
+    """Stop everybody, have critics go over the work, then start again with their notes (crash.py)."""
+    _row(app, party_id)
+    app.parties.crash(party_id, body.text.strip() if body else "")
     return _row(app, party_id)
 
 

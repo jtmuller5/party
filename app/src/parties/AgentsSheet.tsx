@@ -10,7 +10,7 @@ import {openLoopChat} from '../loops/openChat';
 import {Button} from '../loops/loop/form';
 import {useNav} from '../nav';
 import {useTheme} from '../theme';
-import {checkColor, CheckTag, lookOf, RoleFace} from './pieces';
+import {checkColor, CheckTag, lookOf, RoleFace, useModelName} from './pieces';
 import {RosterRow} from './RosterRow';
 
 const ENDED = new Set<PartyAgent['status']>(['idle', 'done', 'failed', 'stopped']);
@@ -19,6 +19,7 @@ const ENDED = new Set<PartyAgent['status']>(['idle', 'done', 'failed', 'stopped'
 export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: boolean; onClose: () => void; party: Party; agents: PartyAgent[]; onChanged: () => void}) {
   const t = useTheme();
   const nav = useNav();
+  const nameOf = useModelName();
   const [shown, setShown] = useState<string | null>(null);
   const [stopping, setStopping] = useState('');
   const [roster, setRoster] = useState<RosterAgent[]>([]);
@@ -93,7 +94,7 @@ export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: bo
                   <CheckTag state={a.check_state} />
                 </View>
                 <Text numberOfLines={1} style={{color: a.status === 'failed' ? t.error : t.muted, fontSize: 13, marginTop: 2}}>
-                  {[a.level ? `Lv ${a.level}` : a.outlook || null, agentStatus(a.status), a.merged ? 'merged' : null, a.title].filter(Boolean).join(' · ')}
+                  {[a.level ? `Lv ${a.level}` : null, agentStatus(a.status), a.merged ? 'merged' : null, nameOf(a.model) || null, a.title].filter(Boolean).join(' · ')}
                 </Text>
               </View>
               <Chevron color={t.muted} size={18} style={{marginLeft: 8}} />

@@ -9,6 +9,7 @@ import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
 import {Button, Field, Note} from '../loops/loop/form';
 import {openLoopChat} from '../loops/openChat';
 import {useNav} from '../nav';
+import ProjectScreen from '../screens/ProjectScreen';
 import {useSafeAreaInsets} from '../safeArea';
 import {Theme, useTheme} from '../theme';
 import {ago} from '../units/stats';
@@ -31,19 +32,22 @@ export default function PartyRoomScreen({
   title,
   onChanged,
   onDeleted,
+  onOpenProject,
 }: {
   id: string;
   title?: string;
   onChanged?: () => void;
   /** After a delete, where the page is not on a stack (the wide layout); by default it pops. */
   onDeleted?: () => void;
+  /** Opens its project; by default as a page over this one. */
+  onOpenProject?: (projectId: string) => void;
 }) {
   const t = useTheme();
   const nav = useNav();
   const insets = useSafeAreaInsets();
   const get = useCallback(() => partiesApi.get(id), [id]);
   const {data, error, load} = usePolled(get, 5000);
-  const [sheet, setSheet] = useState<'settings' | 'add' | null>(null);
+  const [sheet, setSheet] = useState<'settings' | 'add' | 'crash' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const changed = () => {
     load();
@@ -71,6 +75,8 @@ export default function PartyRoomScreen({
       <Header
         title={party.title}
         subtitle={roomLine(data)}
+        titleLabel={`Open the project ${party.project_name}`}
+        onTitle={() => (onOpenProject ? onOpenProject(party.project_id) : nav.push(`project-${party.project_id}`, () => <ProjectScreen projectId={party.project_id} />))}
         actions={
           <>
             <IconAction icon={MessagesSquare} label="Forum" onPress={() => nav.push(`forum-${id}`, () => <ForumScreen id={id} onChanged={changed} />)} />
@@ -117,7 +123,9 @@ export default function PartyRoomScreen({
       </ScrollView>
       <Fab icon={MessageCircle} label="Coordinator" onPress={() => openLoopChat(nav, party.coordinator_chat, 'Coordinator')} bottom={16 + insets.bottom} />
       <AddSheet open={sheet === 'add'} onClose={() => setSheet(null)} party={party} onAdded={changed} />
+      <CrashSheet open={sheet === 'crash'} onClose={() => setSheet(null)} party={party} onCrashed={changed} />
       <PartySettingsSheet
+        onCrash={() => setSheet('crash')}
         open={sheet === 'settings'}
         onClose={() => setSheet(null)}
         party={party}
@@ -128,6 +136,37 @@ export default function PartyRoomScreen({
         }}
       />
     </View>
+  );
+}
+
+/** CRASH THE PARTY: what it does, a word on what bothers you if you like, and the button. */
+function CrashSheet({open, onClose, party, onCrashed}: {open: boolean; onClose: () => void; party: Party; onCrashed: () => void}) {
+  const t = useTheme();
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const crash = async () => {
+    setBusy(true);
+    try {
+      await partiesApi.crash(party.id, text.trim());
+      setText('');
+      onClose();
+      onCrashed();
+    } catch (e) {
+      Alert.alert('Could not crash it', errorText(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <Sheet open={open} onClose={onClose} title="Crash the party?">
+      <View style={{paddingHorizontal: 16, paddingBottom: 8}}>
+        <Text style={{color: t.text, fontSize: 15, lineHeight: 21, marginBottom: 12}}>
+          Everybody stops right where they are. Three critics who had no part in it go over the work and leave notes. Then the agents start again with a clean head and those notes. Files, branches and the forum stay.
+        </Text>
+        <Field accessibilityLabel="What bothers you" value={text} onChangeText={setText} multiline autoCapitalize="sentences" placeholder="What bothers you about it? (optional)" />
+        <View style={{height: 12}} />
+        <Button danger label="Crash it" onPress={crash} busy={busy} />
+      </View>
+    </Sheet>
   );
 }
 
