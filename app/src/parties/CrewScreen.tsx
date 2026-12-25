@@ -102,7 +102,7 @@ export default function CrewScreen({id, onChanged}: {id: string; onChanged?: () 
             {[one.status, a ? roleLabel(a.role) : null, one.level ? `level ${one.level}` : null].filter(Boolean).join(' · ')}
           </Text>
           <ScrollView style={{maxHeight: 130, marginTop: 6}}>
-            {!!a && <Text style={{color: INK, fontSize: 15, lineHeight: 21}}>{a.title || 'No task yet. The coordinator gives it one, or you do by tagging it in the forum.'}</Text>}
+            {!!a && <Text style={{color: INK, fontSize: 15, lineHeight: 21}}>{a.title || 'No task yet. The coordinator gives it one, or you do by tagging it in a post.'}</Text>}
             {!!about && <Text style={{color: flagged ? '#f0a35e' : SOFT, fontSize: 13, lineHeight: 18, marginTop: 4}}>{about}</Text>}
             {!!modelNote && <Text style={{color: SOFT, fontSize: 13, lineHeight: 18, marginTop: 4}}>{modelNote}</Text>}
           </ScrollView>

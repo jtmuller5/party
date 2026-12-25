@@ -177,7 +177,7 @@ export default function WideShell() {
     ) : dest === 'parties' || dest === 'competitions' || dest === 'chats' ? (
       <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24}}>
         <Text style={{color: t.muted, textAlign: 'center'}}>
-          {dest === 'parties' ? 'Pick a party to see its forum.' : dest === 'competitions' ? 'Pick a competition to see its leaderboard.' : notes ? 'Pick a notification to open its run.' : 'Pick a chat to open it here.'}
+          {dest === 'parties' ? 'Pick a party to see its feed.' : dest === 'competitions' ? 'Pick a competition to see its leaderboard.' : notes ? 'Pick a notification to open its run.' : 'Pick a chat to open it here.'}
         </Text>
       </View>
     ) : (

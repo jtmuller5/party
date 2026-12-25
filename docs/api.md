@@ -216,7 +216,7 @@ engineers share the folder and work one at a time.
 | `GET /parties/defaults` | `{models, max_agents, crew, pools}`: as they were last set, to start a form with. `POST /parties` uses them for what it is not given, except the crew |
 | `POST /parties` | `{goal, project_id, title?, models?, max_agents?, crew?, pools?}`. An empty `project_id` makes a new project. `crew` lists agents of your own (below) |
 | `POST /parties/{id}/crew` | `{agent}`: one of your own agents joins. 409 when it is in already |
-| `GET /parties/{id}` | `{party, agents, threads, updates, questions}` |
+| `GET /parties/{id}` | `{party, agents, threads, updates, questions}`. A thread's `overview` says in plain words where it stands, for the app's feed: written by the small model (`new_app_namer`) while somebody has the party open, and `""` until then |
 | `PATCH /parties/{id}` | `{title?, models?, max_agents?, notify?, ask?, pools?}` |
 | `POST /parties/{id}/crash` | `{text?}`: stops everybody at once, has three critics go over the work, then starts again with their notes. 409 before anybody had a task |
 | `POST /parties/{id}/extend` | `{text}`: one more question or theme. It is added to the goal, and a party that had ended goes on with it |

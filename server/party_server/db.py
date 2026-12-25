@@ -292,6 +292,8 @@ def init(path: str) -> None:
         conn.executescript(party_store.SCHEMA)
         from .parties import memory as party_memory
         conn.executescript(party_memory.SCHEMA)
+        from .parties import overviews as party_overviews
+        conn.executescript(party_overviews.SCHEMA)
         party_store.migrate(conn)
         # 2026-12-02: questions moved to request files in each project
         # (requests_files.py). Ask cards still open then are dismissed, once.

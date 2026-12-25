@@ -1,11 +1,12 @@
 import React, {useState} from 'react';
-import {Alert, View} from 'react-native';
+import {Alert, Pressable, Text, View} from 'react-native';
 
 import {errorText} from '../api/client';
 import {AskMode, MAX_AGENTS, partiesApi, Party} from '../api/parties';
 import {Sheet} from '../components/Sheet';
 import {toast} from '../components/Toast';
 import {Button, Chips, Heading, Note} from '../loops/loop/form';
+import {useTheme} from '../theme';
 import {ModelFields, withModels} from './pieces';
 
 /** A PARTY'S SETTINGS: models and size apply as they are changed; delete is last and asks. */
@@ -16,6 +17,7 @@ export function PartySettingsSheet({
   onChanged,
   onDeleted,
   onCrash,
+  onAdd,
 }: {
   open: boolean;
   onClose: () => void;
@@ -24,6 +26,8 @@ export function PartySettingsSheet({
   onDeleted: () => void;
   /** Opens the sheet that crashes it. */
   onCrash: () => void;
+  /** Opens the sheet that adds to the goal. */
+  onAdd: () => void;
 }) {
   const [busy, setBusy] = useState('');
   // Shown at once; the next read of the party brings the server's own.
@@ -42,7 +46,7 @@ export function PartySettingsSheet({
   };
   const running = party.status === 'running';
   const remove = () =>
-    Alert.alert('Delete this party?', 'Its forum and transcripts go. The project and any work already merged stay.', [
+    Alert.alert('Delete this party?', 'Its posts and transcripts go. The project and any work already merged stay.', [
       {text: 'Cancel', style: 'cancel'},
       {
         text: 'Delete',
@@ -64,6 +68,11 @@ export function PartySettingsSheet({
   return (
     <Sheet open={open} onClose={onClose} title="Party settings">
       <View style={{paddingHorizontal: 16, paddingBottom: 8}}>
+        <Heading text="What you asked for" first />
+        <Goal text={party.goal} />
+        <View style={{height: 10}} />
+        <Button kind="outline" label="Add a question or theme" onPress={onAdd} />
+        <Heading text="The party" />
         <Button
           kind="outline"
           label={running ? 'Stop the party' : 'Resume the party'}
@@ -126,5 +135,24 @@ export function PartySettingsSheet({
         <Button kind="text" danger label="Delete the party" busy={busy === 'delete'} onPress={remove} />
       </View>
     </Sheet>
+  );
+}
+
+/** What you asked for, cut where it is long until you want all of it. */
+function Goal({text}: {text: string}) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  const long = text.length > 160 || text.split('\n').length > 4;
+  return (
+    <View>
+      <Text numberOfLines={open || !long ? undefined : 4} style={{color: t.text, fontSize: 15, lineHeight: 21}}>
+        {text}
+      </Text>
+      {long && (
+        <Pressable accessibilityRole="button" accessibilityLabel={open ? 'Show less of the goal' : 'Read the whole goal'} hitSlop={8} onPress={() => setOpen(o => !o)} style={{paddingTop: 6}}>
+          <Text style={{color: t.accent, fontWeight: '600'}}>{open ? 'Show less' : 'Read all'}</Text>
+        </Pressable>
+      )}
+    </View>
   );
 }

@@ -84,7 +84,7 @@ export function Parties({data, onOpen, bottom = 0}: {data: PartiesData; onOpen?:
           }>
           {!sorted.length && (
             <Text style={{color: t.muted, textAlign: 'center', padding: 24}}>
-              Give a goal to a coordinator. It starts engineers, researchers and verifiers, and they work it out in a forum you can read and join.
+              Give a goal to a coordinator. It starts engineers, researchers and verifiers, and they work it out in a feed you can read and join.
             </Text>
           )}
           {sorted.map(p => {

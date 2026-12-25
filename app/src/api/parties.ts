@@ -1,6 +1,7 @@
 /**
  * PARTIES (docs/api.md, "Parties"): a goal given to a coordinator, who starts engineers,
- * researchers and verifiers, each with a checker, all talking in one forum. A forum thread
+ * researchers and verifiers, each with a checker, all talking in one forum: the
+ * app shows its threads as a feed of posts. A thread
  * has comments one layer deep.
  */
 import type {Look} from '../parties/look';
@@ -139,6 +140,8 @@ export type PartyThread = {
   agent_status?: PartyAgent['status'] | null;
   check_state?: CheckState;
   last?: {author: string; role: AuthorRole; kind: string; text: string} | null;
+  /** Where it stands in plain words, written by the server; empty until it is. */
+  overview?: string;
 };
 
 export type PartyComment = {
@@ -221,6 +224,46 @@ export function tasksOf(d: PartyDetail): {now: Task[]; next: Task[]; done: Task[
   const next = is('queued').reverse();
   const done = all.filter(x => !now.includes(x) && !next.includes(x));
   return {now, next, done: done.sort((a, b) => (b.agent?.updated_at ?? b.thread.updated_at) - (a.agent?.updated_at ?? a.thread.updated_at))};
+}
+
+export const atWork = (a: Pick<PartyAgent, 'status'>) => a.status === 'starting' || a.status === 'working' || a.status === 'checking';
+
+export type FeedPost = Task & {/** The chat of the agent that has it: its whole session. */ session?: string};
+
+/** The threads as a feed: what is being worked on, then the newest activity. A question for
+ * you is left out while it is asked above the feed. */
+export function feedOf(d: PartyDetail): FeedPost[] {
+  const asked = new Set((d.questions ?? []).map(q => q.id));
+  const on = (x: Task) => (x.agent && atWork(x.agent) ? 0 : 1);
+  return d.threads
+    .filter(th => !asked.has(th.id))
+    .map(thread => {
+      const has = d.agents.find(a => a.thread_id === thread.id);
+      // An agent of yours that has moved on to its next task did this one in the same session.
+      const did = has || thread.kind !== 'task' ? has : d.agents.find(a => a.name === thread.last?.author);
+      return {thread, agent: has, session: did?.chat_id || undefined};
+    })
+    .sort((a, b) => on(a) - on(b) || b.thread.updated_at - a.thread.updated_at);
+}
+
+const plain = (text: string) =>
+  text
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/(^|\s)(#{1,6}|[-*>])\s+/g, '$1')
+    .replace(/[*`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** How a thread goes: the server's words for it. Without them, what its agent is at now, else what was said last, else
+ * what it is for. */
+export function overview(th: PartyThread, a?: PartyAgent): string {
+  if (th.overview) return th.overview;
+  if (a?.status === 'working' && a.check_state === 'flag') return plain(`Fixing what its checker found: ${a.check_note || a.doing || th.body}`);
+  if (a?.status === 'working' && a.doing) return plain(a.doing);
+  if (a?.status === 'queued') return plain(`Up next: ${th.body}`);
+  // A checker's word is on the post as a tag; the work itself is what to read.
+  if (th.last && th.last.role !== 'checker') return plain(th.last.text);
+  return plain(th.body);
 }
 
 /** The room's subtitle: its state, how far it is, and its project. */

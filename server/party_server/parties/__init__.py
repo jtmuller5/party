@@ -12,6 +12,7 @@ threads with one layer of comments, which you read and write in the app.
   groups.py     named sets of those agents, to pick together
   questions.py  what they want from the user, in one list, and the reminders
   memory.py     what the coordinator learnt about working with them, party to party
+  overviews.py  what each thread says in the app's feed, in plain words
   prompts.py    what each agent is told
   workspace.py  an engineer's git worktree
   routes.py     the API the app uses

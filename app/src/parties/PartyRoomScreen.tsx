@@ -1,8 +1,8 @@
 import React, {useCallback, useState} from 'react';
 import {Alert, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
-import {Check, ChevronDown, ChevronRight, ChevronUp, Clock, LucideIcon, MessageCircle, MessagesSquare, Settings2, TriangleAlert, Users, X} from 'lucide-react-native';
+import {Check, ChevronDown, ChevronUp, Settings2, SquarePen, Users} from 'lucide-react-native';
 
-import {agentStatus, partiesApi, Party, PartyAgent, PartyDetail, PartyQuestion, PartyThread, PartyUpdate, roomLine, tasksOf} from '../api/parties';
+import {feedOf, partiesApi, Party, PartyDetail, PartyQuestion, PartyThread, PartyUpdate, roomLine} from '../api/parties';
 import {errorText} from '../api/client';
 import {Sheet} from '../components/Sheet';
 import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
@@ -11,21 +11,21 @@ import {openLoopChat} from '../loops/openChat';
 import {useNav} from '../nav';
 import ProjectScreen from '../screens/ProjectScreen';
 import {useSafeAreaInsets} from '../safeArea';
-import {Theme, useTheme} from '../theme';
+import {useTheme} from '../theme';
 import {ago} from '../units/stats';
+import {AgentRow} from './AgentRow';
 import CrewScreen from './CrewScreen';
-import ForumScreen from './ForumScreen';
+import {NewPostSheet} from './NewPostSheet';
 import {PartySettingsSheet} from './PartySettingsSheet';
-import {Fab, lookOf, RoleFace, usePolled} from './pieces';
+import {Fab, RoleFace, usePolled} from './pieces';
+import {Post} from './Post';
 import {QuestionCard} from './Questions';
 import ThreadScreen from './ThreadScreen';
 
-const DONE_SHOWN = 4;
-
 /**
- * A PARTY'S PAGE, for a glance: what needs you, where it stands in the coordinator's words,
- * who is working on what, and what is done. What the agents say to each other is in the
- * forum, and the coordinator is one tap away.
+ * A PARTY'S PAGE, as a feed: the faces of who is in it, those at work first and glowing;
+ * what needs you; the coordinator's last update; then a post for every thread. A post opens
+ * the session of the agent that has it, and the bubble under it what was said there.
  */
 export default function PartyRoomScreen({
   id,
@@ -47,7 +47,7 @@ export default function PartyRoomScreen({
   const insets = useSafeAreaInsets();
   const get = useCallback(() => partiesApi.get(id), [id]);
   const {data, error, load} = usePolled(get, 5000);
-  const [sheet, setSheet] = useState<'settings' | 'add' | 'crash' | null>(null);
+  const [sheet, setSheet] = useState<'settings' | 'add' | 'crash' | 'post' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const changed = () => {
     load();
@@ -69,7 +69,8 @@ export default function PartyRoomScreen({
     const th = threads.find(x => x.id === q.id);
     if (th) openThread(th);
   };
-  const {now, next, done} = tasksOf(data);
+  const feed = feedOf(data);
+  const openCrew = () => nav.push(`crew-${id}`, () => <CrewScreen id={id} onChanged={changed} />);
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
@@ -79,14 +80,13 @@ export default function PartyRoomScreen({
         onTitle={() => (onOpenProject ? onOpenProject(party.project_id) : nav.push(`project-${party.project_id}`, () => <ProjectScreen projectId={party.project_id} />))}
         actions={
           <>
-            <IconAction icon={MessagesSquare} label="Forum" onPress={() => nav.push(`forum-${id}`, () => <ForumScreen id={id} onChanged={changed} />)} />
-            <IconAction icon={Users} label="Agents" onPress={() => nav.push(`crew-${id}`, () => <CrewScreen id={id} onChanged={changed} />)} />
+            <IconAction icon={Users} label="Agents" onPress={openCrew} />
             <IconAction icon={Settings2} label="Party settings" onPress={() => setSheet('settings')} />
           </>
         }
       />
       <ScrollView
-        contentContainerStyle={{paddingHorizontal: 16, paddingTop: 14, paddingBottom: 96 + insets.bottom}}
+        contentContainerStyle={{paddingBottom: 96 + insets.bottom}}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -97,35 +97,30 @@ export default function PartyRoomScreen({
             }}
           />
         }>
-        {!!error && <Text style={{color: t.error, paddingBottom: 8}}>{error}</Text>}
-        {party.status === 'stalled' && (
-          <Text style={{color: t.warn, backgroundColor: t.warnSoft, borderRadius: 12, padding: 12, marginBottom: 12, fontSize: 14}}>
-            {`${party.note || 'It stopped making progress.'} Write to the coordinator to get it going again.`}
-          </Text>
-        )}
-        {questions.map(q => (
-          <QuestionCard key={q.id} question={q} onOpen={() => openQuestion(q)} onAnswered={changed} />
-        ))}
-        <Standing data={data} />
-        <View style={{marginTop: 12}}>
-          <Button kind="outline" label="Add a question or theme" onPress={() => setSheet('add')} />
+        <AgentRow party={party} agents={agents} onOpen={f => (f.chat ? openLoopChat(nav, f.chat, f.name) : openCrew())} />
+        <View style={{paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line}}>
+          {!!error && <Text style={{color: t.error, paddingBottom: 8}}>{error}</Text>}
+          {party.status === 'stalled' && (
+            <Text style={{color: t.warn, backgroundColor: t.warnSoft, borderRadius: 12, padding: 12, marginBottom: 12, fontSize: 14}}>
+              {`${party.note || 'It stopped making progress.'} Write to the coordinator to get it going again.`}
+            </Text>
+          )}
+          {questions.map(q => (
+            <QuestionCard key={q.id} question={q} onOpen={() => openQuestion(q)} onAnswered={changed} />
+          ))}
+          <Standing data={data} />
         </View>
-        {now.length > 0 && <Title text="Working now" />}
-        {now.map(({thread, agent}) => (
-          <Working key={thread.id} thread={thread} agent={agent} onPress={() => openThread(thread)} />
+        {feed.map(({thread, agent, session}) => (
+          <Post key={thread.id} thread={thread} agent={agent} onOpen={() => (session ? openLoopChat(nav, session, thread.title) : openThread(thread))} onComments={() => openThread(thread)} />
         ))}
-        {next.length > 0 && <Title text="Up next" />}
-        {next.map(({thread, agent}) => (
-          <TaskLine key={thread.id} icon={Clock} color={t.muted} text={thread.title} note={agent?.name} onPress={() => openThread(thread)} />
-        ))}
-        {done.length > 0 && <Done tasks={done} onOpen={openThread} />}
-        <Goal party={party} />
       </ScrollView>
-      <Fab icon={MessageCircle} label="Coordinator" onPress={() => openLoopChat(nav, party.coordinator_chat, 'Coordinator')} bottom={16 + insets.bottom} />
+      <Fab icon={SquarePen} label="New post" onPress={() => setSheet('post')} bottom={16 + insets.bottom} />
+      <NewPostSheet open={sheet === 'post'} onClose={() => setSheet(null)} partyId={id} agents={agents} onPosted={changed} />
       <AddSheet open={sheet === 'add'} onClose={() => setSheet(null)} party={party} onAdded={changed} />
       <CrashSheet open={sheet === 'crash'} onClose={() => setSheet(null)} party={party} onCrashed={changed} />
       <PartySettingsSheet
         onCrash={() => setSheet('crash')}
+        onAdd={() => setSheet('add')}
         open={sheet === 'settings'}
         onClose={() => setSheet(null)}
         party={party}
@@ -160,7 +155,7 @@ function CrashSheet({open, onClose, party, onCrashed}: {open: boolean; onClose: 
     <Sheet open={open} onClose={onClose} title="Crash the party?">
       <View style={{paddingHorizontal: 16, paddingBottom: 8}}>
         <Text style={{color: t.text, fontSize: 15, lineHeight: 21, marginBottom: 12}}>
-          Everybody stops right where they are. Three critics who had no part in it go over the work and leave notes. Then the agents start again with a clean head and those notes. Files, branches and the forum stay.
+          Everybody stops right where they are. Three critics who had no part in it go over the work and leave notes. Then the agents start again with a clean head and those notes. Files, branches and posts stay.
         </Text>
         <Field accessibilityLabel="What bothers you" value={text} onChangeText={setText} multiline autoCapitalize="sentences" placeholder="What bothers you about it? (optional)" />
         <View style={{height: 12}} />
@@ -197,11 +192,6 @@ function AddSheet({open, onClose, party, onAdded}: {open: boolean; onClose: () =
       </View>
     </Sheet>
   );
-}
-
-function Title({text}: {text: string}) {
-  const t = useTheme();
-  return <Text style={{color: t.muted, fontSize: 14, fontWeight: '700', marginTop: 22, marginBottom: 6}}>{text}</Text>;
 }
 
 /** Where the party stands: the result once there is one, else the coordinator's last update. */
@@ -271,94 +261,5 @@ function Earlier({update: u}: {update: PartyUpdate}) {
         </View>
       )}
     </View>
-  );
-}
-
-/** One agent at work: the task, who has it, and what it last said it was doing. */
-function Working({thread: th, agent: a, onPress}: {thread: PartyThread; agent?: PartyAgent; onPress: () => void}) {
-  const t = useTheme();
-  const status = a?.status ?? 'working';
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Task ${th.title}, ${agentStatus(status)}`}
-      onPress={onPress}
-      style={({pressed}) => ({flexDirection: 'row', paddingVertical: 8, borderRadius: 10, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
-      <RoleFace role={a?.role ?? 'engineer'} look={lookOf(a)} size={38} />
-      <View style={{flex: 1, marginLeft: 12}}>
-        <Text numberOfLines={2} style={{color: t.text, fontSize: 16, fontWeight: '600'}}>
-          {th.title}
-        </Text>
-        <Text numberOfLines={1} style={{color: a?.check_state === 'flag' ? t.warn : t.accent, fontSize: 13, marginTop: 2}}>
-          {[a?.name, a?.check_state === 'flag' && status === 'working' ? 'fixing what its checker found' : agentStatus(status).toLowerCase()].filter(Boolean).join(' · ')}
-        </Text>
-        {!!a?.doing && (
-          <Text numberOfLines={2} style={{color: t.muted, fontSize: 13, lineHeight: 18, marginTop: 2}}>
-            {a.doing}
-          </Text>
-        )}
-      </View>
-    </Pressable>
-  );
-}
-
-function outcome(t: Theme, a?: PartyAgent): {icon: LucideIcon; color: string; note?: string} {
-  if (a?.status === 'failed') return {icon: X, color: t.error, note: 'Failed'};
-  if (a?.status === 'stopped') return {icon: X, color: t.muted, note: 'Stopped'};
-  if (a?.check_state === 'flag') return {icon: TriangleAlert, color: t.warn, note: 'In doubt'};
-  return {icon: Check, color: t.ok};
-}
-
-function Done({tasks, onOpen}: {tasks: {thread: PartyThread; agent?: PartyAgent}[]; onOpen: (th: PartyThread) => void}) {
-  const t = useTheme();
-  const [all, setAll] = useState(false);
-  const shown = all || tasks.length <= DONE_SHOWN + 1 ? tasks : tasks.slice(0, DONE_SHOWN);
-  return (
-    <>
-      <Title text={`Done · ${tasks.length}`} />
-      {shown.map(({thread, agent}) => (
-        <TaskLine key={thread.id} {...outcome(t, agent)} text={thread.title} onPress={() => onOpen(thread)} />
-      ))}
-      {tasks.length > DONE_SHOWN + 1 && (
-        <Pressable accessibilityRole="button" accessibilityLabel={all ? 'Show fewer' : 'Show all done'} hitSlop={6} onPress={() => setAll(o => !o)} style={{paddingVertical: 8, paddingLeft: 30}}>
-          <Text style={{color: t.accent, fontWeight: '600'}}>{all ? 'Show fewer' : `Show all ${tasks.length}`}</Text>
-        </Pressable>
-      )}
-    </>
-  );
-}
-
-function TaskLine({icon: Icon, color, text, note, onPress}: {icon: LucideIcon; color: string; text: string; note?: string; onPress: () => void}) {
-  const t = useTheme();
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={`Task ${text}${note ? `, ${note}` : ''}`} onPress={onPress} style={({pressed}) => ({flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderRadius: 10, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
-      <Icon color={color} size={18} strokeWidth={2.5} />
-      <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 15, marginLeft: 12}}>
-        {text}
-      </Text>
-      {!!note && (
-        <Text numberOfLines={1} style={{flexShrink: 0, maxWidth: '40%', color, fontSize: 13, marginLeft: 8}}>
-          {note}
-        </Text>
-      )}
-    </Pressable>
-  );
-}
-
-/** What you asked for, on one line until you want all of it. */
-function Goal({party: p}: {party: Party}) {
-  const t = useTheme();
-  const [open, setOpen] = useState(false);
-  const Chevron = open ? ChevronDown : ChevronRight;
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel={open ? 'Hide the goal' : 'Show the goal'} accessibilityState={{expanded: open}} onPress={() => setOpen(o => !o)} style={{marginTop: 22}}>
-      <View style={{flexDirection: 'row', alignItems: 'center'}}>
-        <Text style={{flex: 1, color: t.muted, fontSize: 14, fontWeight: '700'}}>What you asked for</Text>
-        <Chevron color={t.muted} size={18} />
-      </View>
-      <Text numberOfLines={open ? undefined : 1} style={{color: t.text, fontSize: 15, lineHeight: 21, marginTop: 6}}>
-        {p.goal}
-      </Text>
-    </Pressable>
   );
 }

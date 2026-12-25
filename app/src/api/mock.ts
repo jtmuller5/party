@@ -95,6 +95,7 @@ function seed(): DB {
   const chats = [
     chat('c_units', 'p_party', 'Port the units screen', 0.1 * H, 'Reading units_view.dart…', true),
     {...chat('c_coord', 'p_party', 'Coordinator · Make the app start faster', 0.1 * H, 'Two agents are at work.'), source: 'party'},
+    {...chat('c_eng1', 'p_party', 'Engineer 1 · Load the icons after the first screen', 0.1 * H, 'Timing ten cold starts with the old build first.'), source: 'party'},
     chat('c_icon', 'p_party', 'Draw a launcher icon', 5 * H, 'Done: a knight on a stone block, five densities.'),
     chat('c_seo', 'p_site', 'Fix the sitemap', 3 * H, 'The sitemap now lists all 48 pages.'),
     chat('c_rate', 'p_api', 'Rate limits on /transfers', 26 * H, 'Added a token bucket per account; tests pass.'),
@@ -109,6 +110,8 @@ function seed(): DB {
   say('c_coord', 'user', 'Engineer 1 finished "Load the icons after the first screen".\nIts checker: FLAGGED. It says the start is twice as fast, but nothing was measured.', 0.12 * H);
   messages[messages.length - 1].kind = 'party';
   say('c_coord', 'assistant', 'Engineer 1 measures it again. I hold the merge until then.', 0.11 * H);
+  say('c_eng1', 'user', 'Load the icons after the first screen.', 0.4 * H);
+  say('c_eng1', 'assistant', 'The icons load after the first frame now. I am timing ten cold starts to be sure.', 0.1 * H);
   say('c_icon', 'user', 'Draw a launcher icon: a pixel knight on a stone block.', 5.2 * H);
   say(
     'c_icon',

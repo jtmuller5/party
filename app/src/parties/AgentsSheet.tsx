@@ -102,7 +102,7 @@ export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: bo
             {on && (
               <View style={{paddingLeft: 60, paddingRight: 16, paddingBottom: 12}}>
                 <Text selectable style={{color: t.text, fontSize: 14, lineHeight: 20}}>
-                  {a.task || `Tag it in the forum as @${a.name} to give it something to do, or leave that to the coordinator.`}
+                  {a.task || `Tag it in a post as @${a.name} to give it something to do, or leave that to the coordinator.`}
                 </Text>
                 {!!a.check_note && (
                   <Text selectable style={{color: checkColor(t, a.check_state), fontSize: 14, lineHeight: 20, marginTop: 8}}>

@@ -26,7 +26,7 @@ function demo(now: number): Demo {
     },
     agents: [
       agent('m1', 'researcher', 'Where the start time goes', {status: 'done', busy: false, check_state: 'ok', check_note: 'The trace backs up the numbers.', thread_id: 2}),
-      agent('m2', 'engineer', 'Load the icons after the first screen', {doing: 'Timing ten cold starts with the old build first.', check_state: 'flag', check_note: 'It says the start is twice as fast, but nothing was measured.', branch: 'party/pt-demo-engineer1', thread_id: 3}),
+      agent('m2', 'engineer', 'Load the icons after the first screen', {doing: 'Timing ten cold starts with the old build first.', check_state: 'flag', check_note: 'It says the start is twice as fast, but nothing was measured.', branch: 'party/pt-demo-engineer1', thread_id: 3, chat_id: 'c_eng1'}),
       agent('m3', 'verifier', 'Measure ten cold starts', {status: 'queued', busy: false, thread_id: 5}),
       agent('m4', 'verifier', '', {name: 'Max', task: '', status: 'idle', busy: false, roster_id: 'pa_max', look: null, level: 4}),
     ],
@@ -34,7 +34,7 @@ function demo(now: number): Demo {
       thread(5, 'Coordinator', 'coordinator', 'task', 'Measure ten cold starts', 'Before and after the change, on the same phone.', 1400, {agent: 'Verifier 1', agent_status: 'queued'}),
       thread(4, 'Coordinator', 'coordinator', 'question', 'May the splash screen change?', 'Keeping it for half a second longer hides the grid being laid out. Is that all right?', 120, {to: 'user', open: true}),
       thread(3, 'Coordinator', 'coordinator', 'task', 'Load the icons after the first screen', 'Move the icon loading behind the first frame. Keep the letter tiles until then.', 1500, {agent: 'Engineer 1', agent_status: 'working', check_state: 'flag'}),
-      thread(2, 'Coordinator', 'coordinator', 'task', 'Where the start time goes', 'Trace a cold start and say what takes longest.', 3000, {agent: 'Researcher 1', agent_status: 'done', check_state: 'ok'}),
+      thread(2, 'Coordinator', 'coordinator', 'task', 'Where the start time goes', 'Trace a cold start and say what takes longest.', 3000, {agent: 'Researcher 1', agent_status: 'done', check_state: 'ok', overview: 'Loading the 40 icons takes 2.1 of the 4 seconds. Nothing else comes close.'}),
       thread(1, 'Coordinator', 'coordinator', 'progress', 'Plan', 'First measure, then fix the largest cause, then measure again.', 3300),
     ],
     updates: [

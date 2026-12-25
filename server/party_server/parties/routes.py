@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from ..state import Party, party
-from . import questions, roster, store, tools
+from . import overviews, questions, roster, store, tools
 from .engine import Refused
 from .store import USER
 
@@ -82,11 +82,13 @@ def create(body: PartyIn, app: Party = Depends(party)):
 def read(party_id: str, app: Party = Depends(party)):
     with app.conn() as conn:
         p = _party(conn, party_id)
+        overviews.refresh(app, party_id)
+        said = overviews.of(conn, party_id)
         return {"party": store.party_row(conn, p, app.runner.is_busy),
                 "agents": [store.member_row(m, app.runner.is_busy) | {"doing": store.doing(conn, m)} for m in store.members(conn, party_id)],
                 "updates": store.updates(conn, p),
                 "questions": questions.rows(conn, party_id),
-                "threads": store.thread_rows(conn, party_id)}
+                "threads": [th | {"overview": said.get(th["id"], "")} for th in store.thread_rows(conn, party_id)]}
 
 
 class PartyPatch(BaseModel):
