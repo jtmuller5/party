@@ -20,6 +20,14 @@ lag", then later "how is Lantern doing?".
 | `start_arena` | The same, with every bot in every game, for points |
 | `check_competitions` | What is going on, or one competition's standings and winner |
 | `stop_competition` | Stops one after its round, or at once |
+| `list_party_agents` | Your own agents and your groups of them |
+| `create_party_agent` | Makes an agent you keep, written from a description |
+| `throw_party` | Starts a party on a goal, in a project or a new one, with the agents and groups you name |
+| `check_parties` | What is going on and what waits for you, or one party's news, agents and result |
+| `answer_party_question` | Passes on your answer to a party's question |
+| `add_to_party` | One more question or theme. A party that had ended starts again |
+| `stop_party` | Stops a party and its agents |
+| `crash_party` | Stops everyone, has critics go over the work, then starts them fresh |
 
 **Routing.** The connector matches the project by name, ignoring case, spaces and
 punctuation. When a name is unknown or could mean several projects it sends nothing and
@@ -58,12 +66,22 @@ New competition screen does, with `auto_start` on.
   starts by itself.
 - *Stopping* one that is still being set up stops its setup chat.
 
+**Parties.** "Throw a party with Jax and the app crew to find out why Lantern starts slowly."
+
+- *Who comes along* are your own agents, by name, by group or "everyone". Name nobody and the
+  coordinator makes its own agents. A name nobody has starts nothing.
+- *Models* can be given for each role, several if the coordinator may choose. What you do not
+  mention (models, how many work at once) is as in your last party.
+- *Which party* goes by its title or its project. Of several in one project it takes the only
+  one going on, and otherwise asks.
+- *Questions* from parties are in `check_status` too, so "what needs me?" finds them.
+
 **Replies.** `send_instruction` and `create_project` return at once. A connector cannot make Claude speak up
 later, so ask for the status when you want it.
 
 ## Security
 
-Whoever holds the connector's token can create projects, start agents and run competitions of up to 12 agents that act on your machine with
+Whoever holds the connector's token can create projects, start agents, run competitions and throw parties of up to 12 agents at once that act on your machine with
 whatever permissions your chats have (`skip_permissions`). So:
 
 - It is a separate process on `127.0.0.1`. Point the public tunnel at it, only at `/mcp`,

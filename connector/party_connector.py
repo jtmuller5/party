@@ -24,7 +24,7 @@ import time
 import tomllib
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 import httpx
 from mcp.server.mcpserver import MCPServer
@@ -61,6 +61,15 @@ same real task and be judged on it. Use start_bracket (1v1 knockout) or start_ar
 user asked for it, once per request: each runs several agents for an hour or more. Settings \
 they did not mention can stay at their defaults. Then say who is competing and at what. \
 Follow and stop these with check_competitions and stop_competition.
+
+Agents can also work together, as a party: a coordinator plans towards one goal and hands \
+tasks to engineers, researchers and verifiers. Use throw_party when the user says party, or \
+wants a team or named agents of theirs on something. One agent and one task is \
+send_instruction. The user keeps agents and groups of agents of their own, with names; \
+pass in `who` those they named, as they said them, and never add others. Follow a party with \
+check_parties, pass on answers to its questions with answer_party_question, and give it \
+more to look into with add_to_party. stop_party and crash_party only when the user asks for \
+exactly that.
 
 An open request is a question an agent left for the user, listed by check_status. When the user wants to put one off ("defer these until next week", "snooze that until next month", "ask me again on Friday"), call defer_requests with the day as they said it, then say which were put off and until what day. Deferring does not answer or dismiss anything. Deferred requests are left out everywhere until their day; do not mention them unless the user asks what is deferred or snoozed, and then pass include_deferred. To bring one back early, use undefer_requests.
 
@@ -484,7 +493,8 @@ async def create_project(request: str, mobile_app: bool, model: str = "") -> dic
 async def check_status(project: str = "", chat_id: str = "", include_deferred: bool = False) -> dict:
     """How work is going. With chat_id: that work's latest reply in full. With project: its
     recent work and open requests (questions waiting for the user). With neither: everything
-    working, recent or waiting, in all projects.
+    working, recent or waiting, in all projects. party_questions are answered with
+    answer_party_question; for how a party is going, use check_parties.
 
     include_deferred: only when the user asks what is deferred or snoozed. Adds
     deferred_requests, each with the day it comes back. Without it they are left out."""
@@ -507,6 +517,7 @@ async def check_status(project: str = "", chat_id: str = "", include_deferred: b
         detail = await party("GET", f"/projects/{p['id']}")
         return {"project": p["name"], "work": [brief(c, names) for c in chats[:5]],
                 "open_requests": [request_brief(r) for r in detail.get("requests", []) if r["status"] == "open"],
+                **await party_questions(p["id"]),
                 **({"deferred_requests": [deferred_brief(r) for r in detail.get("deferred", [])]} if include_deferred else {})}
     chats = await party("GET", "/chats")
     asked = await requests_of([p for p in projects if include_deferred or p.get("requests_open")])
@@ -514,6 +525,7 @@ async def check_status(project: str = "", chat_id: str = "", include_deferred: b
                      if c["busy"] or c["updated_at"] > time.time() - RECENT][:12],
             "projects_needing_you": [p["name"] for p in projects if p["needs_you"]],
             "open_requests": [{"project": p["name"], **request_brief(r)} for p, r, late in asked if not late],
+            **await party_questions(),
             **({"deferred_requests": [{"project": p["name"], **deferred_brief(r)} for p, r, late in asked if late]}
                if include_deferred else {})}
 
@@ -857,6 +869,237 @@ async def stop_competition(name: str, project: str = "", right_now: bool = False
         return {**out, "stopped": "now"}
     await party("POST", f"/projects/{c['project_id']}/competitions/{c['slug']}/stop")
     return {**out, "stopped": "after the round going on now"}
+
+
+# --- Parties: a coordinator and its agents, on one goal ----------------------------------
+
+Role = Literal["engineer", "researcher", "verifier"]
+PARTY_STATES = {"running": "going on", "stalled": "stuck", "done": "finished", "stopped": "stopped by the user"}
+EVERYONE = {"everyone", "everybody", "all", "all of them", "all my agents", "all of my agents"}
+PARTY_UNSURE = "The party may still have been started: look in check_parties before trying again."
+
+
+async def find_crew(said: list[str]) -> list[dict]:
+    """The user's own agents behind names of agents and of groups, each once."""
+    roster, groups = await asyncio.gather(party("GET", "/roster"), party("GET", "/party-groups"))
+    by_id = {a["id"]: a for a in roster}
+    options = [{"name": a["name"], "ids": [a["id"]]} for a in roster] + [
+        {"name": g["name"], "ids": [i for i in g["agents"] if i in by_id]} for g in groups]
+    ids: list[str] = []
+    for one in said:
+        found = [{"ids": list(by_id)}] if words(one) in EVERYONE else fitting(options, one, lambda o: [o["name"]])
+        if len(found) != 1 or not found[0]["ids"]:
+            names = ", ".join(o["name"] for o in (found or options)) or "none yet"
+            raise ToolError((f"“{one}” could be: {names}." if len(found) > 1 else f"“{one}” has nobody in it." if found else
+                             f"No agent or group called “{one}”. The user has: {names}.")
+                            + " Nothing was started. If one is plainly what they said, misheard, use it; otherwise ask.")
+        ids += found[0]["ids"]
+    return [by_id[i] for i in dict.fromkeys(ids)]
+
+
+async def find_party(said: str) -> dict:
+    """The party a title, a project or an id names. Of several, the only one going on."""
+    if not said.strip():
+        raise ToolError("Which party? Nothing was changed. Call check_parties, or ask the user.")
+    rows = await party("GET", "/parties")
+    found = [r for r in rows if r["id"] == said] or parties_called(rows, said)
+    going = [r for r in found if r["status"] in ("running", "stalled")]
+    if len(found) == 1 or len(going) == 1:
+        return (going or found)[0]
+    names = ", ".join(f"{r['title']} in {r['project_name']} ({PARTY_STATES.get(r['status'], r['status'])}, {r['id']})"
+                      for r in (going or found or rows)[:8])
+    raise ToolError(f"“{said}” is not clearly one party. Nothing was changed. " + (f"There is: {names}." if names else "There are none."))
+
+
+def parties_called(rows: list[dict], said: str) -> list[dict]:
+    def called(x: str) -> list[dict]:
+        return fitting(rows, x, lambda r: [r["title"], r["project_name"]])
+    return called(said) or called(re.sub(r"\bparty\b", "", words(said)))
+
+
+def question_brief(q: dict) -> dict:
+    return {"question_id": q["id"], "party": q["party_title"], "project": q["project_name"], "from": q["author"],
+            "question": q["title"], "details": q["body"][:1000], **({"options": q["options"]} if q["options"] else {}),
+            "asked": ago(q["created_at"])}
+
+
+async def party_questions(project_id: str = "") -> dict:
+    asked = [q for q in await party("GET", "/party-questions") if project_id in ("", q["project_id"])]
+    return {"party_questions": [question_brief(q) for q in asked]} if asked else {}
+
+
+def party_brief(p: dict) -> dict:
+    return {"party": p["title"], "party_id": p["id"], "project": p["project_name"],
+            "state": "critics are going over the work" if p.get("crashing") else PARTY_STATES.get(p["status"], p["status"]),
+            "updated": ago(p["updated_at"]), "agents_working": p["agents_working"],
+            **({"latest": p["headline"]} if p["headline"] else {}), **({"why_stuck": p["note"]} if p["status"] == "stalled" and p["note"] else {}),
+            **({"questions_for_user": p["questions"]} if p["questions"] else {})}
+
+
+@server.tool(title="List party agents", annotations=READ)
+async def list_party_agents() -> dict:
+    """The user's own agents, who can come along to a party, and their groups of them."""
+    roster, groups = await asyncio.gather(party("GET", "/roster"), party("GET", "/party-groups"))
+    names = {a["id"]: a["name"] for a in roster}
+    return {"agents": [{"name": a["name"], "role": a["role"], "level": a["level"], "good_at": a["prompt"][:300],
+                        **({"working_now": True} if a["working"] else {})} for a in roster],
+            "groups": [{"name": g["name"], "agents": [names[i] for i in g["agents"] if i in names]} for g in groups]}
+
+
+@server.tool(title="Create a party agent", annotations=CREATE)
+async def create_party_agent(description: str, name: str = "", role: Optional[Role] = None, model: str = "") -> dict:
+    """Make a new agent the user keeps and can bring to parties. Its instructions are written
+    from the description. Only when the user asks for one. Takes up to a minute.
+
+    description: what it should be like and good at, in the user's words. Not one task.
+    name: only if they gave one. Else it gets one: tell them which.
+    role: only if they said it. An engineer changes code, a researcher finds things out, a
+      verifier tests others' work.
+    model: only if the user named one, as they said it (see list_models)."""
+    text = description.strip()
+    if not text:
+        raise ToolError("Nothing was made. Ask the user what the agent should be like.")
+    if len(text) > TEXT_MAX:
+        raise ToolError(f"Nothing was made. The description is over {TEXT_MAX} characters.")
+    on = await find_model(model) if model.strip() else None
+    asked = "".join(f"\n{k}: {v}" for k, v in (("Name", name.strip()), ("Role", role)) if v)
+    draft = await party("POST", "/roster/draft", json={"text": text + asked}, timeout=90, unsure="Nothing was made.")
+    made = await party("POST", "/roster", unsure="It may still have been made: look in list_party_agents.", json={
+        "name": name.strip() or draft["name"], "role": role or draft["role"], "prompt": draft["prompt"],
+        **({"model": on["id"]} if on else {})})
+    log.info("made agent %s", made["id"])
+    return {"created": made["name"], "role": made["role"], "instructions": made["prompt"], **_model(on)}
+
+
+@server.tool(title="Throw a party", annotations=CREATE)
+async def throw_party(goal: str, project: str = "", new_project: bool = False, who: list[str] = [], title: str = "",
+                      coordinator_model: str = "", engineer_models: list[str] = [], researcher_models: list[str] = [],
+                      verifier_models: list[str] = [], agents_at_once: Annotated[int, Field(ge=0, le=12)] = 0) -> dict:
+    """Start a party: a coordinator that works towards a goal with several agents, for hours if
+    it takes that. Only when the user asked for it, once per request.
+
+    goal: what it should achieve or find out, in the user's words and complete without this
+      conversation. It can be open ended.
+    project: the project's name as the user said it. Needed unless new_project is true.
+    new_project: true makes a new project for it, when the goal is something new.
+    who: the user's own agents and groups that come along, as they said them, such as
+      ["Jax", "my app crew"]. Leave out if they named none; the coordinator then makes its own.
+    title: a short name you give it, such as "Slow start".
+    coordinator_model, engineer_models, researcher_models, verifier_models: only if the user
+      named models, as they said them. With several for a role, the coordinator chooses among
+      them. Left out, they are the last party's.
+    agents_at_once: how many work at the same time, if they gave a number."""
+    text = goal.strip()
+    if not text:
+        raise ToolError("Nothing was started. Ask the user what the party should achieve.")
+    if len(text) > TEXT_MAX:
+        raise ToolError(f"Nothing was started. The goal is over {TEXT_MAX} characters.")
+    if bool(project.strip()) == new_project:
+        raise ToolError("Nothing was started. Give the project it is for, or new_project true, not both. "
+                        "If the user did not say, ask them.")
+    p = None if new_project else await find_project(project)
+    crew = await find_crew(who) if who else []
+    lead = await find_model(coordinator_model) if coordinator_model.strip() else None
+    allowed = {role: [await find_model(m) for m in said] for role, said in (
+        ("engineer", engineer_models), ("researcher", researcher_models), ("verifier", verifier_models)) if said}
+    made = await party("POST", "/parties", timeout=60, unsure=PARTY_UNSURE, json={
+        "goal": text, "project_id": p["id"] if p else "", "title": title.strip(), "crew": [a["id"] for a in crew],
+        **({"models": {"coordinator": lead["id"]}} if lead else {}),
+        **({"pools": {role: [m["id"] for m in ms] for role, ms in allowed.items()}} if allowed else {}),
+        **({"max_agents": agents_at_once} if agents_at_once else {})})
+    log.info("party in %s: %s", made["project_name"], made["id"])
+    return {"party": made["title"], "party_id": made["id"], "project": made["project_name"],
+            "came_along": [f"{a['name']} ({a['role']})" for a in crew], "agents_at_once": made["max_agents"],
+            **({"models": {**({"coordinator": lead["name"]} if lead else {}),
+                           **{role: [m["name"] for m in ms] for role, ms in allowed.items()}}} if lead or allowed else {}),
+            "next": "The coordinator is planning now. It asks the user in the Party app, and here, when it needs them."}
+
+
+@server.tool(title="Check parties", annotations=READ)
+async def check_parties(name: str = "") -> dict:
+    """How parties are going and what they ask the user. With a name: that one's latest news,
+    who is doing what, and its result when finished. Without: those going on, then the latest.
+
+    name: its title or its project, as the user said it, or its party_id."""
+    if not name.strip():
+        rows = await party("GET", "/parties")
+        return {"parties": [party_brief(r) for r in rows[:8]], **await party_questions()}
+    got = await party("GET", f"/parties/{(await find_party(name))['id']}")
+    p = got["party"]
+    return {**party_brief(p), "goal": p["goal"][:1000], **({"result": p["summary"][:REPLY_MAX]} if p["summary"] else {}),
+            "news": [{"when": ago(u["created_at"]), "text": u["body"][:600]} for u in got["updates"][:3]],
+            "agents": [{"name": a["name"], "role": a["role"], "state": a["status"], "task": a["title"],
+                        **({"doing_now": a["doing"][:200]} if a["busy"] and a["doing"] else {})} for a in got["agents"]][:20],
+            "questions": [question_brief(q) for q in got["questions"]]}
+
+
+@server.tool(title="Answer a party's question", annotations=WRITE)
+async def answer_party_question(answer: str, question_id: int = 0, party_name: str = "") -> dict:
+    """Pass on the user's own answer to a question from a party. Never answer for them.
+
+    answer: one of the question's options, or their own words.
+    question_id: from check_parties or check_status. Can be left out when only one question is open.
+    party_name: only the questions of this party."""
+    text = answer.strip()
+    if not text or len(text) > TEXT_MAX:
+        raise ToolError(f"Nothing was sent. The answer is empty or over {TEXT_MAX} characters.")
+    asked = await party("GET", "/party-questions")
+    if party_name.strip():
+        party_id = (await find_party(party_name))["id"]
+        asked = [q for q in asked if q["party_id"] == party_id]
+    found = [q for q in asked if q["id"] == question_id] if question_id else asked
+    if len(found) != 1:
+        waiting = "; ".join(f"{q['title']} ({q['party_title']}, question_id {q['id']})" for q in asked) or "none"
+        raise ToolError(f"Nothing was sent. {'Which question?' if found else 'That question is not open.'} Open ones: {waiting}.")
+    q = found[0]
+    text = next((o for o in q["options"] if words(o) and words(o) == words(text)), text)
+    await party("POST", f"/parties/{q['party_id']}/threads/{q['id']}/comments", json={"body": text},
+                unsure="It may still have been sent: see if check_parties still lists the question.")
+    return {"answered": q["title"], "with": text, "party": q["party_title"], "to": q["author"]}
+
+
+@server.tool(title="Add to a party", annotations=CREATE)
+async def add_to_party(party_name: str, question_or_theme: str) -> dict:
+    """Give a party one more question or theme. It joins the goal for good, and a party that
+    had finished or been stopped starts again. Only when the user asks for it.
+
+    party_name: its title or its project, as the user said it, or its party_id.
+    question_or_theme: in the user's words, complete without this conversation."""
+    text = question_or_theme.strip()
+    if not text or len(text) > TEXT_MAX:
+        raise ToolError(f"Nothing was added. The text is empty or over {TEXT_MAX} characters.")
+    p = await find_party(party_name)
+    await party("POST", f"/parties/{p['id']}/extend", json={"text": text}, unsure="It may still have been added: check it with check_parties.")
+    return {"added_to": p["title"], "project": p["project_name"], **({"started_again": True} if p["status"] != "running" else {})}
+
+
+@server.tool(title="Stop a party", annotations=WRITE)
+async def stop_party(party_name: str) -> dict:
+    """Stop a party and all its agents. The work stays. Only when the user asks for it. To
+    start it again, use add_to_party or the Party app.
+
+    party_name: its title or its project, as the user said it, or its party_id."""
+    p = await find_party(party_name)
+    if p["status"] not in ("running", "stalled"):
+        raise ToolError(f"{p['title']} is not going on: it is {PARTY_STATES.get(p['status'], p['status'])}.")
+    now = await party("POST", f"/parties/{p['id']}/stop", unsure="It may still be stopping: check it with check_parties.")
+    return {"party": p["title"], "project": p["project_name"], "stopped": now["status"] == "stopped"}
+
+
+@server.tool(title="Crash a party", annotations=WRITE)
+async def crash_party(party_name: str, what_bothers_them: str = "") -> dict:
+    """Crash a party: all its agents stop cold in the middle of what they do, critics go over
+    the work and leave notes, then the agents start fresh with those. Only when the user asks
+    to crash it. To just stop one, use stop_party.
+
+    party_name: its title or its project, as the user said it, or its party_id.
+    what_bothers_them: what the user finds wrong with the work, if they said."""
+    if len(what_bothers_them) > 4000:
+        raise ToolError("Nothing was changed. what_bothers_them is over 4000 characters.")
+    p = await find_party(party_name)
+    await party("POST", f"/parties/{p['id']}/crash", json={"text": what_bothers_them.strip()},
+                unsure="It may still have been crashed: check it with check_parties.")
+    return {"crashed": p["title"], "project": p["project_name"], "next": "Critics are going over the work now. The agents start again after that."}
 
 
 def _id(chat_id: str) -> str:

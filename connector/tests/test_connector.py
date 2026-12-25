@@ -24,7 +24,7 @@ def chat(**kw):
 @pytest.fixture
 def calls(monkeypatch):
     """Party, faked: every request is kept, and `answers` maps "METHOD /path" to a reply."""
-    seen, answers = [], {"GET /projects": PROJECTS, "POST /chats": chat(busy=True)}
+    seen, answers = [], {"GET /projects": PROJECTS, "POST /chats": chat(busy=True), "GET /party-questions": []}
 
     def handle(req):
         seen.append((req.method, req.url.path, json.loads(req.content) if req.content else None))
@@ -447,6 +447,109 @@ def test_an_unclear_stop_stops_nothing(calls, name):
     with pytest.raises(ToolError, match="Nothing was stopped"):
         run(pc.stop_competition(name))
     assert not [c for c in calls.seen if c[0] == "POST"]
+
+
+def a_party(id, title, status="running", project="Lantern", **kw):
+    return {"id": id, "title": title, "status": status, "project_name": project, "project_id": "p_2", "note": "", "summary": "",
+            "headline": "", "goal": "g", "updated_at": time.time(), "agents_working": 1, "questions": 0, "max_agents": 6, **kw}
+
+
+ASKED = {"id": 41, "party_id": "pt_1", "party_title": "Slow start", "project_id": "p_2", "project_name": "Lantern", "author": "Jax",
+         "title": "Which phone?", "body": "Old or new?", "options": ["The old one", "The new one"], "created_at": time.time()}
+
+
+@pytest.fixture
+def parties(models):
+    models.answers |= {
+        "GET /roster": [{"id": f"pa_{n}", "name": n, "role": r, "level": 2, "prompt": "You build.", "working": False}
+                        for n, r in (("Jax", "engineer"), ("Ranier", "researcher"), ("Sage", "verifier"))],
+        "GET /party-groups": [{"id": "pg_1", "name": "App crew", "agents": ["pa_Jax", "pa_Sage"]},
+                              {"id": "pg_2", "name": "Ghosts", "agents": []}],
+        "GET /parties": [a_party("pt_1", "Slow start"), a_party("pt_2", "Old look", "done"),
+                         a_party("pt_3", "Songs", "done", "Orbit"), a_party("pt_4", "Lights", project="PetPal"),
+                         a_party("pt_5", "Sounds", project="PetPal")],
+        "GET /party-questions": [ASKED], "POST /parties": a_party("pt_9", "New one")}
+    for path in ("parties/pt_1/stop", "parties/pt_1/crash", "parties/pt_3/extend", "parties/pt_1/threads/41/comments"):
+        models.answers[f"POST /{path}"] = a_party("pt_1", "Slow start", "stopped")
+    models.posts = lambda: [(path, body) for method, path, body in models.seen if method == "POST"]
+    return models
+
+
+def test_throw_a_party(parties):
+    out = run(pc.throw_party("Why is it slow?", project="lantern", who=["my app crew", "ranier", "Jax"], coordinator_model="opus",
+                             engineer_models=["sonnet", "GPT Sol"], agents_at_once=3))
+    assert parties.posts() == [("/parties", {
+        "goal": "Why is it slow?", "project_id": "p_2", "title": "", "crew": ["pa_Jax", "pa_Sage", "pa_Ranier"],
+        "models": {"coordinator": "claude:opus"}, "pools": {"engineer": ["claude:sonnet", "codex:sol"]}, "max_agents": 3})]
+    assert out["came_along"] == ["Jax (engineer)", "Sage (verifier)", "Ranier (researcher)"]
+
+
+def test_a_party_with_nothing_said_keeps_the_defaults(parties):
+    run(pc.throw_party("A song game", new_project=True))
+    assert parties.posts() == [("/parties", {"goal": "A song game", "project_id": "", "title": "", "crew": []})]
+    run(pc.throw_party("A song game", new_project=True, who=["everyone"]))
+    assert len(parties.posts()[-1][1]["crew"]) == 3
+
+
+@pytest.mark.parametrize("kw,error", [
+    ({}, "Give the project"), ({"project": "lantern", "new_project": True}, "not both"), ({"project": "banana"}, "No project"),
+    ({"project": "lantern", "who": ["Jack"]}, "The user has: Jax"), ({"project": "lantern", "who": ["ghosts"]}, "nobody in it"),
+    ({"project": "lantern", "verifier_models": ["banana"]}, "No model")])
+def test_an_unclear_party_starts_nothing(parties, kw, error):
+    with pytest.raises(ToolError, match=error):
+        run(pc.throw_party("Do it", **kw))
+    assert not parties.posts()
+
+
+def test_the_agents_and_groups(parties):
+    out = run(pc.list_party_agents())
+    assert [a["name"] for a in out["agents"]] == ["Jax", "Ranier", "Sage"]
+    assert out["groups"][0] == {"name": "App crew", "agents": ["Jax", "Sage"]}
+
+
+def test_an_agent_from_a_description(parties):
+    parties.answers["POST /roster/draft"] = {"name": "Scout", "role": "engineer", "prompt": "You test."}
+    parties.answers["POST /roster"] = {"id": "pa_9", "name": "Pip", "role": "verifier", "prompt": "You test."}
+    run(pc.create_party_agent("tests apps like a child", name="Pip", role="verifier", model="opus"))
+    assert parties.posts()[-1] == ("/roster", {"name": "Pip", "role": "verifier", "prompt": "You test.", "model": "claude:opus"})
+    run(pc.create_party_agent("builds"))
+    assert parties.posts()[-1] == ("/roster", {"name": "Scout", "role": "engineer", "prompt": "You test."})
+
+
+def test_how_a_party_is_going(parties):
+    out = run(pc.check_parties())
+    assert out["parties"][0]["state"] == "going on" and out["party_questions"][0]["question_id"] == 41
+    parties.answers["GET /parties/pt_1"] = {
+        "party": a_party("pt_1", "Slow start", crashing=True), "questions": [ASKED],
+        "updates": [{"body": "Found it", "created_at": time.time()}],
+        "agents": [{"name": "Jax", "role": "engineer", "status": "working", "title": "Measure", "busy": True, "doing": "Timing"}]}
+    out = run(pc.check_parties("the lantern party"))   # the one going on, not the finished one
+    assert out["state"].startswith("critics") and out["agents"][0]["doing_now"] == "Timing" and out["news"][0]["text"] == "Found it"
+
+
+def test_a_partys_question(parties):
+    parties.answers["GET /chats"] = []
+    assert run(pc.check_status())["party_questions"][0]["options"] == ASKED["options"]
+    run(pc.answer_party_question("the old one"))
+    assert parties.posts() == [("/parties/pt_1/threads/41/comments", {"body": "The old one"})]
+    parties.answers["GET /party-questions"] = [ASKED, {**ASKED, "id": 42, "party_id": "pt_4", "title": "Red?"}]
+    for kw, error in (({}, "Which question"), ({"question_id": 7}, "not open"), ({"question_id": 42, "party_name": "slow start"}, "not open")):
+        with pytest.raises(ToolError, match=error):
+            run(pc.answer_party_question("yes", **kw))
+    assert len(parties.posts()) == 1
+
+
+def test_add_stop_and_crash(parties):
+    assert run(pc.add_to_party("songs", "And the lyrics?"))["started_again"]
+    assert parties.posts()[-1] == ("/parties/pt_3/extend", {"text": "And the lyrics?"})
+    assert run(pc.stop_party("slow start party"))["stopped"]
+    run(pc.crash_party("Lantern", "It is ugly"))
+    assert parties.posts()[-1] == ("/parties/pt_1/crash", {"text": "It is ugly"})
+    n = len(parties.posts())
+    for said, error in (("petpal", "not clearly one party"), ("banana", "not clearly"), ("", "Which party"), ("songs", "is not going on")):
+        with pytest.raises(ToolError, match=error):
+            run(pc.stop_party(said))
+    assert len(parties.posts()) == n
 
 
 def test_limits_are_in_the_schema():
