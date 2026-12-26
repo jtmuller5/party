@@ -59,6 +59,8 @@ export type Party = {
   crashing?: boolean;
   /** While the coordinator's model is off: what it runs on instead. */
   model_note?: string;
+  /** What the coordinator's turns really run on; empty is what chats use. */
+  coordinator_runs_on?: string;
   /** When the phone is told of progress: of finished steps too, or only of the end. */
   notify?: 'steps' | 'end';
   /** Questions for the user nobody has answered. */
@@ -91,6 +93,8 @@ export type PartyAgent = {
   model_note?: string;
   /** The model it runs on, once it has started; empty is what chats use. */
   model?: string;
+  /** What its turns really run on: `model`, or what stands in while that is off. */
+  runs_on?: string;
   /** While it waits for a job or a time, not for an answer: what for. */
   waiting_for?: string;
   /** While it works: what it last said it was doing. */

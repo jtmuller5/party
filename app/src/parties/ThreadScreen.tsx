@@ -9,7 +9,7 @@ import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import {ago} from '../units/stats';
 import {mentionAt, mentioned} from './Mentions';
-import {lookOf, RoleFace, roleColor, usePolled} from './pieces';
+import {lookOf, RoleFace, roleColor, runsOn, usePolled} from './pieces';
 
 const KIND: Record<PartyComment['kind'], string> = {comment: '', result: 'Result', check: 'Check', flag: 'Flag'};
 /** What the thread's agent is at, while it is at something. */
@@ -20,7 +20,7 @@ const AT: Partial<Record<PartyAgent['status'], string>> = {starting: 'is startin
  * (one layer deep), each under its author's name and face, and a box to add yours. An @
  * offers who can be tagged.
  */
-export default function ThreadScreen({partyId, threadId, title, agents, onChanged}: {partyId: string; threadId: number; title: string; /** Who can be tagged, and how they look. */ agents: PartyAgent[]; onChanged?: () => void}) {
+export default function ThreadScreen({partyId, threadId, title, agents, lead, onChanged}: {/** What the coordinator runs on. */ lead?: string; partyId: string; threadId: number; title: string; /** Who can be tagged, and how they look. */ agents: PartyAgent[]; onChanged?: () => void}) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const conn = useConnection();
@@ -38,7 +38,9 @@ export default function ThreadScreen({partyId, threadId, title, agents, onChange
     if (!data) return [];
     const say = (p: PartyThread | PartyComment, tag = '', alert = false): ChatItem => {
       const mine = p.role === 'user';
-      const look = lookOf(agents.find(a => a.name === p.author));
+      const by = agents.find(a => a.name === p.author);
+      const look = lookOf(by);
+      const model = p.role === 'coordinator' ? lead : runsOn(by);
       return {
         kind: 'message',
         message: {
@@ -49,12 +51,12 @@ export default function ThreadScreen({partyId, threadId, title, agents, onChange
           images: conn && !conn.demo ? p.images?.map(i => ({uri: imageUri(conn.url, partyId, i.id), headers: {Authorization: `Bearer ${conn.token}`}})) : undefined,
           author: mine
             ? undefined
-            : {name: p.author, color: roleColor(t, p.role as AuthorRole), avatar: <RoleFace role={p.role} look={look} size={26} />, avatarKey: `${p.role} ${JSON.stringify(look ?? '')}`, tag, alert},
+            : {name: p.author, color: roleColor(t, p.role as AuthorRole), avatar: <RoleFace role={p.role} look={look} size={26} model={model} />, avatarKey: `${p.role} ${model} ${JSON.stringify(look ?? '')}`, tag, alert},
         },
       };
     };
     return [say(data.thread), ...data.comments.map(c => say(c, KIND[c.kind], c.kind === 'flag'))];
-  }, [data, agents, t, conn, partyId]);
+  }, [data, agents, lead, t, conn, partyId]);
   const completions = useCallback(
     (draft: string): Completion[] =>
       mentioned(draft, agents).map(p => ({

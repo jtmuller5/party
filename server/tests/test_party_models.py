@@ -56,6 +56,7 @@ def test_an_agent_whose_model_is_off_runs_on_the_partys(env, served):
     wait_for(lambda: ran(room, "Ada"))
     assert ran(room, "Ada") == ["local:small"]
     a = room.agent("Ada")
+    assert a["model"] == "local:big" and a["runs_on"] == "local:small"
     assert a["model_note"] == "Local:Big is off, so it runs on Local:Small until that is back."
     said = room.thread(a["thread_id"])["comments"][0]
     assert said["author"] == "Party" and "Why: Not being served" in said["body"]
@@ -67,7 +68,7 @@ def test_an_agent_whose_model_is_off_runs_on_the_partys(env, served):
     room.until("Ada", "done")
     room.call("message_agent", agent="Ada", message="More")
     wait_for(lambda: len(ran(room, "Ada")) == 2)
-    assert ran(room, "Ada")[1] == "local:big" and room.agent("Ada")["model_note"] == ""
+    assert ran(room, "Ada")[1] == "local:big" and room.agent("Ada")["model_note"] == "" and room.agent("Ada")["runs_on"] == "local:big"
 
 
 def test_the_coordinators_own(env, served):
@@ -76,6 +77,7 @@ def test_the_coordinators_own(env, served):
     wait_for(lambda: ran(room, "the Coordinator"))
     assert ran(room, "the Coordinator") != ["local:big"]
     assert "Local:Big is off" in room.get()["party"]["model_note"]
+    assert room.get()["party"]["coordinator_runs_on"] != "local:big"
     assert [n["title"] for n in room.db("SELECT title FROM loop_notifications")] == ["The coordinator's model is off"]
 
 

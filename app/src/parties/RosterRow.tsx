@@ -4,8 +4,8 @@ import {Check} from 'lucide-react-native';
 
 import {RosterAgent, roleLabel} from '../api/roster';
 import {useTheme} from '../theme';
-import {Portrait} from './Figure';
 import {lookFrom} from './look';
+import {RoleFace} from './pieces';
 
 /** One of your own agents on a row: to tap, or with [picked] given, to tick. */
 export function RosterRow({agent: a, onPress, picked, disabled}: {agent: RosterAgent; onPress: () => void; picked?: boolean; disabled?: boolean}) {
@@ -19,7 +19,7 @@ export function RosterRow({agent: a, onPress, picked, disabled}: {agent: RosterA
       disabled={disabled}
       onPress={onPress}
       style={({pressed}) => ({flexDirection: 'row', alignItems: 'center', paddingHorizontal: 4, paddingVertical: 8, borderRadius: 10, opacity: disabled ? 0.5 : 1, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
-      <Portrait look={lookFrom(a.id, a.look)} size={44} />
+      <RoleFace role={a.role} look={lookFrom(a.id, a.look)} size={44} model={a.model || undefined} />
       <View style={{flex: 1, marginLeft: 12}}>
         <View style={{flexDirection: 'row', alignItems: 'center'}}>
           <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 16, fontWeight: '600'}}>

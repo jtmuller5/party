@@ -239,7 +239,7 @@ engineers share the folder and work one at a time.
   `swarm:agents` when the server has that model. A change holds from each agent's next turn.
 - **A model that is off.** `GET /models` marks one its server is not serving with `unavailable`, the
   reason. An agent whose model is off runs on the party's model for its role, else on what chats
-  use, and goes back by itself; `model_note` on the agent or the party says so meanwhile. The same
+  use, and goes back by itself; `model_note` on the agent or the party says so meanwhile, and `runs_on` on the agent (`coordinator_runs_on` on the party) is the model it is really on. The same
   when a model goes in the middle of a turn. With none left the turn fails.
 - **A model that is too small.** An agent needs 64k tokens of context: with less, its instructions
   and a look around fill the model before the work begins. Setting one with a smaller `context` for

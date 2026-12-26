@@ -14,7 +14,7 @@ import {useTheme} from '../theme';
 import AgentScreen from './AgentScreen';
 import {AgentsSheet} from './AgentsSheet';
 import {Formation, GOLD, INK, NIGHT, Stander} from './Formation';
-import {usePolled} from './pieces';
+import {leadRunsOn, usePolled} from './pieces';
 import ThreadScreen from './ThreadScreen';
 
 const LEAD = 'coordinator';
@@ -110,7 +110,7 @@ export default function CrewScreen({id, onChanged}: {id: string; onChanged?: () 
             {!!thread && (
               <Button
                 label="Open task"
-                onPress={() => nav.push(`thread-${thread.id}`, () => <ThreadScreen partyId={id} threadId={thread.id} title={thread.title} agents={agents} onChanged={changed} />)}
+                onPress={() => nav.push(`thread-${thread.id}`, () => <ThreadScreen partyId={id} threadId={thread.id} title={thread.title} agents={agents} lead={leadRunsOn(party)} onChanged={changed} />)}
               />
             )}
             {!!a && !a.roster_id && (

@@ -2,16 +2,19 @@
  * PARTIES in the app, on the demo server: starting one with its models, its forum, a
  * thread and its comments, the agents, the settings, and the narrow large-text check.
  */
+import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
+import {modelMaker} from 'chatkit';
 import {AccessibilityInfo, Alert, Animated, Dimensions, PixelRatio} from 'react-native';
 
-import {canCheck, feedOf, newsOf, overview, partiesApi, partyOfNote, tooSmall, tweet, updatePreview} from '../src/api/parties';
+import {canCheck, feedOf, newsOf, overview, partiesApi, PartyAgent, partyOfNote, tooSmall, tweet, updatePreview} from '../src/api/parties';
 import {groupsApi, memoryApi, rosterApi} from '../src/api/roster';
 import {modelOptions} from '../src/loops/loop/store';
 import {facesOf} from '../src/parties/AgentRow';
 import {formation} from '../src/parties/Formation';
 import {drawnLook, lookFrom, shade} from '../src/parties/look';
 import {mentioned} from '../src/parties/Mentions';
+import {RoleFace, runsOn} from '../src/parties/pieces';
 import {noteParts, stepWords, trailOf} from '../src/screens/ChatTrail';
 import {layout, press, settle, startApp, texts, type, unboundedRowTexts, R} from './helpers';
 
@@ -279,7 +282,7 @@ test('the faces: whoever works is on the left, and a face opens its session', as
   expect(texts(r)).toContain('1 of 4 working');
   await done(r);
   const agent = (id: string, status: string, created_at: number) => ({id, name: id, role: 'engineer', status, created_at, chat_id: null}) as any;
-  const order = (busy: boolean, ...agents: any[]) => facesOf({coordinator_busy: busy, coordinator_chat: 'c'} as any, agents).map(f => f.id);
+  const order = (busy: boolean, ...agents: any[]) => facesOf({models: {}, coordinator_busy: busy, coordinator_chat: 'c'} as any, agents).map(f => f.id);
   expect(order(false, agent('b', 'done', 2), agent('a', 'done', 1), agent('c', 'working', 3))).toEqual(['c', 'coordinator', 'a', 'b']);
   expect(order(true, agent('a', 'done', 1), agent('c', 'checking', 3))).toEqual(['coordinator', 'c', 'a']);
 });
@@ -615,6 +618,24 @@ test('crashing a party: from its settings, with a word on why, after saying what
   expect(crash.mock.calls[0][1]).toBe('It is too complicated');
   expect(texts(r)).toContain('Under review');
   await done(r);
+});
+
+test("an agent's face says whose model it runs on, once it has started", async () => {
+  const faces = async (el: React.ReactElement) => {
+    let r!: R;
+    await ReactTestRenderer.act(async () => {
+      r = ReactTestRenderer.create(el);
+    });
+    const marks = r.root.findAll(n => typeof n.type !== 'string' && !!n.props.model?.id && n.props.size).map(n => [n.props.model.id, modelMaker(n.props.model)]);
+    const badges = r.root.findAll(n => (n.type as unknown) === 'View' && n.props.importantForAccessibility === 'no-hide-descendants').length;
+    await done(r);
+    return {marks, badges};
+  };
+  expect(await faces(<RoleFace role="engineer" model="codex:sol" />)).toEqual({marks: [['codex:sol', 'openai']], badges: 1});
+  expect(await faces(<RoleFace role="engineer" model="swarm" />)).toEqual({marks: [], badges: 1});   // nobody's: a chip
+  expect(await faces(<RoleFace role="engineer" />)).toEqual({marks: [], badges: 0});
+  const a = {chat_id: 'c_1', model: 'claude:opus'} as PartyAgent;
+  expect([runsOn(a), runsOn({...a, runs_on: 'local:qwen'}), runsOn({...a, chat_id: null}), runsOn()]).toEqual(['claude:opus', 'local:qwen', undefined, undefined]);
 });
 
 test('firing the coordinator: what it does, a model and a word on why', async () => {

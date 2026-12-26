@@ -1,6 +1,7 @@
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
-import {PartyPopper, Bot, Code, Crown, LucideIcon, Search, ShieldCheck, TestTubeDiagonal, User} from 'lucide-react-native';
+import {ModelLogo, modelMaker} from 'chatkit';
+import {PartyPopper, Bot, Code, Cpu, Crown, LucideIcon, Search, ShieldCheck, TestTubeDiagonal, User} from 'lucide-react-native';
 
 import {AuthorRole, CheckState, checkText, ModelKey, MODEL_KEYS, canCheck, Party, tooSmall, PartyAgent, PartyModels, PartyPools} from '../api/parties';
 import {errorText} from '../api/client';
@@ -77,10 +78,46 @@ export function roleColor(t: Theme, role: AuthorRole): string {
 /** The look of a party's agent that is one of yours; undefined for the others. */
 export const lookOf = (a?: Pick<PartyAgent, 'roster_id' | 'look'>) => (a?.roster_id ? lookFrom(a.roster_id, a.look) : undefined);
 
-/** Who wrote it: their role's icon on a round tile, or the face of one of your own agents. */
-export function RoleFace({role, look, size = 32}: {role: AuthorRole; look?: Look; size?: number}) {
+/** What an agent runs on ('' is what chats use); undefined before it has started. */
+export const runsOn = (a?: PartyAgent) => (a?.chat_id ? a.runs_on ?? a.model ?? '' : undefined);
+export const leadRunsOn = (p: Party) => p.coordinator_runs_on ?? p.models.coordinator ?? '';
+
+/** The mark of a model's maker, at the bottom right of a face; a chip for a maker that is not known. */
+function ModelBadge({model, size}: {model: string; size: number}) {
   const t = useTheme();
-  if (look) return <Portrait look={look} size={size} />;
+  const known = useModels();
+  const {settings} = usePartyData();
+  const id = model || settings.chat_model;
+  const it = {id, label: known?.find(m => m.id === id)?.label ?? id};
+  const mark = Math.round(size * 0.7);
+  return (
+    <View
+      importantForAccessibility="no-hide-descendants"
+      accessibilityElementsHidden
+      style={{position: 'absolute', right: -3, bottom: -3, width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: t.bg, borderWidth: 1, borderColor: t.line}}>
+      {modelMaker(it) ? <ModelLogo model={it} size={mark} /> : <Cpu color={t.muted} size={mark} />}
+    </View>
+  );
+}
+
+/**
+ * Who wrote it, in a circle: their role's icon, or the face of one of your own agents. With
+ * [model] ('' is what chats use) the mark of what they run on sits at the bottom right.
+ */
+export function RoleFace({role, look, size = 32, model, dim}: {role: AuthorRole; look?: Look; size?: number; model?: string; /** The face, not the mark: what is under that would show through. */ dim?: boolean}) {
+  const plain = look ? <Portrait look={look} size={size} /> : <RoleIcon role={role} size={size} />;
+  const face = dim ? <View style={{opacity: 0.6}}>{plain}</View> : plain;
+  if (model === undefined) return face;
+  return (
+    <View style={{width: size, height: size}}>
+      {face}
+      <ModelBadge model={model} size={Math.max(14, Math.round(size * 0.42))} />
+    </View>
+  );
+}
+
+function RoleIcon({role, size}: {role: AuthorRole; size: number}) {
+  const t = useTheme();
   const Icon = ICONS[role] ?? Bot;
   return (
     <View style={{width: size, height: size, borderRadius: size / 2, alignItems: 'center', justifyContent: 'center', backgroundColor: t.surfaceHigh}}>

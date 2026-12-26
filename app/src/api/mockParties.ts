@@ -25,8 +25,8 @@ function demo(now: number): Demo {
       ended_at: null, agents: 4, agents_working: 2, flags: 1, threads: 5, questions: 1,
     },
     agents: [
-      agent('m1', 'researcher', 'Where the start time goes', {status: 'done', busy: false, check_state: 'ok', check_note: 'The trace backs up the numbers.', thread_id: 2}),
-      agent('m2', 'engineer', 'Load the icons after the first screen', {doing: 'Timing ten cold starts with the old build first.', check_state: 'flag', check_note: 'It says the start is twice as fast, but nothing was measured.', branch: 'party/pt-demo-engineer1', thread_id: 3, chat_id: 'c_eng1'}),
+      agent('m1', 'researcher', 'Where the start time goes', {status: 'done', busy: false, check_state: 'ok', check_note: 'The trace backs up the numbers.', thread_id: 2, chat_id: 'c_res1', runs_on: 'local:qwen'}),
+      agent('m2', 'engineer', 'Load the icons after the first screen', {doing: 'Timing ten cold starts with the old build first.', check_state: 'flag', check_note: 'It says the start is twice as fast, but nothing was measured.', branch: 'party/pt-demo-engineer1', thread_id: 3, chat_id: 'c_eng1', runs_on: 'codex:sol'}),
       agent('m3', 'verifier', 'Measure ten cold starts', {status: 'queued', busy: false, thread_id: 5}),
       agent('m4', 'verifier', '', {name: 'Max', task: '', status: 'idle', busy: false, roster_id: 'pa_max', look: null, level: 4}),
     ],

@@ -10,7 +10,7 @@ import {openLoopChat} from '../loops/openChat';
 import {Button} from '../loops/loop/form';
 import {useNav} from '../nav';
 import {useTheme} from '../theme';
-import {checkColor, CheckTag, lookOf, RoleFace, useModelName} from './pieces';
+import {checkColor, CheckTag, leadRunsOn, lookOf, RoleFace, runsOn, useModelName} from './pieces';
 import {RosterRow} from './RosterRow';
 
 const ENDED = new Set<PartyAgent['status']>(['idle', 'done', 'failed', 'stopped']);
@@ -63,7 +63,7 @@ export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: bo
         accessibilityLabel="Open the chat with the coordinator"
         onPress={() => read(party.coordinator_chat, 'Coordinator')}
         style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10}}>
-        <RoleFace role="coordinator" />
+        <RoleFace role="coordinator" model={leadRunsOn(party)} />
         <View style={{flex: 1, marginLeft: 12}}>
           <Text numberOfLines={1} style={{color: t.text, fontSize: 16, fontWeight: '600'}}>
             Coordinator
@@ -85,7 +85,7 @@ export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: bo
               accessibilityState={{expanded: on}}
               onPress={() => setShown(on ? null : a.id)}
               style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10}}>
-              <RoleFace role={a.role} look={lookOf(a)} />
+              <RoleFace role={a.role} look={lookOf(a)} model={runsOn(a)} />
               <View style={{flex: 1, marginLeft: 12}}>
                 <View style={{flexDirection: 'row', alignItems: 'center'}}>
                   <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 16, fontWeight: '600'}}>

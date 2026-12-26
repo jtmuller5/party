@@ -193,7 +193,8 @@ def get_party(conn, party_id: str):
 
 # With what only the roster knows of an agent that is one of the user's.
 MEMBERS = ("SELECT m.*, COALESCE(r.look, '') AS look, COALESCE(r.xp, 0) AS xp, COALESCE(r.tasks, 0) AS passed, COALESCE(r.prompt, '') AS prompt,"
-           " COALESCE(r.model, '') AS own_model, (SELECT c.model FROM chats c WHERE c.id = m.chat_id) AS chat_model FROM party_members m LEFT JOIN party_roster r ON r.id = m.roster_id")
+           " COALESCE(r.model, '') AS own_model, (SELECT c.model FROM chats c WHERE c.id = m.chat_id) AS chat_model,"
+           " (SELECT c.last_model FROM chats c WHERE c.id = m.chat_id) AS last_model FROM party_members m LEFT JOIN party_roster r ON r.id = m.roster_id")
 
 
 def get_member(conn, member_id: str):
@@ -298,10 +299,16 @@ def doing(conn, m) -> str:
 
 # --- What the API returns --------------------------------------------------------------
 
+def _runs_on(note: str, last: Optional[str], own: Optional[str]) -> str:
+    """The model it is really on: another than its own while that is off. '' is what chats use."""
+    return last if note and last is not None else own or ""
+
+
 def member_row(m, busy) -> dict:
     return {k: m[k] for k in ("id", "role", "name", "title", "task", "status", "chat_id", "checker_chat", "thread_id",
                               "branch", "check_state", "check_note", "created_at", "updated_at", "roster_id", "model_note")} | {
         "look": json.loads(m["look"] or "null"), "model": m["chat_model"] or "",
+        "runs_on": _runs_on(m["model_note"], m["last_model"], m["chat_model"]),
         "waiting_for": m["wake_for"] if m["status"] == "waiting" and m["wake_at"] else "",
         "level": xp.level_of(m["xp"])["level"] if m["roster_id"] else 0,
         "merged": bool(m["merged_at"]), "busy": bool(m["chat_id"]) and busy(m["chat_id"])}
@@ -310,7 +317,9 @@ def member_row(m, busy) -> dict:
 def party_row(conn, p, busy) -> dict:
     team = members(conn, p["id"])
     project = conn.execute("SELECT name FROM projects WHERE id = ?", (p["project_id"],)).fetchone()
+    lead = conn.execute("SELECT model, last_model FROM chats WHERE id = ?", (p["coordinator_chat"],)).fetchone()
     return {"id": p["id"], "project_id": p["project_id"], "project_name": project["name"] if project else "",
+            "coordinator_runs_on": _runs_on(p["model_note"], lead["last_model"], lead["model"]) if lead else "",
             "title": p["title"], "goal": p["goal"], "status": p["status"], "note": p["note"], "summary": p["summary"],
             "models": json.loads(p["models"]), "pools": {r: pools.of(p, r) for r in ROLES}, "max_agents": p["max_agents"], "coordinator_chat": p["coordinator_chat"],
             "coordinator_busy": busy(p["coordinator_chat"]), "notify": p["notify"], "ask": p["ask"], "crashing": bool(p["crash"]), "model_note": p["model_note"],

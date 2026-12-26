@@ -227,7 +227,7 @@ export const Figure = memo(function Figure({look, width, height}: {look: Look; w
   );
 }, same);
 
-/** Its head and face alone, on a tile: who it is in lists and in the forum. */
+/** Its head and face alone, in a circle: who it is in lists and in the forum. */
 export const Portrait = memo(function Portrait({look, size}: {look: Look; size: number}) {
   const t = useTheme();
   const tall = (TALL[look.head.shape] ?? 1) * HEAD;
@@ -235,7 +235,7 @@ export const Portrait = memo(function Portrait({look, size}: {look: Look; size: 
   const side = Math.max(2 * HEAD, tall + HEAD / 2 + below) + 8;
   const middle = (-tall - (['cube', 'drum'].includes(look.head.shape) ? HEAD / 2 : 0) + below) / 2;
   return (
-    <View style={{width: size, height: size, borderRadius: size * 0.24, overflow: 'hidden', backgroundColor: t.surfaceHigh}}>
+    <View style={{width: size, height: size, borderRadius: size / 2, overflow: 'hidden', backgroundColor: t.surfaceHigh}}>
       <Svg width={size} height={size} viewBox={`${-side / 2} ${middle - side / 2} ${side} ${side}`}>
         <Head look={look} r={HEAD} y={0} />
       </Svg>

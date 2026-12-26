@@ -7,7 +7,7 @@ import {Md} from '../components/ui';
 import {useTheme} from '../theme';
 import {ago} from '../units/stats';
 import {Pictures} from './Pictures';
-import {CheckTag, lookOf, RoleFace} from './pieces';
+import {CheckTag, lookOf, RoleFace, runsOn} from './pieces';
 
 /**
  * ONE THREAD AS A TWEET (2026-12-25): whoever is on it says how it goes, in a few whole
@@ -26,7 +26,7 @@ export function Post({partyId, thread: th, agent: a, by, onOpen, onComments}: {p
       accessibilityLabel={`Post ${th.title}${status ? `, ${agentStatus(status).toLowerCase()}` : ''}`}
       onPress={onOpen}
       style={({pressed}) => ({flexDirection: 'row', paddingHorizontal: 16, paddingTop: 14, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: t.line, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
-      <RoleFace role={who?.role ?? th.by_role ?? th.role} look={lookOf(who)} size={42} />
+      <RoleFace role={who?.role ?? th.by_role ?? th.role} look={lookOf(who)} size={42} model={runsOn(who)} />
       <View style={{flex: 1, marginLeft: 12}}>
         <View style={{flexDirection: 'row', alignItems: 'center'}}>
           <Text numberOfLines={1} style={{flexShrink: 1, color: t.text, fontSize: 15, fontWeight: '700'}}>
@@ -57,7 +57,7 @@ export function Post({partyId, thread: th, agent: a, by, onOpen, onComments}: {p
  * THE COORDINATOR'S UPDATE as a post like the others: its headline and first sentences, and a
  * tap opens the rest in place. The newest is pinned above the feed.
  */
-export function UpdatePost({update: u, pinned, busy}: {update: PartyUpdate; pinned?: boolean; /** The coordinator is at the next step. */ busy?: boolean}) {
+export function UpdatePost({update: u, pinned, busy, model}: {update: PartyUpdate; /** What the coordinator runs on. */ model?: string; pinned?: boolean; /** The coordinator is at the next step. */ busy?: boolean}) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const {text, more} = updatePreview(u);
@@ -69,7 +69,7 @@ export function UpdatePost({update: u, pinned, busy}: {update: PartyUpdate; pinn
       disabled={!more}
       onPress={() => setOpen(o => !o)}
       style={({pressed}) => ({flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line, backgroundColor: pressed ? t.surfaceHigh : pinned ? t.surface : 'transparent'})}>
-      <RoleFace role="coordinator" size={42} />
+      <RoleFace role="coordinator" size={42} model={model} />
       <View style={{flex: 1, marginLeft: 12}}>
         <View style={{flexDirection: 'row', alignItems: 'center'}}>
           <Text numberOfLines={1} style={{flexShrink: 1, color: t.text, fontSize: 15, fontWeight: '700'}}>

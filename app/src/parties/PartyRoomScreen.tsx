@@ -16,7 +16,7 @@ import {AgentRow} from './AgentRow';
 import CrewScreen from './CrewScreen';
 import {FireSheet} from './FireSheet';
 import {PartySettingsSheet} from './PartySettingsSheet';
-import {Fab, usePolled} from './pieces';
+import {Fab, leadRunsOn, usePolled} from './pieces';
 import {Post, UpdatePost} from './Post';
 import {QuestionCard} from './Questions';
 import ThreadScreen from './ThreadScreen';
@@ -63,7 +63,7 @@ export default function PartyRoomScreen({
   }
   const {party, agents, threads} = data;
   const openThread = (th: PartyThread) =>
-    nav.push(`thread-${th.id}`, () => <ThreadScreen partyId={id} threadId={th.id} title={th.title} agents={agents} onChanged={changed} />);
+    nav.push(`thread-${th.id}`, () => <ThreadScreen partyId={id} threadId={th.id} title={th.title} agents={agents} lead={leadRunsOn(party)} onChanged={changed} />);
   const {questions = []} = data;
   const openQuestion = (q: PartyQuestion) => {
     const th = threads.find(x => x.id === q.id);
@@ -111,12 +111,12 @@ export default function PartyRoomScreen({
           ))}
         </View>}
         {pinned ? (
-          <UpdatePost key={`u${pinned.id}`} update={pinned} pinned busy={party.coordinator_busy} />
+          <UpdatePost key={`u${pinned.id}`} update={pinned} pinned busy={party.coordinator_busy} model={leadRunsOn(party)} />
         ) : (
           <Text style={{color: t.muted, fontSize: 15, lineHeight: 22, padding: 16}}>The coordinator is making a plan. Its first update shows up here.</Text>
         )}
         {posts.map(x => {
-          if (!('thread' in x)) return <UpdatePost key={`u${x.id}`} update={x} />;
+          if (!('thread' in x)) return <UpdatePost key={`u${x.id}`} update={x} model={leadRunsOn(party)} />;
           const {thread, agent, by, session} = x;
           return <Post key={thread.id} partyId={id} thread={thread} agent={agent} by={by} onOpen={() => (session ? openLoopChat(nav, session, thread.title) : openThread(thread))} onComments={() => openThread(thread)} />;
         })}
