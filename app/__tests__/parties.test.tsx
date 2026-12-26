@@ -5,7 +5,7 @@
 import ReactTestRenderer from 'react-test-renderer';
 import {AccessibilityInfo, Alert, Animated, Dimensions, PixelRatio} from 'react-native';
 
-import {canCheck, feedOf, overview, partiesApi, partyOfNote, tweet} from '../src/api/parties';
+import {canCheck, feedOf, newsOf, overview, partiesApi, partyOfNote, tweet, updatePreview} from '../src/api/parties';
 import {groupsApi, memoryApi, rosterApi} from '../src/api/roster';
 import {modelOptions} from '../src/loops/loop/store';
 import {facesOf} from '../src/parties/AgentRow';
@@ -74,10 +74,14 @@ test('the party as a feed: the last update, and a post for each thread', async (
   await press(r, /^Party Make/);
   const all = texts(r);
   for (const x of ['Working · 1 of 3 tasks done · Party', 'Coordinator asks you', 'We know why the start is slow', 'Fixing what my checker found: It says', 'Up next: Measure ten cold starts', 'loading the 40 icons takes 2.1 of the 4 seconds.']) expect(all).toContain(x);
-  expect(all).not.toContain('First I measure');
+  // The newest update is pinned; the earlier ones are posts in their place, not a list of their own.
+  const order = ['We know why the start is slow', 'Up next: Measure ten cold starts', 'The cause is found: the icons', 'First I measure'].map(x => all.lastIndexOf(x));
+  expect([...order].sort((a, b) => a - b)).toEqual(order);
+  expect(all).not.toContain('Earlier updates');
+  expect(all).not.toContain('ten timed starts before');
   expect(all).toContain('Load the icons after the first screen. Fixing'); // not summed up by the server: it says what it is about
-  await press(r, 'Earlier updates');
-  expect(texts(r)).toContain('First I measure');
+  await press(r, /^Pinned update We know/);
+  expect(texts(r)).toContain('ten timed starts before');
   await narrow(r, 'party');
   await press(r, 'Party settings');
   await press(r, 'Only at the end');
@@ -234,6 +238,18 @@ test('what a post says: what is done now, in plain words', () => {
   expect(overview({role: 'user', title: 'Look at the icons', body: 'Look at the icons'} as any)).toBe('Look at the icons');
   const d = {threads: [{id: 1, kind: 'task', updated_at: 1, last: {author: 'Max'}}], agents: [{name: 'Max', thread_id: 9, chat_id: 'c_max', status: 'working'}]} as any;
   expect(feedOf(d)[0]).toMatchObject({session: 'c_max', agent: undefined});   // Max has moved on
+});
+
+test('updates as posts: the result is pinned once there is one, and a preview is whole sentences', () => {
+  const u = (id: number, body = '') => ({id, headline: `H${id}`, body, finished: false, created_at: id});
+  const d = {party: {status: 'running', summary: ''}, agents: [], threads: [{id: 9, kind: 'progress', updated_at: 1.5}], updates: [u(2), u(1)]} as any;
+  expect(newsOf(d)).toMatchObject({pinned: {id: 2}, posts: [{thread: {id: 9}}, {id: 1}]});
+  expect(newsOf({...d, party: {status: 'done', summary: 'All in.', ended_at: 5}})).toMatchObject({pinned: {body: 'All in.'}, posts: [{id: 2}, {thread: {id: 9}}, {id: 1}]});
+  expect(newsOf({...d, updates: []}).pinned).toBeUndefined();
+  expect(updatePreview(u(1, 'One **thing**.'))).toEqual({text: 'One thing.', more: false});
+  expect(updatePreview(u(1, 'One thing.\n\nAnother.'))).toEqual({text: 'One thing.', more: true});
+  expect(updatePreview(u(1, '| a | b |\n|---|---|'))).toEqual({text: '', more: true});
+  expect(updatePreview(u(1, '**H1**'))).toEqual({text: '', more: false});
 });
 
 test('a thread shows the result and what its checker flagged', async () => {

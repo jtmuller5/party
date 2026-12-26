@@ -1,30 +1,30 @@
 import React, {useCallback, useState} from 'react';
 import {Alert, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
-import {Check, ChevronDown, ChevronUp, Settings2, SquarePen, Users} from 'lucide-react-native';
+import {Settings2, SquarePen, Users} from 'lucide-react-native';
 
-import {feedOf, partiesApi, Party, PartyDetail, PartyQuestion, PartyThread, PartyUpdate, roomLine} from '../api/parties';
+import {newsOf, partiesApi, Party, PartyQuestion, PartyThread, roomLine} from '../api/parties';
 import {errorText} from '../api/client';
 import {Sheet} from '../components/Sheet';
-import {ErrorNote, Header, IconAction, Loading, Md} from '../components/ui';
+import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {Button, Field, Note} from '../loops/loop/form';
 import {openLoopChat} from '../loops/openChat';
 import {useNav} from '../nav';
 import ProjectScreen from '../screens/ProjectScreen';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
-import {ago} from '../units/stats';
 import {AgentRow} from './AgentRow';
 import CrewScreen from './CrewScreen';
 import {NewPostSheet} from './NewPostSheet';
 import {PartySettingsSheet} from './PartySettingsSheet';
-import {Fab, RoleFace, usePolled} from './pieces';
-import {Post} from './Post';
+import {Fab, usePolled} from './pieces';
+import {Post, UpdatePost} from './Post';
 import {QuestionCard} from './Questions';
 import ThreadScreen from './ThreadScreen';
 
 /**
  * A PARTY'S PAGE, as a feed: the faces of who is in it, those at work first and glowing;
- * what needs you; the coordinator's last update; then a post for every thread. A post opens
+ * what needs you; then posts: the coordinator's last update pinned, one for every thread, and
+ * its earlier updates among them. A thread's post opens
  * the session of the agent that has it, and the bubble under it what was said there.
  */
 export default function PartyRoomScreen({
@@ -69,7 +69,8 @@ export default function PartyRoomScreen({
     const th = threads.find(x => x.id === q.id);
     if (th) openThread(th);
   };
-  const feed = feedOf(data);
+  const {pinned, posts} = newsOf(data);
+  const needsYou = !!error || party.status === 'stalled' || questions.length > 0;
   const openCrew = () => nav.push(`crew-${id}`, () => <CrewScreen id={id} onChanged={changed} />);
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
@@ -98,7 +99,7 @@ export default function PartyRoomScreen({
           />
         }>
         <AgentRow party={party} agents={agents} onOpen={f => (f.chat ? openLoopChat(nav, f.chat, f.name) : openCrew())} />
-        <View style={{paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line}}>
+        {needsYou && <View style={{paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line}}>
           {!!error && <Text style={{color: t.error, paddingBottom: 8}}>{error}</Text>}
           {party.status === 'stalled' && (
             <Text style={{color: t.warn, backgroundColor: t.warnSoft, borderRadius: 12, padding: 12, marginBottom: 12, fontSize: 14}}>
@@ -108,11 +109,17 @@ export default function PartyRoomScreen({
           {questions.map(q => (
             <QuestionCard key={q.id} question={q} onOpen={() => openQuestion(q)} onAnswered={changed} />
           ))}
-          <Standing data={data} />
-        </View>
-        {feed.map(({thread, agent, by, session}) => (
-          <Post key={thread.id} partyId={id} thread={thread} agent={agent} by={by} onOpen={() => (session ? openLoopChat(nav, session, thread.title) : openThread(thread))} onComments={() => openThread(thread)} />
-        ))}
+        </View>}
+        {pinned ? (
+          <UpdatePost key={`u${pinned.id}`} update={pinned} pinned busy={party.coordinator_busy} />
+        ) : (
+          <Text style={{color: t.muted, fontSize: 15, lineHeight: 22, padding: 16}}>The coordinator is making a plan. Its first update shows up here.</Text>
+        )}
+        {posts.map(x => {
+          if (!('thread' in x)) return <UpdatePost key={`u${x.id}`} update={x} />;
+          const {thread, agent, by, session} = x;
+          return <Post key={thread.id} partyId={id} thread={thread} agent={agent} by={by} onOpen={() => (session ? openLoopChat(nav, session, thread.title) : openThread(thread))} onComments={() => openThread(thread)} />;
+        })}
       </ScrollView>
       <Fab icon={SquarePen} label="New post" onPress={() => setSheet('post')} bottom={16 + insets.bottom} />
       <NewPostSheet open={sheet === 'post'} onClose={() => setSheet(null)} partyId={id} agents={agents} onPosted={changed} />
@@ -191,75 +198,5 @@ function AddSheet({open, onClose, party, onAdded}: {open: boolean; onClose: () =
         <Button label="Add" onPress={add} busy={busy} disabled={!text.trim()} />
       </View>
     </Sheet>
-  );
-}
-
-/** Where the party stands: the result once there is one, else the coordinator's last update. */
-function Standing({data: {party, updates = []}}: {data: PartyDetail}) {
-  const t = useTheme();
-  const [earlier, setEarlier] = useState(false);
-  const over = !!party.summary && party.status === 'done';
-  const [last, ...before] = over ? [{id: -1, headline: 'Finished', body: party.summary, finished: true, created_at: party.ended_at ?? party.updated_at}, ...updates] : updates;
-  if (!last) {
-    return <Text style={{color: t.muted, fontSize: 15, lineHeight: 22, paddingVertical: 8}}>The coordinator is making a plan. Its first update shows up here.</Text>;
-  }
-  return (
-    <View style={{backgroundColor: t.surface, borderRadius: 14, padding: 14}}>
-      <View style={{flexDirection: 'row', alignItems: 'center', marginBottom: 8}}>
-        <RoleFace role="coordinator" size={26} />
-        <Text numberOfLines={1} style={{flex: 1, color: t.muted, fontSize: 13, marginLeft: 8}}>
-          {`Coordinator · ${ago(last.created_at)}${party.coordinator_busy ? ' · working on the next step' : ''}`}
-        </Text>
-      </View>
-      <Text style={{color: t.text, fontSize: 19, lineHeight: 26, fontWeight: '700'}}>{last.headline}</Text>
-      <Body key={last.id} update={last} />
-      {before.length > 0 && (
-        <Pressable accessibilityRole="button" accessibilityLabel="Earlier updates" accessibilityState={{expanded: earlier}} hitSlop={8} onPress={() => setEarlier(o => !o)} style={{flexDirection: 'row', alignItems: 'center', marginTop: 12}}>
-          <Text numberOfLines={1} style={{flexShrink: 1, color: t.accent, fontWeight: '600'}}>{`Earlier updates · ${before.length}`}</Text>
-          {earlier ? <ChevronUp color={t.accent} size={18} /> : <ChevronDown color={t.accent} size={18} />}
-        </Pressable>
-      )}
-      {earlier && before.map(u => <Earlier key={u.id} update={u} />)}
-    </View>
-  );
-}
-
-/** The text under a headline, cut where it is long. One that only repeats the headline is left out. */
-function Body({update: u}: {update: PartyUpdate}) {
-  const t = useTheme();
-  const [whole, setWhole] = useState(false);
-  const text = u.body.trim();
-  if (!text || text.replace(/[*`#]/g, '').trim() === u.headline) return null;
-  const long = text.length > 420 || text.split('\n').length > 9;
-  return (
-    <View style={{marginTop: 4}}>
-      <View style={long && !whole ? {maxHeight: 170, overflow: 'hidden'} : undefined}>
-        <Md text={text} />
-      </View>
-      {long && (
-        <Pressable accessibilityRole="button" accessibilityLabel={whole ? 'Show less' : 'Read all'} hitSlop={8} onPress={() => setWhole(o => !o)} style={{paddingTop: 8}}>
-          <Text style={{color: t.accent, fontWeight: '600'}}>{whole ? 'Show less' : 'Read all'}</Text>
-        </Pressable>
-      )}
-    </View>
-  );
-}
-
-function Earlier({update: u}: {update: PartyUpdate}) {
-  const t = useTheme();
-  const [open, setOpen] = useState(false);
-  return (
-    <View style={{marginTop: 12}}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Update ${u.headline}`} accessibilityState={{expanded: open}} onPress={() => setOpen(o => !o)} style={{flexDirection: 'row'}}>
-        {u.finished ? <Check color={t.ok} size={16} style={{marginTop: 2}} /> : <View style={{width: 6, height: 6, borderRadius: 3, margin: 5, marginTop: 7, backgroundColor: t.faint}} />}
-        <Text style={{flex: 1, color: t.text, fontSize: 14, lineHeight: 20, marginLeft: 8}}>{u.headline}</Text>
-        <Text numberOfLines={1} style={{maxWidth: '30%', color: t.faint, fontSize: 12, marginLeft: 8, marginTop: 2}}>{ago(u.created_at)}</Text>
-      </Pressable>
-      {open && (
-        <View style={{marginLeft: 24}}>
-          <Body update={u} />
-        </View>
-      )}
-    </View>
   );
 }

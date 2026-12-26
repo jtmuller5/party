@@ -259,6 +259,26 @@ export function feedOf(d: PartyDetail): FeedPost[] {
     .sort((a, b) => on(a) - on(b) || b.thread.updated_at - a.thread.updated_at);
 }
 
+/** The page's posts: the coordinator's newest word pinned (the result, once there is one), then
+ * what is being worked on, then threads and its earlier updates by time. */
+export function newsOf(d: PartyDetail): {pinned?: PartyUpdate; posts: (FeedPost | PartyUpdate)[]} {
+  const {party} = d;
+  const result = {id: -1, headline: 'Finished', body: party.summary, finished: true, created_at: party.ended_at ?? party.updated_at};
+  const [pinned, ...before] = [...(party.summary && party.status === 'done' ? [result] : []), ...(d.updates ?? [])];
+  const on = (x: FeedPost | PartyUpdate) => ('thread' in x && x.agent && atWork(x.agent) ? 0 : 1);
+  const at = (x: FeedPost | PartyUpdate) => ('thread' in x ? x.thread.updated_at : x.created_at);
+  return {pinned, posts: [...feedOf(d), ...before].sort((a, b) => on(a) - on(b) || at(b) - at(a))};
+}
+
+/** An update as a post: its first whole sentences, and whether there is more to open. */
+export function updatePreview(u: PartyUpdate): {text: string; more: boolean} {
+  const body = plain(u.body);
+  if (!body || body === plain(u.headline)) return {text: '', more: false};
+  const first = u.body.trim().split(/\n\s*\n/)[0];
+  const text = /^\s*(\||```)/m.test(first) ? '' : tweet(first);   // a table does not read as a sentence
+  return {text, more: text !== body};
+}
+
 const plain = (text: string) =>
   text
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')

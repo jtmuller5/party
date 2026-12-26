@@ -1,8 +1,9 @@
-import React from 'react';
+import React, {useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
-import {MessageCircle} from 'lucide-react-native';
+import {MessageCircle, Pin} from 'lucide-react-native';
 
-import {agentStatus, atWork, overview, PartyAgent, PartyThread} from '../api/parties';
+import {agentStatus, atWork, overview, PartyAgent, PartyThread, PartyUpdate, updatePreview} from '../api/parties';
+import {Md} from '../components/ui';
 import {useTheme} from '../theme';
 import {ago} from '../units/stats';
 import {Pictures} from './Pictures';
@@ -47,6 +48,42 @@ export function Post({partyId, thread: th, agent: a, by, onOpen, onComments}: {p
           </Pressable>
           <CheckTag state={a?.check_state ?? th.check_state} />
         </View>
+      </View>
+    </Pressable>
+  );
+}
+
+/**
+ * THE COORDINATOR'S UPDATE as a post like the others: its headline and first sentences, and a
+ * tap opens the rest in place. The newest is pinned above the feed.
+ */
+export function UpdatePost({update: u, pinned, busy}: {update: PartyUpdate; pinned?: boolean; /** The coordinator is at the next step. */ busy?: boolean}) {
+  const t = useTheme();
+  const [open, setOpen] = useState(false);
+  const {text, more} = updatePreview(u);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${pinned ? 'Pinned update' : 'Update'} ${u.headline}`}
+      accessibilityState={more ? {expanded: open} : undefined}
+      disabled={!more}
+      onPress={() => setOpen(o => !o)}
+      style={({pressed}) => ({flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line, backgroundColor: pressed ? t.surfaceHigh : pinned ? t.surface : 'transparent'})}>
+      <RoleFace role="coordinator" size={42} />
+      <View style={{flex: 1, marginLeft: 12}}>
+        <View style={{flexDirection: 'row', alignItems: 'center'}}>
+          <Text numberOfLines={1} style={{flexShrink: 1, color: t.text, fontSize: 15, fontWeight: '700'}}>
+            Coordinator
+          </Text>
+          <Text numberOfLines={1} style={{flexShrink: 0, color: busy ? t.accent : t.muted, fontSize: 13, marginLeft: 6}}>
+            {[busy ? 'Working' : null, ago(u.created_at)].filter(Boolean).join(' · ')}
+          </Text>
+          <View style={{flex: 1}} />
+          {pinned && <Pin color={t.muted} size={15} />}
+        </View>
+        <Text style={{color: t.text, fontSize: 16, lineHeight: 23, fontWeight: '700', marginTop: 2}}>{u.headline}</Text>
+        {open ? <Md text={u.body.trim()} /> : !!text && <Text style={{color: t.text, fontSize: 16, lineHeight: 23, marginTop: 4}}>{text}</Text>}
+        {more && <Text style={{color: t.accent, fontWeight: '600', marginTop: 6}}>{open ? 'Show less' : 'Read all'}</Text>}
       </View>
     </Pressable>
   );
