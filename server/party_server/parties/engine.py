@@ -986,6 +986,7 @@ class Engine:
         while not self._closing.wait(TICK):
             try:
                 self.look_in()
+                monitor.tick(self, time.time())
                 waits.wake(self, time.time())
                 waits.spare(self, time.time())
                 learn.tick(self)
@@ -1002,12 +1003,16 @@ class Engine:
         with self._tx() as tx:
             for p in tx.conn.execute("SELECT * FROM parties WHERE status IN ('running', 'stalled')").fetchall():
                 for m in store.members(tx.conn, p["id"]):
+                    if m["chat_id"] and m["status"] in ("working", "checking"):
+                        monitor.touch(tx.conn, m["chat_id"])
                     if m["status"] == "starting":
                         store.update(tx.conn, "party_members", m["id"], status="queued")
                     elif m["status"] == "working" and not self._queued(tx.conn, m["chat_id"]):
                         self._say(tx, m["chat_id"], "The server restarted while you were working. Look at where you were and carry on.")
                     elif m["status"] == "checking" and not self._queued(tx.conn, m["checker_chat"]):
                         tx.after.append((self.start_check, m["id"], True))
+                if p["status"] == "running":
+                    monitor.touch(tx.conn, p["coordinator_chat"])
                 if p["status"] == "running" and not self._queued(tx.conn, p["coordinator_chat"]) and not self._wake(tx, p["id"]):
                     if tx.conn.execute("SELECT error FROM chats WHERE id = ?", (p["coordinator_chat"],)).fetchone()["error"]:
                         self._say(tx, p["coordinator_chat"], "The server restarted during your turn. Look at where you were and carry on.")

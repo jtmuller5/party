@@ -1,6 +1,22 @@
 """Watching for agents that repeat work or go quiet (parties/monitor.py)."""
+import time
+
+import pytest
+
 from conftest import wait_for
-from test_parties import Room, plain, room  # noqa: F401
+from party_server.parties import monitor
+from test_parties import Room, plain  # noqa: F401
+
+
+@pytest.fixture
+def room(env, client, project):
+    r = Room(env, client, project)
+    yield r
+    r.c.post(f"/parties/{r.id}/stop")
+    try:
+        wait_for(lambda: not r.c.app.state.party.runner.busy_chats(), timeout=3)
+    except AssertionError:
+        pass
 
 
 def start(room, task):
@@ -12,7 +28,22 @@ def start(room, task):
 
 def cleanup(room):
     room.c.post(f"/parties/{room.id}/stop")
-    wait_for(lambda: not room.get()["party"]["coordinator_busy"])
+    wait_for(lambda: not room.c.app.state.party.runner.busy_chats())
+
+
+def eng(room):
+    return room.c.app.state.party.parties
+
+
+def age(room, chat_id, seconds):
+    with room.c.app.state.party.conn() as conn:
+        conn.execute("UPDATE party_watch SET last_activity = ?, silence_told = 0 WHERE chat_id = ?",
+                     (time.time() - seconds, chat_id))
+        conn.commit()
+
+
+def silent_notices(room):
+    return room.db("SELECT text FROM messages WHERE text LIKE '%silent for 45 minutes%'")
 
 
 def test_five_identical_results_interrupt_then_mark_stuck(room):
@@ -42,4 +73,113 @@ def test_an_edit_between_identical_commands_is_not_repetition(room):
     assert not room.db("SELECT 1 FROM messages WHERE text LIKE '%repeated 5 times%'")
     room.say("member", "The edit is done.")
     room.until("Researcher 1", "checking")
+    cleanup(room)
+
+
+def test_silence_wakes_the_coordinator_once_without_interrupting(room):
+    start(room, "ordinary work")
+    chat = room.agent("Researcher 1")["chat_id"]
+    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    age(room, chat, monitor.SILENCE_AFTER + 1)
+    monitor.tick(eng(room), time.time())
+    said = room.heard("Coordinator", "silent for 45 minutes")
+    assert "Researcher 1" in said and "ls -la" in said
+    assert room.agent("Researcher 1")["status"] == "working"
+    assert not room.db("SELECT 1 FROM messages WHERE chat_id = ? AND text LIKE '%silent for 45 minutes%'", chat)
+    room.say("coordinator")
+    wait_for(lambda: not room.get()["party"]["coordinator_busy"])
+    monitor.tick(eng(room), time.time())
+    assert len(silent_notices(room)) == 1
+    cleanup(room)
+
+
+def test_wait_for_a_job_or_time_is_exempt(room):
+    start(room, "ordinary work")
+    chat = room.agent("Researcher 1")["chat_id"]
+    room.call("wait_for", who="Researcher 1", what="a long render", minutes=30)
+    room.say("member", "Later.")
+    room.until("Researcher 1", "waiting")
+    age(room, chat, monitor.SILENCE_AFTER + 1)
+    monitor.tick(eng(room), time.time())
+    assert not silent_notices(room)
+    cleanup(room)
+
+
+def test_an_agent_queued_for_a_place_is_exempt(env, client, project):
+    room = Room(env, client, project, max_agents=1)
+    room.call("create_agent", role="researcher", title="First", task="ordinary work")
+    room.until("Researcher 1", "working")
+    room.say("coordinator")
+    room.call("create_agent", role="researcher", title="Second", task="next")
+    assert room.agent("Researcher 2")["status"] == "queued"
+    monitor.tick(eng(room), time.time())
+    assert not silent_notices(room)
+    cleanup(room)
+
+
+def test_a_long_command_with_output_is_not_silent(room):
+    start(room, "FAKE:long-output")
+    chat = room.agent("Researcher 1")["chat_id"]
+    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    age(room, chat, monitor.SILENCE_AFTER - 1)
+    monitor.tick(eng(room), time.time())
+    assert not silent_notices(room)
+    with room.c.app.state.party.conn() as conn:
+        monitor.observe(conn, chat, {"type": "assistant", "message": {"content": [{"type": "text", "text": "still running"}]}}, 1)
+        conn.commit()
+    age(room, chat, monitor.SILENCE_AFTER + 1)
+    with room.c.app.state.party.conn() as conn:
+        monitor.observe(conn, chat, {"type": "assistant", "message": {"content": [{"type": "text", "text": "output again"}]}}, 1)
+        conn.commit()
+    monitor.tick(eng(room), time.time())
+    assert not silent_notices(room)
+    cleanup(room)
+
+
+@pytest.mark.parametrize("role,name", [("researcher", "Researcher 1"), ("verifier", "Verifier 1")])
+def test_reading_and_thinking_progress_is_not_silence(room, role, name):
+    room.call("create_agent", role=role, title="Read", task="ordinary work")
+    room.until(name, "working")
+    room.say("coordinator")
+    chat = room.agent(name)["chat_id"]
+    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    age(room, chat, monitor.SILENCE_AFTER - 1)
+    monitor.tick(eng(room), time.time())
+    assert not silent_notices(room)
+    cleanup(room)
+
+
+def test_restart_recovers_without_a_silence_notice(room):
+    start(room, "ordinary work")
+    chat = room.agent("Researcher 1")["chat_id"]
+    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    age(room, chat, monitor.SILENCE_AFTER + 1)
+    eng(room).recover()
+    monitor.tick(eng(room), time.time())
+    assert not silent_notices(room)
+    assert room.agent("Researcher 1")["status"] == "working"
+    cleanup(room)
+
+
+def test_user_stop_is_not_overridden(room):
+    start(room, "ordinary work")
+    chat = room.agent("Researcher 1")["chat_id"]
+    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    age(room, chat, monitor.SILENCE_AFTER + 1)
+    room.call("stop_agent", agent="Researcher 1")
+    monitor.tick(eng(room), time.time())
+    assert room.agent("Researcher 1")["status"] == "stopped"
+    assert not silent_notices(room)
+    cleanup(room)
+
+
+def test_coordinator_silence_stalls_the_party(room):
+    chat = room.get()["party"]["coordinator_chat"]
+    wait_for(lambda: room.get()["party"]["coordinator_busy"])
+    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    age(room, chat, monitor.SILENCE_AFTER + 1)
+    monitor.tick(eng(room), time.time())
+    assert room.get()["party"]["status"] == "stalled"
+    assert "silent for 45 minutes" in room.get()["party"]["note"]
+    assert room.c.get("/notifications").json()
     cleanup(room)

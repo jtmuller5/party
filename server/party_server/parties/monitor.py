@@ -144,3 +144,41 @@ def last_steps(conn, chat_id: str, limit: int = 5) -> str:
         return "No steps were recorded."
     return "\n".join(f"- [{r['kind']}{' ' + r['name'] if r['name'] else ''}] {store.one_line(r['summary'], 240)}"
                      for r in reversed(rows))
+
+
+def _silent(conn, chat_id: str, fallback: float, now: float) -> bool:
+    w = _row(conn, chat_id)
+    return bool(not w["silence_told"] and now - (w["last_activity"] or fallback) >= SILENCE_AFTER)
+
+
+def _mark_told(conn, chat_id: str) -> None:
+    conn.execute("UPDATE party_watch SET silence_told = 1 WHERE chat_id = ?", (chat_id,))
+
+
+def tick(eng, now: float) -> None:
+    """Wake the coordinator of a silent agent, or stall a silent coordinator."""
+    with eng._tx() as tx:
+        for p in tx.conn.execute("SELECT * FROM parties WHERE status IN ('running', 'stalled')").fetchall():
+            if p["crash"]:
+                continue
+            for m in store.members(tx.conn, p["id"]):
+                if m["status"] != "working" or not m["chat_id"] or p["status"] != "running":
+                    continue
+                if not eng.app.runner.is_busy(m["chat_id"]):
+                    continue
+                if not _silent(tx.conn, m["chat_id"], m["updated_at"], now):
+                    continue
+                _mark_told(tx.conn, m["chat_id"])
+                text = (f"{m['name']} has been silent for 45 minutes while working on \"{m['title']}\". "
+                        "I have not interrupted it. Last steps:\n" + last_steps(tx.conn, m["chat_id"]))
+                eng._event(tx, p["id"], text)
+            chat_id = p["coordinator_chat"]
+            if p["status"] != "running" or not chat_id or not eng.app.runner.is_busy(chat_id):
+                continue
+            if not _silent(tx.conn, chat_id, p["updated_at"], now):
+                continue
+            _mark_told(tx.conn, chat_id)
+            why = "The coordinator has been silent for 45 minutes while working. The party is stalled so the user can choose the next step."
+            eng._stall(tx, p, why)
+            eng._silence(tx, chat_id)
+            tx.stops.append(chat_id)
