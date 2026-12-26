@@ -48,6 +48,8 @@ export const rosterApi = {
   draftFrom: (partyId: string, member: string) => call<AgentDraft>('POST', `/parties/${e(partyId)}/agents/${e(member)}/draft`),
   /** and it is one of yours from then on. */
   keep: (partyId: string, member: string, f: AgentFields) => call<RosterAgent>('POST', `/parties/${e(partyId)}/agents/${e(member)}/keep`, f),
+  /** Another like it, with its skills and notes, at level 1. [look] is how it is drawn now. */
+  duplicate: (id: string, look: Look) => call<RosterAgent>('POST', `/roster/${e(id)}/duplicate`, {look}),
   retire: (id: string) => call<void>('DELETE', `/roster/${e(id)}`),
 };
 

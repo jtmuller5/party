@@ -660,6 +660,25 @@ test('what an agent learnt: skills changed, undone and dropped, notes, and its p
   await done(r);
 });
 
+test('an agent is duplicated, and its copy opens to be changed', async () => {
+  const change = jest.spyOn(rosterApi, 'change');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Your agents');
+  await press(r, 'More');
+  await narrow(r, 'roster menu');
+  await press(r, 'Duplicate Max');
+  await settle(4);
+  expect(texts(r)).toContain('Level 1 verifier');
+  expect(texts(r)).toMatch(/Level 1 verifier.*small-phone-pass/);
+  await type(r, 'Name', 'Mona');
+  await press(r, 'Save');
+  expect(change.mock.calls[0]).toEqual(['pa_2', expect.objectContaining({name: 'Mona', tags: ['React Native', 'accessibility']})]);
+  await settle(4);
+  expect(texts(r)).toContain('3 agents');
+  await done(r);
+});
+
 test('more for the same party: a question or theme joins its goal', async () => {
   const extend = jest.spyOn(partiesApi, 'extend');
   const r = await startApp();

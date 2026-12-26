@@ -544,6 +544,27 @@ def learned(roster_id: str, app: Party = Depends(party)):
         return _learned(conn, roster_id)
 
 
+class CopyIn(BaseModel):
+    look: Optional[roster.Look] = None   # as the app draws it now: a look of its own is not saved until the user picks one
+
+
+@router.post("/roster/{roster_id}/duplicate")
+def duplicate(roster_id: str, body: CopyIn, app: Party = Depends(party)):
+    """A second agent like this one, with its skills and notes, under the next free name. What it
+    earned, its earlier versions and its retros stay with the first."""
+    with app.conn() as conn:
+        r = roster._one(conn, roster_id)
+        look = json.dumps(body.look.model_dump()) if body.look else r["look"]
+        new_id = roster._insert(conn, {k: r[k] for k in ("role", "prompt", "model", "tags")} | {"name": roster.next_name(conn, r["name"]), "look": look})
+        for s in skills(conn, roster_id):
+            v = conn.execute("SELECT * FROM party_skill_versions WHERE skill_id = ? AND version = ?", (s["id"], s["version"])).fetchone()
+            save(conn, new_id, s["name"], s["description"], s["body"], v["by"], v["why"], v["party_id"])
+        for n in notes(conn, roster_id):
+            save_note(conn, new_id, n["text"], n["model"], n["party_id"])
+        conn.commit()
+        return roster.row(conn, roster.get(conn, new_id))
+
+
 @router.post("/roster/{roster_id}/skills")
 def add_skill(roster_id: str, body: SkillIn, app: Party = Depends(party)):
     with app.conn() as conn:

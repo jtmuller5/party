@@ -60,6 +60,15 @@ def check_name(conn, name: str, own: str = "") -> str:
     return name
 
 
+def next_name(conn, name: str) -> str:
+    """The first free one after [name]: "Max" gives "Max 2", and that gives "Max 3"."""
+    base, taken = re.sub(r" \d+$", "", name), {store.plain(r["name"]) for r in active(conn)}
+    n = 2
+    while store.plain(new := f"{base[:24 - len(str(n)) - 1].rstrip()} {n}") in taken:
+        n += 1
+    return check_name(conn, new)
+
+
 def check_tags(conn, tags: list) -> list[str]:
     """[tags] tidied: no # in front, each once, and spelled as on the user's other agents, so
     that "react native" and "React Native" stay one tag."""

@@ -304,6 +304,7 @@ work, and tagging it in the forum while it is `idle` makes your words its task.
 | `POST /roster/draft` | `{text}` → `{name, role, prompt, tags}`: an agent from a description of it, written by a model. Saves nothing. Needs the gateway |
 | `POST /roster` | `{name, role, prompt?, model?, look?, tags?}` |
 | `PATCH /roster/{id}` | Any of the same. A new prompt holds from the agent's next turn, in every party |
+| `POST /roster/{id}/duplicate` | `{look?}`: another agent like it, with its skills and notes, under the next free name ("Max 2"). It starts at level 1 |
 | `DELETE /roster/{id}` | Retires it. It stays in the parties it is in |
 | `POST /parties/{id}/agents/{agent}/draft` | A name and a prompt for an agent the coordinator made, from what it did. Saves nothing. Needs the gateway |
 | `POST /parties/{id}/agents/{agent}/keep` | The fields of `POST /roster`: that agent is one of yours from now on, with what it earned, and carries its new name in the party too. 409 when it is one already |

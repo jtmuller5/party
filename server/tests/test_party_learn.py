@@ -174,3 +174,27 @@ def test_when_a_party_is_over(client, over):
         for status, ended, n in (("stopped", 10, 0), ("stopped", 4000, 1), ("running", 4000, 0), ("done", 8 * 86400, 0), ("done", 10, 1)):
             conn.execute("UPDATE parties SET status = ?, ended_at = ? WHERE id = ?", (status, time.time() - ended, over.id))
             assert len(learn.due(conn)) == n, status
+
+
+def test_a_duplicate_has_its_skills_and_notes_but_not_its_level(env, client, ada):
+    client.patch(f"/roster/{ada['id']}", json={"tags": ["Kotlin"]})
+    one = client.post(f"/roster/{ada['id']}/skills", json={"name": "old", "description": "d", "body": "b"}).json()
+    client.patch(f"/roster-skills/{one['id']}", json={"body": "b2"})
+    gone = client.post(f"/roster/{ada['id']}/skills", json={"name": "gone", "description": "d", "body": "b"}).json()
+    client.delete(f"/roster-skills/{gone['id']}")
+    client.post(f"/roster/{ada['id']}/notes", json={"text": "Opus trick.", "model": "Opus"})
+    with client.app.state.party.conn() as conn:
+        conn.execute("UPDATE party_roster SET xp = 50, prompt_new = 'New.'")
+        conn.commit()
+    two = client.post(f"/roster/{ada['id']}/duplicate", json={}).json()
+    assert (two["name"], two["role"], two["prompt"], two["tags"], two["level"], two["proposes"]) == ("Ada 2", "researcher", "You quote.", ["Kotlin"], 1, False)
+    got = learned(client, two)
+    assert [(s["name"], s["body"], s["version"]) for s in got["skills"]] == [("old", "b2", 1)]
+    assert [(n["text"], n["model"]) for n in got["notes"]] == [("Opus trick.", "Opus")]
+    client.patch(f"/roster-skills/{got['skills'][0]['id']}", json={"body": "its own"})
+    assert learned(client, ada)["skills"][0]["body"] == "b2"   # they learn apart from here on
+    blue = {"shape": "cube", "color": "#3b6fc4"}
+    look = {"body": blue, "arms": blue, "head": blue, "face": "happy"}
+    three = client.post(f"/roster/{two['id']}/duplicate", json={"look": look}).json()
+    assert (three["name"], three["look"]) == ("Ada 3", look)
+    assert client.post("/roster/pa_no/duplicate", json={}).status_code == 404

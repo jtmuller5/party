@@ -146,6 +146,14 @@ export function mockRoster(method: string, parts: string[], body: any, now: numb
   }
   const a = all.find(x => x.id === parts[1]);
   if (!a) return undefined;
+  if (parts[2] === 'duplicate') {
+    const its = mockLearned('GET', ['roster', a.id, 'learned'], null, now, a) as Learned;
+    const made = {...mine(`pa_${all.length}`, `${a.name} 2`, a.role, a.prompt, 1, now), model: a.model, look: body.look, tags: a.tags, xp: 0, tasks: 0, parties: 0};
+    all.push(made);
+    const skills = its.skills.filter(s => !s.dropped).map(s => ({...s, id: `${s.id}_${made.id}`, version: 1}));
+    learnt![made.id] = {skills, notes: its.notes.map(n => ({...n, id: n.id + 1000 * all.length})), prompt: null, retros: []};
+    return Object.assign(made, {skills: skills.length});
+  }
   if (parts[2]) return mockLearned(method, parts, body, now, a);
   if (method === 'DELETE') {
     all.splice(all.indexOf(a), 1);

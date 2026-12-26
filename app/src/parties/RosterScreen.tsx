@@ -1,7 +1,8 @@
 import React, {useState} from 'react';
-import {ScrollView, Text, View} from 'react-native';
-import {Brain, Component, EllipsisVertical, Search, UserPlus} from 'lucide-react-native';
+import {Alert, ScrollView, Text, View} from 'react-native';
+import {Brain, Component, CopyPlus, EllipsisVertical, Search, UserPlus} from 'lucide-react-native';
 
+import {errorText} from '../api/client';
 import {RosterAgent, rosterApi} from '../api/roster';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {Sheet} from '../components/Sheet';
@@ -13,6 +14,7 @@ import AgentScreen, {Level} from './AgentScreen';
 import {GroupsScreen} from './GroupScreen';
 import {FindAgentSheet} from './FindAgent';
 import {Formation, GOLD, INK, NIGHT} from './Formation';
+import {lookFrom} from './look';
 import MemoryScreen from './Memory';
 import {usePolled} from './pieces';
 
@@ -42,6 +44,17 @@ export default function RosterScreen() {
     ));
   const working = data?.filter(a => a.working).length ?? 0;
   const one = data?.find(a => a.id === chosen) ?? data?.[0];
+  const duplicate = async (a: RosterAgent) => {
+    setMenu(false);
+    try {
+      const made = await rosterApi.duplicate(a.id, lookFrom(a.id, a.look));
+      setChosen(made.id);
+      load();
+      open(made);
+    } catch (e) {
+      Alert.alert(`Could not duplicate ${a.name}`, errorText(e));
+    }
+  };
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
@@ -102,6 +115,7 @@ export default function RosterScreen() {
         }}
       />
       <Sheet open={menu} onClose={() => setMenu(false)} title="More">
+        {one && <MenuRow icon={CopyPlus} title={`Duplicate ${one.name}`} value="Another like it, with its skills and notes, at level 1" onPress={() => duplicate(one)} />}
         <MenuRow icon={Component} title="Party groups" value="Agents who go together" onPress={() => go('groups', () => <GroupsScreen />)} />
         <MenuRow icon={Brain} title="Coordinator's memory" value="What it learnt about your agents" onPress={() => go('memory', () => <MemoryScreen />)} />
       </Sheet>
