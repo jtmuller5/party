@@ -9,7 +9,7 @@ import time
 from typing import Optional
 
 from .. import models as party_models
-from . import memory, pictures, pools, questions, store, workspace
+from . import memory, pictures, pools, questions, store, waits, workspace
 from .engine import AGENTS_MAX, Engine, Refused
 from .store import COORDINATOR
 
@@ -67,9 +67,10 @@ def forum_post(eng: Engine, tx, p, me, args) -> str:
     name, role = (me["name"], me["role"]) if me else (COORDINATOR, "coordinator")
     images = _images(eng, p, args)
     n = eng.add_thread(tx, p, name, role, _str(args, "kind"), _str(args, "title"), _str(args, "body"), _str(args, "to", False),
-                       args.get("options"))
+                       args.get("options"), blocking=args.get("blocking") is not False)
     pictures.keep(tx.conn, n, images)
-    wait = " If you cannot go on without the answer, end your turn: it will wake you." if args.get("kind") == "question" else ""
+    wait = "" if args.get("kind") != "question" else (
+        " If you cannot go on without the answer, end your turn: it will wake you." if args.get("blocking") is not False else " Carry on: the answer reaches you when it comes.")
     return f"Posted as thread {n}.{wait}"
 
 
@@ -90,6 +91,10 @@ def forum_close(eng: Engine, tx, p, me, args) -> str:
     eng.add_comment(tx, p, name, role, t["id"], _str(args, "why"))
     tx.conn.execute("UPDATE party_posts SET closed_at = ? WHERE id = ?", (time.time(), t["id"]))
     return "Closed: nobody is asked any more."
+
+
+def wait_for(eng: Engine, tx, p, me, args) -> str:
+    return waits.ask(tx.conn, me, _str(args, "what"), args.get("pid"), args.get("minutes"))
 
 
 # --- the team -----------------------------------------------------------------------------
@@ -154,7 +159,7 @@ def list_agents(eng: Engine, tx, p, me, args) -> str:
         branch = ("merged" if m["merged_at"] else "not merged") if m["branch"] else ""
         if m["status"] == "idle":
             return f"{m['name']}: idle, a {m['role']} the user picked, no task yet"
-        return f"{m['name']}: {m['status']}, \"{m['title']}\" (thread {m['thread_id']})" + "".join(f"; {x}" for x in (check, branch) if x)
+        return f"{m['name']}: {m['status']}{' for ' + m['wake_for'] if waits.pending(m) else ''}, \"{m['title']}\" (thread {m['thread_id']})" + "".join(f"; {x}" for x in (check, branch) if x)
     return "\n".join(line(m) for m in store.members(tx.conn, p["id"])) or "You have no agents yet."
 
 
@@ -208,7 +213,7 @@ def merge_agent(eng: Engine, p, args) -> str:
 def finish(eng: Engine, tx, p, me, args) -> str:
     summary = _str(args, "summary")
     team = store.members(tx.conn, p["id"])
-    busy = [m["name"] for m in team if m["status"] in store.ACTIVE]
+    busy = [m["name"] for m in team if m["status"] in store.ACTIVE or waits.pending(m)]
     if busy:
         raise Refused(f"still at work: {', '.join(busy)}. Let them finish, or stop_agent them first")
     folder = tx.conn.execute("SELECT path FROM projects WHERE id = ?", (p["project_id"],)).fetchone()["path"]
@@ -296,6 +301,7 @@ def forum_keep(eng: Engine, tx, p, me, args) -> str:
     return "Kept. The user sees why on the question."
 
 
+MEMBER = {"wait_for": wait_for}
 FORUM = {f.__name__: f for f in (forum_list, forum_read, forum_post, forum_comment, forum_close)}
 TEAM = {f.__name__: f for f in (create_agent, list_agents, message_agent, stop_agent, forum_keep, update_user, remember, forget, finish)}
 
@@ -321,7 +327,7 @@ def run(eng: Engine, key: str, name: str, args: dict) -> str:
     if not me and name == "merge_agent":
         with eng.merging:
             return merge_agent(eng, p, args)
-    tool = FORUM.get(name) or (TEAM.get(name) if not me else None)
+    tool = FORUM.get(name) or (MEMBER if me else TEAM).get(name)
     if not tool:
         raise Refused(f"no such tool: {name}")
     with eng._tx() as tx:

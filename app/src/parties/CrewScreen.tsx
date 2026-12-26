@@ -28,7 +28,7 @@ function sign(a: PartyAgent): string | undefined {
   if (a.status === 'failed' || a.status === 'stopped') return '✕';
   if (a.check_state === 'flag') return '!';
   if (a.status === 'done') return '✓';
-  if (a.status === 'waiting') return '?';
+  if (a.status === 'waiting') return a.waiting_for ? '…' : '?';
   return undefined;
 }
 
@@ -46,7 +46,7 @@ export function crewOf(party: Party, agents: PartyAgent[]): Stander[] {
         level: a.level ?? 0,
         working: AT_WORK.has(a.status),
         look: a.look,
-        status: agentStatus(a.status),
+        status: a.waiting_for ? `Waiting for ${a.waiting_for}` : agentStatus(a.status),
         sign: sign(a),
         dim: rank(a) > 1,
       })),

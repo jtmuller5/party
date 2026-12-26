@@ -183,6 +183,12 @@ COLUMNS: list[tuple[str, str]] = [
     ("party_posts", "kept_note TEXT NOT NULL DEFAULT ''"),
     # 2026-12-25: pictures in the feed (parties/pictures.py).
     ("party_posts", "images TEXT NOT NULL DEFAULT '[]'"),
+    ("party_posts", "blocking INTEGER NOT NULL DEFAULT 1"),   # 2026-12-26: waits.py, and which questions hold work up
+    ("party_members", "wake_at REAL"),
+    ("party_members", "wake_pid INTEGER"),
+    ("party_members", "wake_born TEXT NOT NULL DEFAULT ''"),
+    ("party_members", "wake_for TEXT NOT NULL DEFAULT ''"),
+    ("parties", "spare_told INTEGER NOT NULL DEFAULT 0"),
     # 2026-12-24: what the coordinator is told without being woken for it (parties/).
     ("party_events", "quiet INTEGER NOT NULL DEFAULT 0"),
     # 2026-12-24: the user's own agent this one is (parties/roster.py), '' for one the coordinator made.

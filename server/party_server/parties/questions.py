@@ -48,7 +48,7 @@ def rows(conn, party_id: str = "") -> list[dict]:
         " ORDER BY q.id", (party_id,)).fetchall()
     return [{"id": q["id"], "party_id": q["party_id"], "party_title": q["party_title"], "project_id": q["project_id"],
              "project_name": q["project_name"] or "", "author": q["author"], "role": q["role"], "title": q["title"],
-             "body": q["body"], "options": json.loads(q["options"]), "created_at": q["created_at"],
+             "body": q["body"], "options": json.loads(q["options"]), "blocking": bool(q["blocking"]), "created_at": q["created_at"],
              "checking": (q["check_asked"] or 0) > time.time() - CHECKING,
              "kept_at": q["kept_at"], "kept_note": q["kept_note"]} for q in found]
 
@@ -90,13 +90,13 @@ def check(party_id: str, thread_id: int, app: Party = Depends(party)):
 
 
 def remind(eng, now: float, hour: int) -> None:
-    """One line per party for the questions that have waited long enough to be told again."""
+    """One line per party for the questions that hold work up and have waited long enough to be told again."""
     if hour not in DAY:
         return
     with eng._tx() as tx:
         due: dict[str, list] = {}
         for q in tx.conn.execute(
-                "SELECT q.* FROM party_posts q JOIN parties p ON p.id = q.party_id WHERE p.ask = 'remind'"
+                "SELECT q.* FROM party_posts q JOIN parties p ON p.id = q.party_id WHERE p.ask = 'remind' AND q.blocking = 1"
                 f" AND p.status IN ('running', 'stalled') AND q.to_name = 'user' AND {store.UNANSWERED} ORDER BY q.id").fetchall():
             passed = sum(now - q["created_at"] >= after for after in REMIND)
             if passed > q["reminded"]:

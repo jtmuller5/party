@@ -185,8 +185,10 @@ def test_a_question_for_the_user(room, project):
     note = room.c.get("/notifications").json()[0]
     assert note["title"] == "Coordinator asks" and note["project_id"] == project["id"] and note["loop_id"].endswith(room.id)
     room.say("coordinator")
+    room.heard("Coordinator", "does not depend on the answers")      # asked once what can go on meanwhile
+    room.say("coordinator")
     wait_for(lambda: not room.get()["party"]["coordinator_busy"])
-    assert room.get()["party"]["status"] == "running"      # it waits on the user: not stuck, not nudged
+    assert room.get()["party"]["status"] == "running"      # then it waits on the user: not stuck
     room.c.post(f"/parties/{room.id}/threads/{n}/comments", json={"body": "B"})
     assert "The user answered your question" in room.heard("Coordinator", "B")
     assert room.get()["party"]["questions"] == 0

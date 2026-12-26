@@ -80,7 +80,7 @@ const asked = (d: Demo): PartyQuestion[] =>
     .filter(th => th.open && th.to === 'user' && (d.party.status === 'running' || d.party.status === 'stalled'))
     .map(th => ({
       id: th.id, party_id: d.party.id, party_title: d.party.title, project_id: d.party.project_id, project_name: d.party.project_name,
-      author: th.author, role: th.role, title: th.title, body: th.body, options: OPTIONS[th.id] ?? [], created_at: th.created_at, checking: checks.has(th.id),
+      author: th.author, role: th.role, title: th.title, body: th.body, options: OPTIONS[th.id] ?? [], blocking: false, created_at: th.created_at, checking: checks.has(th.id),
     }));
 
 /** Answers /party-questions for the demo. */

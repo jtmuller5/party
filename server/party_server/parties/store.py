@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS parties (
     pools            TEXT NOT NULL DEFAULT '{}',       -- JSON: role -> the models allowed for it, where they are several (pools.py)
     crash            TEXT NOT NULL DEFAULT '',         -- JSON while critics go over the work (crash.py), '' otherwise
     review           TEXT NOT NULL DEFAULT '',         -- what they said, for every agent since
+    spare_told       INTEGER NOT NULL DEFAULT 0,       -- the coordinator was asked to use its free places since it last heard news
     created_at       REAL NOT NULL,
     updated_at       REAL NOT NULL,
     ended_at         REAL
@@ -52,7 +53,7 @@ CREATE TABLE IF NOT EXISTS party_members (
     title        TEXT NOT NULL,
     task         TEXT NOT NULL,
     status       TEXT NOT NULL DEFAULT 'queued',
-    -- idle (one of the user's, with no task yet) | queued | starting | working | checking | waiting (on an answer) | done | failed | stopped
+    -- idle (one of the user's, with no task yet) | queued | starting | working | checking | waiting (on an answer, or as waits.py) | done | failed | stopped
     chat_id      TEXT NOT NULL DEFAULT '',
     checker_chat TEXT NOT NULL DEFAULT '',
     agent_key    TEXT NOT NULL,
@@ -74,6 +75,10 @@ CREATE TABLE IF NOT EXISTS party_members (
     fresh        INTEGER NOT NULL DEFAULT 0,   -- its next task starts a new session
     model_note   TEXT NOT NULL DEFAULT '',     -- while its own model is off: what it runs on instead, in words
     seen_post    INTEGER NOT NULL DEFAULT 0,
+    wake_at      REAL,                         -- it asked to be woken: then at the latest (waits.py)
+    wake_pid     INTEGER,                      -- or when this process ends
+    wake_born    TEXT NOT NULL DEFAULT '',     -- when that started: a number is given out again
+    wake_for     TEXT NOT NULL DEFAULT '',     -- what it waits for, in words
     created_at   REAL NOT NULL,
     updated_at   REAL NOT NULL
 );
@@ -91,6 +96,7 @@ CREATE TABLE IF NOT EXISTS party_posts (
     body       TEXT NOT NULL DEFAULT '',
     to_name    TEXT NOT NULL DEFAULT '',       -- who a question is for: an agent's name, or 'user'
     options    TEXT NOT NULL DEFAULT '[]',     -- JSON: the answers a question for the user offers
+    blocking   INTEGER NOT NULL DEFAULT 1,     -- 0: a question for the user that holds no work up
     closed_at  REAL,                           -- a question withdrawn without an answer
     reminded   INTEGER NOT NULL DEFAULT 0,     -- how many of questions.REMIND have passed
     check_asked REAL,                          -- the user asked whether it still needs an answer
@@ -295,6 +301,7 @@ def member_row(m, busy) -> dict:
     return {k: m[k] for k in ("id", "role", "name", "title", "task", "status", "chat_id", "checker_chat", "thread_id",
                               "branch", "check_state", "check_note", "created_at", "updated_at", "roster_id", "model_note")} | {
         "look": json.loads(m["look"] or "null"), "model": m["chat_model"] or "",
+        "waiting_for": m["wake_for"] if m["status"] == "waiting" and m["wake_at"] else "",
         "level": xp.level_of(m["xp"])["level"] if m["roster_id"] else 0,
         "merged": bool(m["merged_at"]), "busy": bool(m["chat_id"]) and busy(m["chat_id"])}
 

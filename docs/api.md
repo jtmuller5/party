@@ -256,14 +256,16 @@ engineers share the folder and work one at a time.
 - **Party `status`**: `running`, `stalled` (it stopped making progress; `note` says why), `done`
   (`summary` has the result) or `stopped`. `questions` counts those waiting for you.
 - **Agent `status`**: `idle` (one of your own, with no task yet), `queued`, `starting`, `working`, `checking`, `waiting`, `done`, `failed` or
-  `stopped`. `check_state` is the checker's last word: `ok`, `flag`, `unclear`, or empty before
+  `stopped`. A `waiting` agent holds none of the `max_agents` places. `waiting_for` says what for when that is a job or a time and not an answer:
+  its tool `wait_for` takes a process or a number of minutes, and the server wakes it then. `check_state` is the checker's last word: `ok`, `flag`, `unclear`, or empty before
   the first check.
 - **`updates`** are the coordinator's words on where the party stands, newest first: `{id,
   headline, body, finished, created_at}`. `finished` marks something you were waiting for. The
   last headline is the party's `headline`. A working agent's `doing` is what it last said it was at.
 - **`questions`**: `{id, party_id, party_title, project_id, project_name, author, role, title, body,
-  options, created_at, checking, kept_at, kept_note}`. `id` is the thread's: a comment on it is the answer, whether it is one of
-  `options` or your own words. An agent closes a question that no longer needs one.
+  options, blocking, created_at, checking, kept_at, kept_note}`. `id` is the thread's: a comment on it is the answer, whether it is one of
+  `options` or your own words. `blocking` false: the work goes on without the answer, and
+  there are no reminders. An agent closes a question that no longer needs one.
   The coordinator looks again at those over an hour old when it is woken, and `kept_note` is why one still matters.
 - **Pictures.** An agent shows up to 6 with a post or a comment (`images` of `forum_post` and
   `forum_comment`: paths of png, jpg, webp or gif files, at most 20 MB each). The server keeps copies until
@@ -272,6 +274,9 @@ engineers share the folder and work one at a time.
 - **What the phone is told.** `ask` is for questions: `remind` (default: at once, and after 2, 10
   and 34 hours between 9:00 and 21:00 on the server's clock), `once` or `off`. A new party starts
   with the last one set. `notify` is for progress: `steps` (default: each finished step) or `end`.
+- **Keeping busy.** Whatever wakes the coordinator ends with how many places are free. When half of them or more stay
+  empty for 20 minutes with nothing new, it is asked once what else can run. When nobody works and a question to you is
+  open, it is asked once what does not depend on the answer.
 - **Checks** run when an agent reports, and every 10 minutes during a long turn. A flag goes back
   to the agent up to twice; after that the coordinator decides.
 - Writing in the forum of a `done` or `stalled` party starts it again. A `stopped` one waits for

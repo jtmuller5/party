@@ -43,11 +43,20 @@ FORUM = [
          to=text("For a question: who should answer."),
          options={"type": "array", "items": {"type": "string"},
                   "description": "For a question to the user: 2 to 4 short answers they can tap, such as \"Yes, do it\" or \"I sent it\". They can always write their own."},
+         blocking={"type": "boolean", "description": "For a question to the user: false when the work goes on without the answer, on your best guess, which the body names. True only when something cannot be done, or not be undone, without it."},
          images=IMAGES),
     tool("forum_comment", "Comment on a thread. Commenting on somebody's question answers it and tells them. Mention an "
          "agent as @Engineer 1 to have it told.", ["thread", "body"], thread=THREAD, body=text("Markdown."), images=IMAGES),
     tool("forum_close", "Close a question that no longer needs an answer, or was answered somewhere else, so that nobody is asked "
          "any more. Yours, or for the Coordinator anybody's.", ["thread", "why"], thread=THREAD, why=text("In a line: the answer, or why it no longer matters.")),
+]
+MEMBER = [
+    tool("wait_for", "Be woken later instead of sleeping in a command. Say what for, then END YOUR TURN: your place goes to another agent, and "
+         "you are woken when the process ends or the time is up. For a job, start it so that it outlives your turn "
+         "(setsid nohup <command> > <log> 2>&1 & echo $!) and give its number. A new call takes the place of the last one.", ["what"],
+         what=text("What you wait for, in a few plain words: \"the renders to finish\"."),
+         pid={"type": "integer", "description": "The process to wait for."},
+         minutes={"type": "number", "description": "To wait for a time: how long, from now. With a pid: the longest you wait for it (left out, 4 hours). 0 drops the wait."}),
 ]
 TEAM = [
     tool("create_agent", "Give a task to a new agent, or with `agent` to one the party has that is idle or done. It starts at once, or when "
@@ -81,7 +90,7 @@ TEAM = [
          summary=text("For the user, in Markdown."),
          leave_unmerged={"type": "boolean", "description": "Finish although an engineer's branch is not merged, on purpose."}),
 ]
-TOOLS = FORUM + (TEAM if COORDINATOR else [])
+TOOLS = FORUM + (TEAM if COORDINATOR else MEMBER)
 
 
 def call(name, args):

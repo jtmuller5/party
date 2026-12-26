@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Optional, Sequence
 from fastapi import HTTPException
 
 from .. import models as party_models
-from . import crash, memory, pictures, pools, prompts, questions, roster, store, workspace
+from . import crash, memory, pictures, pools, prompts, questions, roster, store, waits, workspace
 from .store import COORDINATOR, USER
 
 if TYPE_CHECKING:
@@ -330,7 +330,7 @@ class Engine:
             tx.stops.append(chat_id)
 
     def _stop_member(self, tx, m) -> None:
-        store.update(tx.conn, "party_members", m["id"], status="stopped")
+        store.update(tx.conn, "party_members", m["id"], status="stopped", **waits.NONE)
         self._silence(tx, m["chat_id"])
         self._silence(tx, m["checker_chat"])
 
@@ -480,7 +480,7 @@ class Engine:
             return []
         # One engineer at a time in a shared folder (workspace.py).
         branches = bool(project) and workspace.can_branch(project["path"])
-        shared = any(m["role"] == "engineer" and not m["branch"] for m in busy)
+        shared = any(m["role"] == "engineer" and not m["branch"] for m in busy + [m for m in team if waits.pending(m)])
         for m in waiting:
             if room <= 0:
                 break
@@ -546,7 +546,7 @@ class Engine:
             tx.stops.append(m["chat_id"])
 
     def _failed(self, tx, m, why: str) -> None:
-        store.update(tx.conn, "party_members", m["id"], status="failed", report=why)
+        store.update(tx.conn, "party_members", m["id"], status="failed", report=why, **waits.NONE)
         memory.issue(tx.conn, m["party_id"], m, "failed", f"{m['name']} failed at \"{m['title']}\": {why}")
         store.post(tx.conn, m["party_id"], m["name"], m["role"], "result", body=f"Failed: {why}", thread=m["thread_id"])
         self._event(tx, m["party_id"], f"{m['name']} ({m['title']}) failed: {why}\nmessage_agent has it try again.")
@@ -579,10 +579,10 @@ class Engine:
         if all(e["quiet"] for e in events) or p["status"] != "running" or self._queued(tx.conn, p["coordinator_chat"]):
             return False
         tx.conn.execute("DELETE FROM party_events WHERE party_id = ? AND id <= ?", (party_id, events[-1]["id"]))
-        store.update(tx.conn, "parties", party_id, nudges=0)
+        store.update(tx.conn, "parties", party_id, nudges=0, spare_told=0)
         text = "\n\n---\n\n".join(e["text"] for e in events)
         news = self._news(tx, party_id, COORDINATOR, p["seen_post"], "parties", party_id, text)
-        self._say(tx, p["coordinator_chat"], text + news + questions.old_ones(tx.conn, party_id))
+        self._say(tx, p["coordinator_chat"], text + news + questions.old_ones(tx.conn, party_id) + waits.places(p, store.members(tx.conn, party_id)))
         return True
 
     def _news(self, tx, party_id: str, name: str, seen: int, table: str, row_id: str, told: str) -> str:
@@ -636,8 +636,11 @@ class Engine:
                                  f"Look at where you were and carry on. The message you were on:\n\n{msg['text']}", kind=msg["kind"])
             if checker:
                 return self._checked(tx, p, m, msg["kind"], reply, error)
-            store.update(tx.conn, "parties", p["id"], turns=p["turns"] + 1)
-            if p["turns"] + 1 >= p["turn_limit"]:
+            # A turn that ends in a wait is half a turn: the limit is there for a party that runs wild.
+            waited = bool(m) and waits.pending(m, m["status"] == "working") and reply is not None
+            if not waited:
+                store.update(tx.conn, "parties", p["id"], turns=p["turns"] + 1)
+            if not waited and p["turns"] + 1 >= p["turn_limit"]:
                 note = f"Stopped after {p['turns'] + 1} turns, the limit. Resume gives it 100 more."
                 self._stop(tx, p, note)
                 return self._notify(tx, p, "Party stopped", note, ok=False)
@@ -664,9 +667,18 @@ class Engine:
             return self._stall(tx, p, f"The coordinator's turn failed: {error}" if error else "You stopped the coordinator's turn.")
         if self._wake(tx, p["id"]):
             return
-        if any(m["status"] in store.ACTIVE for m in store.members(tx.conn, p["id"])) \
-                or store.open_questions(tx.conn, p["id"], to_user=True):
-            return   # somebody's answer will wake it
+        if any(m["status"] in store.ACTIVE or waits.pending(m) for m in store.members(tx.conn, p["id"])):
+            return   # somebody's result will wake it
+        holding = [q for q in store.open_questions(tx.conn, p["id"], to_user=True) if q["blocking"]]
+        if holding:
+            if p["nudges"]:
+                return   # it looked, and all that is left waits for the user
+            store.update(tx.conn, "parties", p["id"], nudges=1)
+            return self._say(tx, p["coordinator_chat"], "Nobody is working, and these questions to the user are open:\n"
+                             + "\n".join(f"- thread {q['id']}: {q['title']}" for q in holding)
+                             + "\n\nThe user may be away for hours. Is there anything towards the goal that does not depend on the answers? Then hand it out "
+                               "now. If one of them is a choice that can be undone, make it yourself, close the question and say what you chose. If all that is "
+                               "left really waits for the user, end your turn: the answer wakes you.")
         if p["nudges"] >= NUDGES:
             return self._stall(tx, p, "The coordinator stopped without finishing. Open its chat to see why, or press Resume.")
         store.update(tx.conn, "parties", p["id"], nudges=p["nudges"] + 1)
@@ -682,12 +694,17 @@ class Engine:
         if error:
             return self._failed(tx, m, error)
         if reply is None:   # its Stop button, in its own chat
-            store.update(tx.conn, "party_members", m["id"], status="stopped")
+            store.update(tx.conn, "party_members", m["id"], status="stopped", **waits.NONE)
             self._event(tx, m["party_id"], f"The user stopped {m['name']} ({m['title']}).")
             tx.fill.add(m["party_id"])
             return
-        asked = [q for q in store.open_questions(tx.conn, m["party_id"], author=m["name"]) if q["created_at"] >= msg["created_at"]]
+        asked = [q for q in store.open_questions(tx.conn, m["party_id"], author=m["name"]) if q["created_at"] >= msg["created_at"]
+                 and (q["blocking"] or q["to_name"] != "user")]
         store.update(tx.conn, "party_members", m["id"], report=reply)
+        if waits.pending(m, True):
+            store.update(tx.conn, "party_members", m["id"], status="waiting")
+            tx.fill.add(m["party_id"])
+            return
         if asked:
             store.update(tx.conn, "party_members", m["id"], status="waiting")
             tx.fill.add(m["party_id"])
@@ -776,7 +793,7 @@ class Engine:
 
     # --- the forum --------------------------------------------------------------------------
 
-    def add_thread(self, tx, p, author: str, role: str, kind: str, title: str, body: str, to: str = "", options=None) -> int:
+    def add_thread(self, tx, p, author: str, role: str, kind: str, title: str, body: str, to: str = "", options=None, blocking: bool = True) -> int:
         if kind not in ("progress", "question", "discussion"):
             raise Refused("kind: one of progress, question, discussion")
         if not (title or "").strip():
@@ -797,7 +814,7 @@ class Engine:
             to = ""
         thread = store.post(tx.conn, p["id"], author, role, kind, title, body, to)
         if to == "user":
-            tx.conn.execute("UPDATE party_posts SET options = ? WHERE id = ?", (json.dumps(questions.options(options)), thread))
+            tx.conn.execute("UPDATE party_posts SET options = ?, blocking = ? WHERE id = ?", (json.dumps(questions.options(options)), int(blocking), thread))
         words = f"{self._called(author)} {'asks' if kind == 'question' else 'posted'} in thread {thread}, \"{store.one_line(title)}\":\n\n{body}"
         if kind == "question":
             words += f"\n\nAnswer with forum_comment on thread {thread}."
@@ -922,6 +939,8 @@ class Engine:
         while not self._closing.wait(TICK):
             try:
                 self.look_in()
+                waits.wake(self, time.time())
+                waits.spare(self, time.time())
                 questions.remind(self, time.time(), time.localtime().tm_hour)
             except Exception as e:  # noqa: BLE001 -- the next tick tries again
                 print(f"party: checking in failed: {e!r}", file=sys.stderr, flush=True)

@@ -91,6 +91,8 @@ export type PartyAgent = {
   model_note?: string;
   /** The model it runs on, once it has started; empty is what chats use. */
   model?: string;
+  /** While it waits for a job or a time, not for an answer: what for. */
+  waiting_for?: string;
   /** While it works: what it last said it was doing. */
   doing?: string;
 };
@@ -109,6 +111,8 @@ export type PartyQuestion = {
   body: string;
   options: string[];
   created_at: number;
+  /** False when the work goes on without your answer. */
+  blocking?: boolean;
   /** You asked whether it still matters, and the coordinator is looking. */
   checking?: boolean;
   /** When the coordinator last said that it does, and why. */

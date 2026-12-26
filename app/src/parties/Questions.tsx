@@ -96,7 +96,7 @@ export function QuestionCard({
           </Text>
         </View>
         <Text style={{color: t.text, fontSize: 17, lineHeight: 23, fontWeight: '700', marginTop: 6}}>{q.title}</Text>
-        <Text style={{color: t.muted, fontSize: 13, marginTop: 2}}>{`Asked ${askedAt(q.created_at)}`}</Text>
+        <Text style={{color: t.muted, fontSize: 13, marginTop: 2}}>{`Asked ${askedAt(q.created_at)}${q.blocking === false ? '. The work goes on meanwhile.' : ''}`}</Text>
         {!!q.body && (
           <Text numberOfLines={3} style={{color: t.text, fontSize: 14, lineHeight: 20, marginTop: 4}}>
             {q.body.replace(/[*`#]/g, '').replace(/\s+/g, ' ')}
