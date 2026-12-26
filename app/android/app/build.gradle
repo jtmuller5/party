@@ -85,7 +85,7 @@ android {
         // The build number is the Unix time, passed by ship.sh (-PbuildNumber), which is
         // what the in-app updater compares, as Gus's does.
         versionCode Integer.parseInt((project.findProperty("buildNumber") ?: "1").toString())
-        versionName "0.1.0"
+        versionName((project.findProperty("appVersion") ?: "0.1.0").toString()) // ship.sh passes it
     }
     signingConfigs {
         debug {

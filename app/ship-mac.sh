@@ -34,7 +34,7 @@ MAC=${PARTY_MAC_HOST:-macbook}
 SERVER=${PARTY_PUBLIC_URL:?set PARTY_PUBLIC_URL in ~/.config/party/mac.env}
 : "${PARTY_SIGN_ID:?set PARTY_SIGN_ID in ~/.config/party/mac.env}"
 : "${PARTY_SPARKLE_KEY:?set PARTY_SPARKLE_KEY in ~/.config/party/mac.env}"
-version=$(node -p "require('./package.json').version")
+version="0.1.$(git rev-list --count HEAD)"  # as ship.sh numbers it
 build=$(date +%s)
 out="$HOME/.local/share/party/releases/mac"
 

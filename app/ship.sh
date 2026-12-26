@@ -33,13 +33,14 @@ fi
 url="${url:-http://127.0.0.1:8140}"
 url="${url%/}"
 
-version=$(sed -n 's/.*versionName "\(.*\)".*/\1/p' android/app/build.gradle | head -1)
+# 0.1.<commits in this repo>: goes up with every change shipped, with nothing to edit.
+version="0.1.$(git rev-list --count HEAD)"
 build=$(date +%s)
 echo "Building Party $version (build $build)…"
 # The bundle task does not see a change in node_modules (a new chatkit): without this a
 # build can carry the last build's JavaScript (seen 2026-12-03).
 rm -rf android/app/build/generated/assets/react android/app/build/intermediates/sourcemaps/react
-(cd android && ./gradlew assembleRelease -PbuildNumber="$build" -q)
+(cd android && ./gradlew assembleRelease -PbuildNumber="$build" -PappVersion="$version" -q)
 apk=android/app/build/outputs/apk/release/app-release.apk
 size=$(stat -c%s "$apk")
 sha=$(sha256sum "$apk" | cut -d' ' -f1)
