@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS party_roster (
     model      TEXT NOT NULL DEFAULT '',     -- '' follows the party's model for its role
     look       TEXT NOT NULL DEFAULT '',     -- JSON: its body, arms, head and face, '' for ones drawn from its id
     tags       TEXT NOT NULL DEFAULT '[]',   -- JSON: what the user finds it by, such as a specialty or a stack
+    pins       TEXT NOT NULL DEFAULT '[]',   -- JSON: the projects whose parties it is picked for by itself
     xp         INTEGER NOT NULL DEFAULT 0,
     tasks      INTEGER NOT NULL DEFAULT 0,   -- finished, and passed by its checker
     archived   INTEGER NOT NULL DEFAULT 0,

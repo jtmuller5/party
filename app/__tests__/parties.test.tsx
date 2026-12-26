@@ -8,7 +8,7 @@ import {modelMaker} from 'chatkit';
 import {AccessibilityInfo, Alert, Animated, Dimensions, PixelRatio} from 'react-native';
 
 import {canCheck, feedOf, newsOf, overview, partiesApi, PartyAgent, partyOfNote, tooSmall, tweet, updatePreview} from '../src/api/parties';
-import {findAgents, groupsApi, learnedApi, memoryApi, RosterAgent, rosterApi, withTags} from '../src/api/roster';
+import {crewFor, findAgents, groupsApi, learnedApi, memoryApi, movedCrew, RosterAgent, rosterApi, withTags} from '../src/api/roster';
 import {modelOptions} from '../src/loops/loop/store';
 import {facesOf} from '../src/parties/AgentRow';
 import {formation} from '../src/parties/Formation';
@@ -677,6 +677,44 @@ test('an agent is duplicated, and its copy opens to be changed', async () => {
   await settle(4);
   expect(texts(r)).toContain('3 agents');
   await done(r);
+});
+
+test('an agent pinned to a project is ticked for it by itself', async () => {
+  const create = jest.spyOn(partiesApi, 'create');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Your agents');
+  await press(r, 'Find an agent');
+  await press(r, 'Ada, Researcher, level 2');
+  await press(r, 'Edit');
+  expect(texts(r)).toContain('No project');
+  await press(r, 'Pinned to');
+  await press(r, 'Party');
+  await press(r, 'Close');
+  await narrow(r, 'pinned');
+  await press(r, 'Save');
+  await press(r, 'Back');
+  await press(r, 'Throw a party');
+  await press(r, 'Project');
+  await press(r, 'Party');
+  await narrow(r, 'new party with a pin');
+  await press(r, 'Ada, Researcher, level 2, pinned');   // off, and on again
+  await press(r, 'Ada, Researcher, level 2, pinned');
+  await type(r, 'Goal', 'Tidy up');
+  await press(r, 'Throw');
+  await settle(4);
+  expect(create.mock.calls[0][0]).toMatchObject({project_id: 'p_party', crew: ['pa_ada']});   // not Max, of the last party
+  await done(r);
+});
+
+test('who is ticked follows the project', () => {
+  const a = (id: string, pins?: string[]) => ({id, pins}) as RosterAgent;
+  const all = [a('jax'), a('ada', ['p1']), a('max', ['p1', 'p2']), a('bo', ['p2'])];
+  expect(crewFor('p1', all, ['jax'])).toEqual(['ada', 'max']);
+  expect(crewFor('p3', all, ['jax', 'ada'])).toEqual(['jax']);   // Ada came along because of her project
+  expect(crewFor('', all, ['jax'])).toEqual(['jax']);
+  expect(movedCrew(['jax', 'ada', 'max'], all, 'p1', 'p2')).toEqual(['jax', 'max', 'bo']);
+  expect(movedCrew(['ada'], all, '', 'p3')).toEqual(['ada']);   // ticked by hand
 });
 
 test('more for the same party: a question or theme joins its goal', async () => {

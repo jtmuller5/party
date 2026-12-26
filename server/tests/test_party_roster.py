@@ -202,3 +202,16 @@ def test_a_draft_comes_with_tags(client, ada):
         got = roster.read_draft(conn, json.dumps({"name": "Pip", "role": "engineer", "prompt": "You build.", "tags": ["flutter", 3, "x" * 40, "speed"]}))
         assert got["tags"] == ["Flutter", "speed"]
         assert roster.read_draft(conn, '{"name": "Pip", "prompt": "You build.", "tags": null}')["tags"] == []
+
+
+def test_pinned_to_projects(client, project, ada):
+    pid = project["id"] if isinstance(project, dict) else project
+    assert ada["pins"] == []
+    assert client.patch(f"/roster/{ada['id']}", json={"pins": [pid, pid]}).json()["pins"] == [pid]
+    assert client.patch(f"/roster/{ada['id']}", json={"pins": ["p_no"]}).status_code == 400
+    assert client.post(f"/roster/{ada['id']}/duplicate", json={}).json()["pins"] == []   # its double is for something else
+    assert client.post("/roster", json={"name": "Bob", "role": "engineer", "pins": [pid]}).json()["pins"] == [pid]
+    with client.app.state.party.conn() as conn:
+        conn.execute("UPDATE party_roster SET pins = '[\"p_gone\"]' WHERE id = ?", (ada["id"],))
+        conn.commit()
+    assert next(a for a in client.get("/roster").json() if a["id"] == ada["id"])["pins"] == []

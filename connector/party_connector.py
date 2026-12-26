@@ -984,7 +984,8 @@ async def throw_party(goal: str, project: str = "", new_project: bool = False, w
     project: the project's name as the user said it. Needed unless new_project is true.
     new_project: true makes a new project for it, when the goal is something new.
     who: the user's own agents and groups that come along, as they said them, such as
-      ["Jax", "my app crew"]. Leave out if they named none; the coordinator then makes its own.
+      ["Jax", "my app crew"]. Leave out if they named none: those the user pinned to the
+      project come along by themselves, and the coordinator makes others.
     title: a short name you give it, such as "Slow start".
     coordinator_model, engineer_models, researcher_models, verifier_models: only if the user
       named models, as they said them. With several for a role, the coordinator chooses among
@@ -999,7 +1000,7 @@ async def throw_party(goal: str, project: str = "", new_project: bool = False, w
         raise ToolError("Nothing was started. Give the project it is for, or new_project true, not both. "
                         "If the user did not say, ask them.")
     p = None if new_project else await find_project(project)
-    crew = await find_crew(who) if who else []
+    crew = await find_crew(who) if who else [a for a in await party("GET", "/roster") if p["id"] in a.get("pins", [])] if p else []
     lead = await find_model(coordinator_model) if coordinator_model.strip() else None
     allowed = {role: [await find_model(m) for m in said] for role, said in (
         ("engineer", engineer_models), ("researcher", researcher_models), ("verifier", verifier_models)) if said}

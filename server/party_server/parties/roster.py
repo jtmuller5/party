@@ -39,12 +39,17 @@ def active(conn) -> list:
     return conn.execute("SELECT * FROM party_roster WHERE archived = 0 ORDER BY xp DESC, name COLLATE NOCASE").fetchall()
 
 
+def _here(conn, projects: list) -> list[str]:
+    """Those of [projects] there still are, each once."""
+    return [p for p in dict.fromkeys(projects) if conn.execute("SELECT 1 FROM projects WHERE id = ?", (p,)).fetchone()]
+
+
 def row(conn, r) -> dict:
     n = conn.execute("SELECT COUNT(DISTINCT m.party_id) n, SUM(m.status IN ('starting', 'working', 'checking')"
                      " AND p.status IN ('running', 'stalled')) busy FROM party_members m JOIN parties p ON p.id = m.party_id"
                      " WHERE m.roster_id = ?", (r["id"],)).fetchone()
     return {k: r[k] for k in ("id", "name", "role", "prompt", "model", "tasks", "created_at", "updated_at")} | {
-        "look": json.loads(r["look"] or "null"), "tags": json.loads(r["tags"]), "parties": n["n"], "working": bool(n["busy"]),
+        "look": json.loads(r["look"] or "null"), "tags": json.loads(r["tags"]), "pins": _here(conn, json.loads(r["pins"])), "parties": n["n"], "working": bool(n["busy"]),
         "skills": conn.execute("SELECT COUNT(*) FROM party_skills WHERE roster_id = ? AND dropped = 0", (r["id"],)).fetchone()[0],
         "proposes": bool(r["prompt_new"]), **xp.level_of(r["xp"])}
 
@@ -142,6 +147,7 @@ class AgentIn(BaseModel):
     model: str = ""   # '' follows the party's model for its role
     look: Optional[Look] = None   # without one, the app draws it from the id
     tags: list[str] = []
+    pins: list[str] = []   # project ids
 
 
 class AgentPatch(BaseModel):
@@ -151,6 +157,7 @@ class AgentPatch(BaseModel):
     model: Optional[str] = None
     look: Optional[Look] = None
     tags: Optional[list[str]] = None
+    pins: Optional[list[str]] = None
 
 
 def _checked(conn, body, own: str = "", gateway: str = "") -> dict:
@@ -173,6 +180,11 @@ def _checked(conn, body, own: str = "", gateway: str = "") -> dict:
         out["look"] = json.dumps(out["look"])
     if "tags" in out:
         out["tags"] = json.dumps(check_tags(conn, out["tags"]))
+    if "pins" in out:
+        pins = _here(conn, out["pins"])
+        if set(pins) != set(out["pins"]):
+            raise HTTPException(400, "pins: no such project")
+        out["pins"] = json.dumps(pins)
     return out
 
 
@@ -192,9 +204,9 @@ def add(body: AgentIn, app: Party = Depends(party)):
 
 def _insert(conn, new: dict, earned: int = 0, tasks: int = 0) -> str:
     roster_id, now = store.new_id("pa_"), time.time()
-    conn.execute("INSERT INTO party_roster (id, name, role, prompt, model, look, tags, xp, tasks, created_at, updated_at)"
-                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                 (roster_id, new["name"], new["role"], new["prompt"], new["model"], new.get("look", ""), new["tags"], earned, tasks, now, now))
+    conn.execute("INSERT INTO party_roster (id, name, role, prompt, model, look, tags, pins, xp, tasks, created_at, updated_at)"
+                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (roster_id, new["name"], new["role"], new["prompt"], new["model"], new.get("look", ""), new["tags"], new.get("pins", "[]"), earned, tasks, now, now))
     return roster_id
 
 

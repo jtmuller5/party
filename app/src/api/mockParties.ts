@@ -72,7 +72,7 @@ export const resetParties = () => {
 };
 
 const mine = (id: string, name: string, role: RosterAgent['role'], prompt: string, level: number, now: number): RosterAgent => ({
-  id, name, role, prompt, model: '', look: null, tags: [], skills: 0, proposes: false, tasks: level * 2, parties: level, working: false, level,
+  id, name, role, prompt, model: '', look: null, tags: [], pins: [], skills: 0, proposes: false, tasks: level * 2, parties: level, working: false, level,
   xp: 4 * (level - 1) ** 2 + 3, xp_level: 4 * (level - 1) ** 2, xp_next: 4 * level ** 2, created_at: now, updated_at: now,
 });
 
@@ -140,7 +140,7 @@ export function mockRoster(method: string, parts: string[], body: any, now: numb
   if (parts[1] === 'draft') return {name: 'Rae', role: 'engineer', prompt: `You work the way you were described: ${body.text}`, tags: ['React Native']};
   if (parts.length === 1) {
     if (method === 'GET') return [...all];
-    const made = {...mine(`pa_${all.length}`, body.name, body.role, body.prompt, 1, now), model: body.model, look: body.look, tags: body.tags ?? [], xp: 0, tasks: 0, parties: 0};
+    const made = {...mine(`pa_${all.length}`, body.name, body.role, body.prompt, 1, now), model: body.model, look: body.look, tags: body.tags ?? [], pins: body.pins ?? [], xp: 0, tasks: 0, parties: 0};
     all.push(made);
     return made;
   }

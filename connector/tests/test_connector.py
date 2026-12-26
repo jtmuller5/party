@@ -491,6 +491,13 @@ def test_a_party_with_nothing_said_keeps_the_defaults(parties):
     assert len(parties.posts()[-1][1]["crew"]) == 3
 
 
+def test_those_pinned_to_the_project_come_along(parties):
+    parties.answers["GET /roster"][2]["pins"] = ["p_2"]
+    assert run(pc.throw_party("Why is it slow?", project="lantern"))["came_along"] == ["Sage (verifier)"]
+    run(pc.throw_party("Why is it slow?", project="lantern", who=["Jax"]))   # those named, and nobody else
+    assert parties.posts()[-1][1]["crew"] == ["pa_Jax"]
+
+
 @pytest.mark.parametrize("kw,error", [
     ({}, "Give the project"), ({"project": "lantern", "new_project": True}, "not both"), ({"project": "banana"}, "No project"),
     ({"project": "lantern", "who": ["Jack"]}, "The user has: Jax"), ({"project": "lantern", "who": ["ghosts"]}, "nobody in it"),

@@ -4,10 +4,11 @@ import {Alert, ScrollView, Text, View} from 'react-native';
 import {errorText} from '../api/client';
 import {AgentFields, roleLabel, ROLES, RosterAgent, rosterApi, withTags} from '../api/roster';
 import {Header, HeaderAction} from '../components/ui';
-import {Button, Chips, Field, Heading, Note, Select} from '../loops/loop/form';
+import {Button, Chips, Field, Heading, Note, Select, SelectMany} from '../loops/loop/form';
 import {modelOptions, useModels} from '../loops/loop/store';
 import {useTooSmall} from './pieces';
 import {useNav} from '../nav';
+import {usePartyData} from '../store';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import {Figure} from './Figure';
@@ -18,7 +19,7 @@ import {TagsField} from './TagsField';
 import {AgentMemory} from './Memory';
 import type {PartyAgent} from '../api/parties';
 
-type Fields = AgentFields & {look: Look; tags: string[]};
+type Fields = AgentFields & {look: Look; tags: string[]; pins: string[]};
 
 /**
  * ONE OF YOUR AGENTS, or a new one. A new one can be described in a sentence: the server
@@ -30,7 +31,8 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
   const nav = useNav();
   const insets = useSafeAreaInsets();
   const models = useModels();
-  const [f, setF] = useState<Fields>(() => (agent ? {tags: agent.tags ?? [], name: agent.name, role: agent.role, prompt: agent.prompt, model: agent.model, look: lookFrom(agent.id, agent.look)} : {tags: [], name: '', role: from?.member.role ?? 'engineer', prompt: '', model: '', look: drawnLook(from?.member.id ?? String(Math.random()))}));
+  const [f, setF] = useState<Fields>(() => (agent ? {tags: agent.tags ?? [], pins: agent.pins ?? [], name: agent.name, role: agent.role, prompt: agent.prompt, model: agent.model, look: lookFrom(agent.id, agent.look)} : {tags: [], pins: [], name: '', role: from?.member.role ?? 'engineer', prompt: '', model: '', look: drawnLook(from?.member.id ?? String(Math.random()))}));
+  const {projects} = usePartyData();
   const small = useTooSmall();
   const gone = models?.find(m => m.id === f.model)?.unavailable;
   const [about, setAbout] = useState('');
@@ -122,6 +124,15 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
         <Note text={ROLES.find(r => r.value === f.role)!.detail} />
         <Heading text="Tags" />
         <TagsField tags={f.tags} onChange={tags => set({tags})} typed={typed} onType={setTyped} />
+        <Heading text="Pinned to" />
+        <SelectMany
+          title="Pinned to"
+          none="No project"
+          values={f.pins}
+          options={projects.filter(p => !p.archived || f.pins.includes(p.id)).map(p => ({value: p.id, label: p.name}))}
+          onChange={pins => set({pins})}
+        />
+        <Note text="It is ticked by itself when you throw a party there. You can still take it anywhere." />
         <Heading text="How it works" />
         <Field accessibilityLabel="Prompt" value={f.prompt} onChangeText={prompt => set({prompt})} multiline autoCapitalize="sentences" placeholder="You test on a small phone first. You report what you saw, with the steps to see it again." />
         <Note text="It reads this on every turn, in every party." />

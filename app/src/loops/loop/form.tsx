@@ -175,6 +175,7 @@ export function SelectMany<T extends string | number>({
   label,
   title,
   note,
+  none,
   values,
   options,
   onChange,
@@ -182,6 +183,8 @@ export function SelectMany<T extends string | number>({
   label?: string;
   title: string;
   note?: string;
+  /** What it says with nothing picked. Without it, the last one cannot be taken away. */
+  none?: string;
   values: T[];
   options: {value: T; label: string; detail?: string; disabled?: boolean}[];
   onChange: (v: T[]) => void;
@@ -191,7 +194,7 @@ export function SelectMany<T extends string | number>({
   const named = values.map(v => options.find(o => o.value === v)?.label ?? String(v));
   const toggle = (v: T) => {
     const next = values.includes(v) ? values.filter(x => x !== v) : [...values, v];
-    if (next.length) onChange(next);
+    if (next.length || none) onChange(next);
   };
   return (
     <View>
@@ -201,8 +204,8 @@ export function SelectMany<T extends string | number>({
         accessibilityLabel={title}
         onPress={() => setOpen(true)}
         style={{flexDirection: 'row', alignItems: 'center', backgroundColor: t.surfaceHigh, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 11}}>
-        <Text numberOfLines={2} style={{flex: 1, color: t.text, fontSize: 15}}>
-          {named.join(', ')}
+        <Text numberOfLines={2} style={{flex: 1, color: named.length ? t.text : t.faint, fontSize: 15}}>
+          {named.join(', ') || none}
         </Text>
         <ChevronDown color={t.muted} size={18} />
       </Pressable>

@@ -277,6 +277,8 @@ COLUMNS: list[tuple[str, str]] = [
     ("party_roster", "prompt_why TEXT NOT NULL DEFAULT ''"),
     # 2026-12-26: a specialty or a stack, to find an agent by.
     ("party_roster", "tags TEXT NOT NULL DEFAULT '[]'"),
+    # 2026-12-26: the projects an agent is picked for by itself.
+    ("party_roster", "pins TEXT NOT NULL DEFAULT '[]'"),
 ]
 
 

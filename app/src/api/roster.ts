@@ -17,6 +17,8 @@ export type RosterAgent = {
   look: Look | null;
   /** What you find it by: a specialty, a stack. A server from before 2026-12-26 sends none. */
   tags?: string[];
+  /** The projects it is ticked for by itself when you throw a party. */
+  pins?: string[];
   /** How many skills it has, and whether it asks to change its prompt. */
   skills?: number;
   proposes?: boolean;
@@ -33,7 +35,7 @@ export type RosterAgent = {
   updated_at: number;
 };
 
-export type AgentFields = Pick<RosterAgent, 'name' | 'role' | 'prompt' | 'model' | 'look' | 'tags'>;
+export type AgentFields = Pick<RosterAgent, 'name' | 'role' | 'prompt' | 'model' | 'look' | 'tags' | 'pins'>;
 export type AgentDraft = Pick<RosterAgent, 'name' | 'role' | 'prompt' | 'tags'>;
 
 const e = encodeURIComponent;
@@ -129,6 +131,20 @@ export function findAgents(all: RosterAgent[], query: string): RosterAgent[] {
   const near = (a: RosterAgent) => words.every(w => label(a).includes(w));
   const found = all.filter(a => words.every(w => `${label(a)}\n${a.prompt.toLowerCase()}`.includes(w)));
   return [...found.filter(near), ...found.filter(a => !near(a))];
+}
+
+const isPinned = (a: RosterAgent, project: string) => !!project && !!a.pins?.includes(project);
+
+/** Who is ticked at first for a party in [project]: those pinned to it. With none, the [last] party's, without those pinned to other projects. */
+export function crewFor(project: string, all: RosterAgent[], last: string[]): string[] {
+  const own = all.filter(a => isPinned(a, project)).map(a => a.id);
+  return own.length ? own : last.filter(id => !all.find(a => a.id === id)?.pins?.length);
+}
+
+/** [crew], ticked by hand, when the project changes: those pinned to the old one make room for those of the new one. */
+export function movedCrew(crew: string[], all: RosterAgent[], from: string, to: string): string[] {
+  const stay = crew.filter(id => !all.some(a => a.id === id && isPinned(a, from)));
+  return [...new Set([...stay, ...all.filter(a => isPinned(a, to)).map(a => a.id)])];
 }
 
 /** The tags in use, the most used first. */

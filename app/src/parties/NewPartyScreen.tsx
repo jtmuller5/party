@@ -3,7 +3,7 @@ import {Alert, ScrollView, View} from 'react-native';
 
 import {errorText} from '../api/client';
 import {MAX_AGENTS, MODEL_KEYS, partiesApi, Party, PartyModels, PartyPools} from '../api/parties';
-import {groupsApi, isGroup, PartyGroup, RosterAgent, rosterApi} from '../api/roster';
+import {crewFor, groupsApi, isGroup, movedCrew, PartyGroup, RosterAgent, rosterApi} from '../api/roster';
 import {throwConfetti} from '../components/Confetti';
 import {Header, HeaderAction} from '../components/ui';
 import {Button, Chip, Chips, Field, Heading, Note, Select} from '../loops/loop/form';
@@ -22,7 +22,7 @@ const EMPTY: PartyModels = {coordinator: '', engineer: '', researcher: '', verif
 /**
  * THROWING A PARTY: the goal, the project it is for (a new one is made and named by the
  * server), which of your own agents come along, and a model for each kind of agent. The
- * crew and the models start as the last party's.
+ * crew is those pinned to the project, or else the last party's; the models are the last party's.
  */
 export default function NewPartyScreen({projectId = '', onCreated}: {projectId?: string; onCreated: (p: Party) => void}) {
   const t = useTheme();
@@ -38,7 +38,10 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
   // As it was last set, once the server has said so; null leaves it to the server.
   const [maxAgents, setMaxAgents] = useState<number | null>(null);
   const [roster, setRoster] = useState<RosterAgent[]>([]);
-  const [crew, setCrew] = useState<string[]>([]);
+  const [last, setLast] = useState<string[]>([]);
+  // Who was ticked by hand; null until then.
+  const [ticked, setCrew] = useState<string[] | null>(null);
+  const crew = ticked ?? crewFor(project, roster, last);
   const [groups, setGroups] = useState<PartyGroup[]>([]);
   const [saving, setSaving] = useState(false);
 
@@ -58,7 +61,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
         if (d?.models) setModels({...EMPTY, ...d.models});
         if (d?.max_agents) setMaxAgents(n => n ?? d.max_agents);
         if (d?.pools) setPools(d.pools);
-        if (d?.crew) setCrew(c => (c.length ? c : d.crew!));
+        if (d?.crew) setLast(d.crew);
       })
       .catch(() => {});
     rosterApi
@@ -72,7 +75,11 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
     };
   }, []);
 
-  const toggle = (id: string) => setCrew(c => (c.includes(id) ? c.filter(x => x !== id) : [...c, id]));
+  const toggle = (id: string) => setCrew(crew.includes(id) ? crew.filter(x => x !== id) : [...crew, id]);
+  const move = (to: string) => {
+    if (ticked) setCrew(movedCrew(ticked, roster, project, to));
+    setProject(to);
+  };
   // Those of the last crew who have retired since do not count.
   const coming = crew.filter(id => roster.some(a => a.id === id));
   const makeAgent = () =>
@@ -80,7 +87,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
       <AgentScreen
         onSaved={a => {
           setRoster(r => [...r, a]);
-          setCrew(c => [...c, a.id]);
+          setCrew([...crew, a.id]);
         }}
       />
     ));
@@ -127,7 +134,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
         />
         <Note text="A goal or an open question. The coordinator plans it and gives out the work." />
         <Heading text="Project" />
-        <Select title="Project" value={project} options={places} onChange={setProject} />
+        <Select title="Project" value={project} options={places} onChange={move} />
         <Heading text="Your agents" />
         {groups.some(g => g.agents.length > 0) && (
           <View style={{flexDirection: 'row', flexWrap: 'wrap', marginBottom: 4}}>
@@ -141,7 +148,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
         )}
         {search.field}
         {search.found.map(a => (
-          <RosterRow key={a.id} agent={a} picked={crew.includes(a.id)} onPress={() => toggle(a.id)} />
+          <RosterRow key={a.id} agent={a} picked={crew.includes(a.id)} pinned={!!project && a.pins?.includes(project)} onPress={() => toggle(a.id)} />
         ))}
         <View style={{flexDirection: 'row', flexWrap: 'wrap'}}>
           <Button kind="text" label="New agent" onPress={makeAgent} />

@@ -302,7 +302,7 @@ work, and tagging it in the forum while it is `idle` makes your words its task.
 |---|---|
 | `GET /roster` | Your agents, the highest level first |
 | `POST /roster/draft` | `{text}` → `{name, role, prompt, tags}`: an agent from a description of it, written by a model. Saves nothing. Needs the gateway |
-| `POST /roster` | `{name, role, prompt?, model?, look?, tags?}` |
+| `POST /roster` | `{name, role, prompt?, model?, look?, tags?, pins?}` |
 | `PATCH /roster/{id}` | Any of the same. A new prompt holds from the agent's next turn, in every party |
 | `POST /roster/{id}/duplicate` | `{look?}`: another agent like it, with its skills and notes, under the next free name ("Max 2"). It starts at level 1 |
 | `DELETE /roster/{id}` | Retires it. It stays in the parties it is in |
@@ -330,6 +330,8 @@ work, and tagging it in the forum while it is `idle` makes your words its task.
 - **`model`**: `""` follows the party's model for its role.
 - **`tags`**: at most 8, of at most 24 characters: a specialty or a stack, to find an agent by. The
   coordinator sees them. A tag another agent has is spelled as it is there.
+- **`pins`**: ids of projects. The app ticks the agent by itself for a party in one of them, and the
+  connector brings it along there when nobody was named. It can go to any other project too.
 - **Skills** belong to the agent and come along to every party, in any project. On Claude Code they
   are a plugin of its own, loaded with `--plugin-dir`; other harnesses are told which files to read.
 - **Looking back**: when a party is over, each of your agents that worked in it gets a retro. One
