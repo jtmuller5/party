@@ -97,11 +97,15 @@ export function ZoomImage({
   const ty = useRef(new Animated.Value(0)).current;
   // The numbers behind the animated values, and where the current gesture started.
   const now = useRef({s: 1, t: {x: 0, y: 0}});
-  const start = useRef({s: 1, t: {x: 0, y: 0}, d: 0, mid: {x: 0, y: 0}, n: 0});
+  const start = useRef({s: 1, t: {x: 0, y: 0}, d: 0, mid: {x: 0, y: 0}, n: 0, origin: {x: 0, y: 0}});
   const tap = useRef({at: 0, x: 0, y: 0, downAt: 0, downX: 0, downY: 0, moved: false});
   const zoomed = useRef(false);
   const geo = useRef({shown, box});
   geo.current = {shown, box};
+  // By reference: a zoom draws the page anew with a new callback, and `set` must stay the same
+  // through that, or the effect below takes the picture back to fitted in the middle of a pinch.
+  const tell = useRef(onZoomed);
+  tell.current = onZoomed;
 
   const set = useCallback(
     (s: number, p: Pt, animate = false) => {
@@ -121,10 +125,10 @@ export function ZoomImage({
       const z = s > 1.01;
       if (z !== zoomed.current) {
         zoomed.current = z;
-        onZoomed?.(z);
+        tell.current?.(z);
       }
     },
-    [scale, tx, ty, onZoomed],
+    [scale, tx, ty],
   );
 
   // A new image, or a new box (a turned phone): back to fitted.
@@ -134,8 +138,10 @@ export function ZoomImage({
     x: pageX - layout.x - geo.current.box.width / 2,
     y: pageY - layout.y - geo.current.box.height / 2,
   });
+  // Where the view is on the page. A gesture keeps the one it began with: a later measurement would make the picture jump.
   const origin = useRef({x: 0, y: 0});
   const viewRef = useRef<View>(null);
+  const measure = () => viewRef.current?.measure?.((_x, _y, _w, _h, px, py) => (origin.current = {x: px ?? 0, y: py ?? 0}));
 
   const begin = (touches: readonly {pageX: number; pageY: number}[]) => {
     const n = touches.length;
@@ -143,7 +149,7 @@ export function ZoomImage({
       n >= 2
         ? centre((touches[0].pageX + touches[1].pageX) / 2, (touches[0].pageY + touches[1].pageY) / 2, origin.current)
         : centre(touches[0]?.pageX ?? 0, touches[0]?.pageY ?? 0, origin.current);
-    start.current = {s: now.current.s, t: {...now.current.t}, d: n >= 2 ? dist(touches[0], touches[1]) : 0, mid, n};
+    start.current = {s: now.current.s, t: {...now.current.t}, d: n >= 2 ? dist(touches[0], touches[1]) : 0, mid, n, origin: origin.current};
   };
 
   const responder = useMemo(
@@ -159,11 +165,11 @@ export function ZoomImage({
           if (touches.length !== start.current.n) begin(touches);   // a finger came or went
           const st = start.current;
           if (touches.length >= 2 && st.d > 0) {
-            const mid = centre((touches[0].pageX + touches[1].pageX) / 2, (touches[0].pageY + touches[1].pageY) / 2, origin.current);
+            const mid = centre((touches[0].pageX + touches[1].pageX) / 2, (touches[0].pageY + touches[1].pageY) / 2, st.origin);
             const s = clampScale((st.s * dist(touches[0], touches[1])) / st.d);
             set(s, zoomAbout(st.mid, mid, st.s, st.t, s));
           } else if (touches.length === 1) {
-            const p = centre(touches[0].pageX, touches[0].pageY, origin.current);
+            const p = centre(touches[0].pageX, touches[0].pageY, st.origin);
             set(now.current.s, {x: st.t.x + p.x - st.mid.x, y: st.t.y + p.y - st.mid.y});
           }
         },
@@ -179,7 +185,7 @@ export function ZoomImage({
   // Taps are read from the raw touches, which every view sees whoever has the gesture.
   const onTouchStart = (e: any) => {
     const n = e.nativeEvent;
-    viewRef.current?.measure?.((_x, _y, _w, _h, px, py) => (origin.current = {x: px ?? 0, y: py ?? 0}));
+    measure();
     tap.current = {...tap.current, downAt: Date.now(), downX: n.pageX, downY: n.pageY, moved: (n.touches?.length ?? 1) > 1};
   };
   const onTouchMove = (e: any) => {
@@ -208,6 +214,7 @@ export function ZoomImage({
       ref={viewRef}
       accessibilityLabel={label}
       style={{width: box.width, height: box.height, overflow: 'hidden', alignItems: 'center', justifyContent: 'center'}}
+      onLayout={measure}
       onTouchStart={onTouchStart}
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}

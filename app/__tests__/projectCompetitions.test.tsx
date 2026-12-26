@@ -5,7 +5,7 @@
  * large-text check.
  */
 import React from 'react';
-import {Dimensions, PixelRatio} from 'react-native';
+import {Dimensions, PixelRatio, StyleSheet} from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import {saveConnection} from '../src/api/client';
 import {appliesText, resultLine, eventSentence, eventsByRound, fmtDelta, pulse, stateText, statusLine} from '../src/api/competitions';
@@ -419,6 +419,31 @@ test('the viewer pages through the grid with n / total', async () => {
   const img = r.root.findAll(n => (n.type as unknown) === 'Image' && /selfcheck/.test(n.props.source?.uri ?? ''));
   expect(img.length).toBeGreaterThan(0);
   (globalThis as any).__windowWidth = undefined;
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('a pinch zooms and stays zoomed while the page is drawn anew around it', async () => {
+  const r = await mount(<ImageViewerScreen projectId="p1" slug="fig" paths={['a.png']} index={0} title="P1" />);
+  const view = () => r.root.findAll(n => (n.type as unknown) === 'View' && n.props.accessibilityLabel === 'Image 1 of 1')[0];
+  const shownScale = () => {
+    const styles = view().findAll(n => typeof n.type === 'string').map(n => StyleSheet.flatten(n.props.style) as any);
+    const by = styles.find(x => x?.transform)!.transform.find((x: any) => 'scale' in x).scale;
+    return typeof by === 'number' ? by : by.__getValue();
+  };
+  const fingers = (gap: number, time: number) => {
+    const touches = [{pageX: 200, pageY: 400 - gap / 2, identifier: 0}, {pageX: 200, pageY: 400 + gap / 2, identifier: 1}];
+    const bank = touches.map(x => ({touchActive: true, startPageX: x.pageX, startPageY: x.pageY, startTimeStamp: 1, currentPageX: x.pageX, currentPageY: x.pageY,
+      currentTimeStamp: time, previousPageX: x.pageX, previousPageY: x.pageY, previousTimeStamp: time - 1}));
+    return {nativeEvent: {touches, pageX: 200, pageY: 400}, touchHistory: {touchBank: bank, numberActiveTouches: 2, indexOfSingleActiveTouch: -1, mostRecentTimeStamp: time}};
+  };
+  await ReactTestRenderer.act(async () => view().props.onResponderGrant(fingers(100, 2)));
+  for (const [i, gap] of [120, 150, 200, 300].entries()) {
+    await ReactTestRenderer.act(async () => view().props.onResponderMove(fingers(gap, 3 + i)));
+    expect(shownScale()).toBeCloseTo(gap / 100);
+  }
+  expect(texts(r)).toContain('Double-tap to fit');
+  await ReactTestRenderer.act(async () => view().props.onResponderRelease(fingers(300, 9)));
+  expect(shownScale()).toBeCloseTo(3);
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
