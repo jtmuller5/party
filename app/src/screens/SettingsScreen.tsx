@@ -8,7 +8,7 @@ import {Sheet, SheetRow} from '../components/Sheet';
 import {toast} from '../components/Toast';
 import {Header} from '../components/ui';
 import {useNav} from '../nav';
-import {checkForUpdate, installUpdate, useUpdate} from '../selfUpdate';
+import {updater} from '../selfUpdate';
 import ModelsScreen, {useChoices} from './ModelsScreen';
 import {patchLocalSettings, refresh, resetData, usePartyData} from '../store';
 import {useTheme} from '../theme';
@@ -105,7 +105,7 @@ export default function SettingsScreen() {
   const d = usePartyData();
   const {label: chatLabel} = useChoices();
   const nav = useNav();
-  const update = useUpdate();
+  const update = updater.useUpdate();
   const updateDetail = conn?.demo
     ? 'Not in demo mode'
     : update.status === 'available'
@@ -204,7 +204,7 @@ export default function SettingsScreen() {
           }
           detail={updateDetail}
           disabled={update.status === 'checking' || update.status === 'downloading' || !!conn?.demo}
-          onPress={() => (update.status === 'available' ? installUpdate() : checkForUpdate(true))}
+          onPress={() => (update.status === 'available' ? updater.install() : updater.check(true))}
         />
 
         <View style={{height: 24}} />

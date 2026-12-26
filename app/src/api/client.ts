@@ -238,7 +238,6 @@ export const api = {
   suggestions: () => call<unknown>('GET', '/projects/suggestions').then(list<Suggestion>('suggestions')),
   dismissSuggestion: (path: string) => call<unknown>('POST', '/projects/suggestions/dismiss', {path}),
 
-  latestRelease: () => call<import('../selfUpdate').Release>('GET', '/releases/android/latest'),
 
   settings: () => call<Settings>('GET', '/settings'),
   updateSettings: (patch: Partial<Settings>) => call<Settings>('PATCH', '/settings', patch),

@@ -2,7 +2,7 @@ import React from 'react';
 import {ActivityIndicator, Pressable, Text, View} from 'react-native';
 import {Download} from 'lucide-react-native';
 
-import {dismissUpdate, installUpdate, useUpdate} from '../selfUpdate';
+import {updater} from '../selfUpdate';
 import {useTheme} from '../theme';
 
 /**
@@ -13,9 +13,8 @@ import {useTheme} from '../theme';
  */
 export function UpdateBar({bottomInset = 0}: {bottomInset?: number}) {
   const t = useTheme();
-  const u = useUpdate();
-  const offered = u.latest && (u.status === 'available' || u.status === 'downloading' || u.status === 'installing' || (u.status === 'error' && u.latest));
-  if (!offered || !u.latest || u.dismissed === u.latest.build) return null;
+  const u = updater.useUpdate();
+  if (u.offered == null || !u.latest) return null;
   const busy = u.status === 'downloading' || u.status === 'installing';
   const label =
     u.status === 'downloading'
@@ -33,12 +32,12 @@ export function UpdateBar({bottomInset = 0}: {bottomInset?: number}) {
           {label}
         </Text>
         {!busy && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Later" hitSlop={8} onPress={dismissUpdate} style={{paddingHorizontal: 10, paddingVertical: 4}}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Later" hitSlop={8} onPress={updater.dismiss} style={{paddingHorizontal: 10, paddingVertical: 4}}>
             <Text style={{color: t.muted, fontWeight: '600'}}>Later</Text>
           </Pressable>
         )}
         {!busy && (
-          <Pressable accessibilityRole="button" accessibilityLabel="Update" hitSlop={8} onPress={installUpdate} style={{paddingHorizontal: 10, paddingVertical: 4}}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Update" hitSlop={8} onPress={updater.install} style={{paddingHorizontal: 10, paddingVertical: 4}}>
             <Text style={{color: t.accent, fontWeight: '700'}}>{u.status === 'error' ? 'Try again' : 'Update'}</Text>
           </Pressable>
         )}

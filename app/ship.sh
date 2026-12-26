@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Ship the Party phone app: build the arm64 release APK and publish it to a Party server,
-# which the app updates itself from (src/selfUpdate.ts, SelfUpdate.kt).
+# which the app updates itself from (src/selfUpdate.ts, updatekit).
 #
 # The build number is the Unix time, captured once: the APK is built with it as its
 # versionCode and published with it as `build`, which the app compares with its own.

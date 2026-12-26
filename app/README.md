@@ -21,7 +21,7 @@ number (versionCode) and publishes it to the server in `PARTY_URL`/`PARTY_TOKEN`
 checks `GET /releases/android/latest` on launch and on resume (at most every ten
 minutes), offers a newer build in a bar above the tabs, downloads it with progress,
 checks its sha256 and hands it to the package installer (`src/selfUpdate.ts`,
-`android/.../SelfUpdate.kt`). Settings shows the installed build and Check for updates.
+on the shared `updatekit` package). Settings shows the installed build and Check for updates.
 
 **The home screen widget** (Android, `android/.../widget/`, `src/widget.ts`) is every
 project's icon in a scrolling grid. It fills itself from `GET /projects` (pinned first, then
