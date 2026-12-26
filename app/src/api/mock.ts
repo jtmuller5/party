@@ -111,6 +111,8 @@ function seed(): DB {
   messages[messages.length - 1].kind = 'party';
   say('c_coord', 'assistant', 'Engineer 1 measures it again. I hold the merge until then.', 0.11 * H);
   say('c_eng1', 'user', 'Load the icons after the first screen.', 0.4 * H);
+  say('c_eng1', 'user', 'Verifier 1 commented in thread 3, "Load the icons after the first screen":\n\n@Engineer 1 ten starts are enough, **five before and five after**.', 0.3 * H);
+  messages[messages.length - 1].kind = 'party';
   say('c_eng1', 'assistant', 'The icons load after the first frame now. I am timing ten cold starts to be sure.', 0.1 * H);
   say('c_icon', 'user', 'Draw a launcher icon: a pixel knight on a stone block.', 5.2 * H);
   say(
@@ -141,6 +143,11 @@ function seed(): DB {
     steps.push({id: ++sid, chat_id, turn, kind, name, summary, created_at: now - ago});
   step('c_icon', 1, 'tool', 'Read', 'src/units/pixels.ts', 5.1 * H);
   step('c_icon', 1, 'tool', 'Bash', 'node tool/render-icon.js', 5.05 * H);
+  step('c_eng1', 1, 'tool', 'Edit', 'app/src/App.tsx', 0.39 * H);
+  step('c_eng1', 1, 'text', '', 'The icons are behind the first frame now. Building it to **time the start**.', 0.37 * H);
+  step('c_eng1', 1, 'tool', 'Bash', 'sleep 595; cat build.log', 0.35 * H);
+  step('c_eng1', 1, 'tool', 'mcp__party__forum_comment', 'Timing it before and after.', 0.2 * H);
+  step('c_eng1', 1, 'text', '', 'The icons load after the first frame now. I am timing…', 0.11 * H);
   step('c_units', 1, 'thinking', '', 'The grid sizes its columns like a max-extent grid.', 0.14 * H);
   step('c_units', 1, 'tool', 'Read', 'lib/units/units_view.dart', 0.13 * H);
   step('c_units', 1, 'tool', 'Bash', 'npx jest __tests__/sprites.test.ts', 0.11 * H);

@@ -198,7 +198,6 @@ export const partiesApi = {
   /** One of your own agents joins a party that is under way. */
   bring: (id: string, agent: string) => call<unknown>('POST', `/parties/${e(id)}/crew`, {agent}),
   thread: (id: string, thread: number) => call<ThreadDetail>('GET', `/parties/${e(id)}/threads/${thread}`),
-  post: (id: string, title: string, body: string) => call<ThreadDetail>('POST', `/parties/${e(id)}/threads`, {title, body}),
   comment: (id: string, thread: number, body: string) => call<ThreadDetail>('POST', `/parties/${e(id)}/threads/${thread}/comments`, {body}),
 };
 
@@ -279,7 +278,8 @@ export function updatePreview(u: PartyUpdate): {text: string; more: boolean} {
   return {text, more: text !== body};
 }
 
-const plain = (text: string) =>
+/** Markdown as one line of plain words. */
+export const plain = (text: string) =>
   text
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/(^|\s)(#{1,6}|[-*>])\s+/g, '$1')

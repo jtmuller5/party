@@ -1,6 +1,6 @@
 import React, {useCallback, useState} from 'react';
 import {Alert, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
-import {Settings2, SquarePen, Users} from 'lucide-react-native';
+import {MessageCircle, Settings2, Users} from 'lucide-react-native';
 
 import {newsOf, partiesApi, Party, PartyQuestion, PartyThread, roomLine} from '../api/parties';
 import {errorText} from '../api/client';
@@ -14,7 +14,6 @@ import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import {AgentRow} from './AgentRow';
 import CrewScreen from './CrewScreen';
-import {NewPostSheet} from './NewPostSheet';
 import {PartySettingsSheet} from './PartySettingsSheet';
 import {Fab, usePolled} from './pieces';
 import {Post, UpdatePost} from './Post';
@@ -47,7 +46,7 @@ export default function PartyRoomScreen({
   const insets = useSafeAreaInsets();
   const get = useCallback(() => partiesApi.get(id), [id]);
   const {data, error, load} = usePolled(get, 5000);
-  const [sheet, setSheet] = useState<'settings' | 'add' | 'crash' | 'post' | null>(null);
+  const [sheet, setSheet] = useState<'settings' | 'add' | 'crash' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const changed = () => {
     load();
@@ -121,8 +120,7 @@ export default function PartyRoomScreen({
           return <Post key={thread.id} partyId={id} thread={thread} agent={agent} by={by} onOpen={() => (session ? openLoopChat(nav, session, thread.title) : openThread(thread))} onComments={() => openThread(thread)} />;
         })}
       </ScrollView>
-      <Fab icon={SquarePen} label="New post" onPress={() => setSheet('post')} bottom={16 + insets.bottom} />
-      <NewPostSheet open={sheet === 'post'} onClose={() => setSheet(null)} partyId={id} agents={agents} onPosted={changed} />
+      <Fab icon={MessageCircle} label="Message coordinator" onPress={() => openLoopChat(nav, party.coordinator_chat, 'Coordinator')} bottom={16 + insets.bottom} />
       <AddSheet open={sheet === 'add'} onClose={() => setSheet(null)} party={party} onAdded={changed} />
       <CrashSheet open={sheet === 'crash'} onClose={() => setSheet(null)} party={party} onCrashed={changed} />
       <PartySettingsSheet

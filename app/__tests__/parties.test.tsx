@@ -12,6 +12,7 @@ import {facesOf} from '../src/parties/AgentRow';
 import {formation} from '../src/parties/Formation';
 import {drawnLook, lookFrom, shade} from '../src/parties/look';
 import {mentioned} from '../src/parties/Mentions';
+import {noteParts, stepWords, trailOf} from '../src/screens/ChatTrail';
 import {layout, press, settle, startApp, texts, type, unboundedRowTexts, R} from './helpers';
 
 beforeAll(() => {
@@ -206,6 +207,38 @@ test('a post opens the whole session of its agent, and one without an agent its 
   await done(r);
 });
 
+test('an agent\'s session reads: what it said, its waits, its tools and what others told it, in words', async () => {
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, /^Party Make/);
+  await press(r, "Engineer 1's session, working");
+  const all = texts(r);
+  for (const x of ['Building it to ', 'Waited 10 minutes', 'Commented in the forum', 'Verifier 1 commented', 'ten starts are enough, five before and five after']) expect(all).toContain(x);
+  for (const x of ['sleep 595', 'mcp__', 'thread 3', 'thought']) expect(all).not.toContain(x);
+  expect(all.match(/The icons load after the first frame now/g)).toHaveLength(1);   // the reply, not said twice
+  await narrow(r, 'session');
+  await done(r);
+});
+
+test('steps and party messages in words', () => {
+  const words = (name: string, summary: string, now = false) => {
+    const w = stepWords({name, summary}, now);
+    return `${w.label}|${w.detail}`;
+  };
+  expect(words('Bash', 'sleep 60', true)).toBe('Waiting 1 minute|');
+  expect(words('Bash', 'sleep 45 && ls')).toBe('Waited 45 seconds|');
+  expect(words('Bash', 'sleep 1; ls')).toBe('Bash|sleep 1; ls');
+  expect(words('Bash', 'npx jest')).toBe('Bash|npx jest');
+  expect(words('mcp__playwright__browser_take_screenshot', 'a.png')).toBe('Browser take screenshot|a.png');
+  expect(noteParts('Jax finished "It" (thread 12).\nIts checker: OK.')).toEqual({head: 'Jax finished "It".', said: 'Its checker: OK.'});
+  expect(noteParts('Coordinator answered your question in thread 9, "Say "yes" to it":\n\nYes.')).toEqual({head: 'Coordinator answered your question', said: 'Yes.'});
+  const x = (kind: string, summary = '') => ({kind, summary}) as any;
+  const cut = (steps: any[], reply?: string) => trailOf(steps, reply).map(g => (g.said ? 'said' : g.steps.length));
+  expect(cut([x('tool'), x('thinking'), x('text', 'Hm'), x('tool'), x('text', 'All  done…')], 'All done now.')).toEqual([2, 'said', 1]);
+  expect(cut([x('text', 'Hm'), x('tool')], 'Hm')).toEqual([1]);
+  expect(cut([x('text', 'Hm'), x('tool')])).toEqual(['said', 1]);
+});
+
 test('the faces: whoever works is on the left, and a face opens its session', async () => {
   const r = await startApp();
   await press(r, 'Parties');
@@ -264,13 +297,13 @@ test('a thread shows the result and what its checker flagged', async () => {
   await done(r);
 });
 
-test('the coordinator has a chat of its own, with what the party told it folded away', async () => {
+test('the coordinator has a chat of its own, with what the party told it in short', async () => {
   const r = await startApp();
   await press(r, 'Parties');
   await press(r, /^Party Make/);
   await press(r, /^Coordinator's session/);
   expect(texts(r)).toContain('Engineer 1 finished "Load the icons after the first screen".');
-  expect(texts(r)).not.toContain('Its checker: FLAGGED');
+  expect(texts(r)).toContain('Its checker: FLAGGED');   // the first lines of it, not only who
   await narrow(r, 'coordinator chat');
   await press(r, 'Show the party update');
   expect(texts(r)).toContain('Its checker: FLAGGED');
@@ -312,10 +345,12 @@ test('agents can be read and stopped; a new thread; models change; delete asks f
   await press(r, 'Stop');
   expect(texts(r)).toContain('Stopped');
 
-  await press(r, 'New post');
-  await type(r, 'Post message', 'Also look at the Mac.');
-  await press(r, 'Post');
+  expect(labels(r, /^New post$/)).toEqual([]);
+  await press(r, 'Message coordinator');
+  await type(r, 'Message', 'Also look at the Mac.');
+  await press(r, 'Send');
   expect(texts(r)).toContain('Also look at the Mac.');
+  await press(r, 'Back');
 
   await press(r, 'Party settings');
   await press(r, '8');

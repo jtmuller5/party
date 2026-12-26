@@ -9,23 +9,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import {
-  Brain,
-  ChevronDown,
-  ChevronRight,
-  ExternalLink,
-  FileText,
-  Globe,
-  ListChecks,
-  LucideIcon,
-  Network,
-  PartyPopper,
-  Pencil,
-  Search,
-  SquareTerminal,
-  TriangleAlert,
-  Wrench,
-} from 'lucide-react-native';
+import {ExternalLink} from 'lucide-react-native';
 
 import {answerText, Attachment, ChatEffort, ChatItem, ChatMessage, ChatModel, ChatView, QuestionAnswers, QuestionCard} from 'chatkit';
 
@@ -34,9 +18,10 @@ import {useNav} from '../nav';
 import {api, errorText, uploadSource} from '../api/client';
 import type {Chat, Message, Step} from '../api/types';
 import {toast} from '../components/Toast';
-import {ErrorNote, Header, HeaderAction, IconAction, Loading, Md} from '../components/ui';
+import {ErrorNote, Header, HeaderAction, IconAction, Loading} from '../components/ui';
 import {refresh, usePartyData} from '../store';
 import {useTheme} from '../theme';
+import {PartyNote, Said, StepGroup, trailOf} from './ChatTrail';
 import {useChoices} from './ModelsScreen';
 
 /**
@@ -319,7 +304,7 @@ export default function ChatScreen({
 
   /**
    * Messages and steps as one list, by time: the steps between two messages are one
-   * group, and steps after the last message while a turn runs are the live group, which
+   * group (or more, around what was said on the way), and steps after the last message while a turn runs are the live group, which
    * the chat shows as its working line.
    */
   // The newest answer() for the question cards, so the list below need not change with it.
@@ -330,10 +315,15 @@ export default function ChatScreen({
     const items: ChatItem[] = [];
     const msgs = [...messages].sort((a, b) => a.created_at - b.created_at || a.id - b.id);
     let si = 0;
+    // What was said on the way stands between the boxes of tool calls, as it was said.
+    const trail = (group: Step[], reply?: string) => {
+      for (const x of trailOf(group, reply))
+        items.push({kind: 'custom', key: `g-${x.steps[0].id}`, render: () => (x.said ? <Said text={x.steps[0].summary} /> : <StepGroup steps={x.steps} live={false} />)});
+    };
     for (const m of msgs) {
       const group: Step[] = [];
       while (si < steps.length && steps[si].created_at < m.created_at) group.push(steps[si++]);
-      if (group.length) items.push({kind: 'custom', key: `g-${group[0].id}`, render: () => <StepGroup steps={group} live={false} />});
+      trail(group, m.role === 'assistant' ? m.text : undefined);
       if (m.kind === 'party') {
         items.push({kind: 'custom', key: `p-${m.id}`, render: () => <PartyNote text={m.text} />});
         continue;
@@ -356,8 +346,11 @@ export default function ChatScreen({
         });
       }
     }
-    const rest = steps.slice(si);
-    if (rest.length && !busyNow) items.push({kind: 'custom', key: `g-${rest[0].id}`, render: () => <StepGroup steps={rest} live={false} />});
+    // While it works, the tool calls since it last said something are the live box.
+    let rest = steps.slice(si);
+    const live = busyNow ? rest.map(x => x.kind).lastIndexOf('text') + 1 : rest.length;
+    trail(rest.slice(0, live));
+    rest = rest.slice(live);
     return {items, rest};
   }, [messages, steps, answering, busyNow]);
   const working = useMemo(() => <StepGroup steps={rest} live />, [rest]);
@@ -434,98 +427,3 @@ const EFFORTS: ChatEffort[] = [
   {id: 'xhigh', label: 'Extra high', short: 'X-high'},
   {id: 'max', label: 'Max'},
 ];
-
-const ICONS: Record<string, LucideIcon> = {
-  Bash: SquareTerminal,
-  Read: FileText,
-  Write: Pencil,
-  Edit: Pencil,
-  MultiEdit: Pencil,
-  NotebookEdit: Pencil,
-  Grep: Search,
-  Glob: Search,
-  WebFetch: Globe,
-  WebSearch: Globe,
-  Task: Network,
-  Agent: Network,
-  TodoWrite: ListChecks,
-};
-
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-
-function StepLine({step}: {step: Step}) {
-  const t = useTheme();
-  if (step.kind === 'tool' || step.kind === 'error') {
-    const Icon = step.kind === 'error' ? TriangleAlert : ICONS[step.name] ?? Wrench;
-    return (
-      <View style={{flexDirection: 'row', alignItems: 'center', paddingVertical: 3}}>
-        <Icon color={step.kind === 'error' ? t.error : t.muted} size={15} />
-        <Text numberOfLines={1} style={{flex: 1, marginLeft: 8, fontSize: 13, color: t.muted}}>
-          <Text style={{color: step.kind === 'error' ? t.error : t.text, fontWeight: '600'}}>{step.name || 'Error'}</Text>
-          {step.summary ? ` · ${step.summary}` : ''}
-        </Text>
-      </View>
-    );
-  }
-  const thinking = step.kind === 'thinking';
-  return (
-    <View style={{flexDirection: 'row', paddingVertical: 3}}>
-      {thinking ? <Brain color={t.faint} size={15} style={{marginTop: 2}} /> : <View style={{width: 15}} />}
-      <View style={{flex: 1, marginLeft: 8}}>
-        <Md text={step.summary} small muted={thinking} />
-      </View>
-    </View>
-  );
-}
-
-/** What a party told its agent ("Engineer 1 finished …"): one line, all of it after a tap. */
-function PartyNote({text}: {text: string}) {
-  const t = useTheme();
-  const [open, setOpen] = useState(false);
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={open ? 'Hide the party update' : 'Show the party update'}
-      onPress={() => setOpen(o => !o)}
-      style={{flexDirection: 'row', alignItems: 'flex-start', paddingVertical: 6, paddingHorizontal: 4}}>
-      <PartyPopper color={t.faint} size={15} style={{marginTop: 2}} />
-      <Text numberOfLines={open ? undefined : 1} style={{flex: 1, marginLeft: 8, color: t.muted, fontSize: 13, lineHeight: 18}}>
-        {open ? text : text.split('\n')[0]}
-      </Text>
-    </Pressable>
-  );
-}
-
-/**
- * A turn's steps as one block: how many, and the newest; a tap shows them all. Live, it
- * spins and the newest step changes as the turn goes.
- */
-// Drawn again only when its steps change: the page polls every 2 s and hands over new
-// arrays each time (2026-12-20).
-const StepGroup = React.memo(StepGroupRow, (a, b) =>
-  a.live === b.live && a.steps.length === b.steps.length && a.steps.every((s, i) => s === b.steps[i] || (s.id === b.steps[i].id && s.summary === b.steps[i].summary)),
-);
-
-function StepGroupRow({steps, live}: {steps: Step[]; live: boolean}) {
-  const t = useTheme();
-  const [open, setOpen] = useState(false);
-  const tools = steps.filter(s => s.kind === 'tool').length;
-  const label = plural(tools, 'tool call') + (steps.length > tools ? ` · ${plural(steps.length - tools, 'thought')}` : '');
-  const latest = steps[steps.length - 1];
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`Steps: ${label}`}
-      onPress={() => setOpen(o => !o)}
-      style={{marginVertical: 6, padding: 10, borderRadius: 12, borderWidth: 1, borderColor: t.line, backgroundColor: t.surface}}>
-      <View style={{flexDirection: 'row', alignItems: 'center'}}>
-        {live && <ActivityIndicator size="small" color={t.accent} style={{transform: [{scale: 0.75}], marginRight: 6}} />}
-        <Text numberOfLines={1} style={{flex: 1, color: t.muted, fontSize: 12}}>
-          {live ? (steps.length ? `Working · ${label}` : 'Working…') : label}
-        </Text>
-        {open ? <ChevronDown color={t.faint} size={16} /> : <ChevronRight color={t.faint} size={16} />}
-      </View>
-      {open ? steps.map(s => <StepLine key={s.id} step={s} />) : latest ? <StepLine step={latest} /> : null}
-    </Pressable>
-  );
-}
