@@ -8,7 +8,7 @@ with Claude Code in any project from your phone.
 | Path | What |
 |---|---|
 | `server/` | `party-server`: a small FastAPI + SQLite server that runs on the machine with your projects. Projects, chats (Claude Code sessions), agents and their question cards |
-| `cli/` | `party-hook` (a Claude Code hook that registers every session) and `party-ask` (lets a session ask you questions, and ask you for a secret or a file with a drop) |
+| `cli/` | `party-hook` (a Claude Code hook that registers every session) and `party-ask` (lets a session ask you questions, and ask you for a secret or a file with a drop), and `party-status` (every party and how it is going, in one text short enough for an SMS) |
 | `app/` | The React Native app |
 | `connector/` | An MCP server that lets Claude, voice chat included, send work to your projects ([docs/connector.md](docs/connector.md)) |
 | `skills/` | Claude Code skills: `party` (`party-ask`), `todo` (leave a todo on a project), `loops` (a project's loops) and `compete` (a project's competitions, with the runner Party starts) |
@@ -126,7 +126,7 @@ uv tool install ./cli
 
 To upgrade after pulling, run `uv tool install --force --reinstall ./cli`; without
 `--reinstall`, uv reuses its cached build of the same version. The install puts
-`party-hook` and `party-ask` on your PATH (usually `~/.local/bin`). They use
+`party-hook`, `party-ask` and `party-status` on your PATH (usually `~/.local/bin`). They use
 only the Python standard library.
 
 On the server's own machine they read the token from `~/.config/party/token`. On any

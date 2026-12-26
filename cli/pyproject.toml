@@ -1,7 +1,7 @@
 [project]
 name = "party-cli"
 version = "0.1.0"
-description = "Party's Claude Code hook (party-hook) and question cards from a session (party-ask). Stdlib only."
+description = "Party's Claude Code hook (party-hook) and question cards from a session (party-ask), and the parties in one text (party-status). Stdlib only."
 license = "MIT"
 requires-python = ">=3.11"
 dependencies = []
@@ -9,6 +9,7 @@ dependencies = []
 [project.scripts]
 party-hook = "party_cli.hook:main"
 party-ask = "party_cli.ask:main"
+party-status = "party_cli.status:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
