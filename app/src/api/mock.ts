@@ -356,6 +356,7 @@ function seed(): DB {
         id, label, base_url: '', name: id, has_key: false, context: null, max_output: null, builtin: true,
       })),
       {id: 'm_qwen', label: 'Local Qwen on the workstation', base_url: 'http://workstation.local:8000', name: 'qwen3-coder-30b-instruct', has_key: false, context: 120000, max_output: 8000, builtin: false},
+      {id: 'm_small', label: 'The quick one', base_url: 'http://workstation.local:8002', name: 'quick', has_key: false, context: 32768, max_output: 8000, builtin: false},
       {id: 'm_big', label: 'The big one', base_url: 'http://workstation.local:8001', name: 'big', has_key: false, context: null, max_output: null, unavailable: 'Its server does not answer', builtin: false},
     ],
     secrets: {2: {'API key': 'sk-demo-1f2e3d4c5b6a'}},

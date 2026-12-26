@@ -184,7 +184,7 @@ export type LoopDetail = Loop & {
   runs?: LoopRun[];
 };
 
-export type ModelInfo = {id: string; label: string; /** Why it cannot be used now. */ unavailable?: string; short?: string; enabled?: boolean; local?: boolean; codex?: boolean; antigravity?: boolean};
+export type ModelInfo = {id: string; label: string; /** Why it cannot be used now. */ unavailable?: string; /** Tokens it holds, where that is known. */ context?: number | null; short?: string; enabled?: boolean; local?: boolean; codex?: boolean; antigravity?: boolean};
 /** What starts an "On events only" loop (2026-11-21): mail rules and a webhook. */
 export type MailAccount = {id: string; name: string; address: string; enabled: boolean; last_status?: string; credential: boolean};
 export type MailRule = {id: string; account_id: string | null; kind: 'sender' | 'subject' | 'text'; pattern: string; project_id: string | null; project_name?: string; enabled: boolean};

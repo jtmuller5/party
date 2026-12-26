@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from ..state import Party, party
-from . import overviews, questions, roster, store, tools
+from . import overviews, pools, questions, roster, store, tools
 from .engine import Refused
 from .store import USER
 
@@ -71,7 +71,9 @@ def create(body: PartyIn, app: Party = Depends(party)):
         raise HTTPException(400, f"goal: at most {GOAL_MAX} characters")
     with app.conn() as conn:
         app.parties.check_pools(conn, body.pools)
-        app.parties.check_models(conn, body.models)   # before a folder is made for it
+        # Before a folder is made for it: what is picked, and what the rest would be.
+        app.parties.check_models(conn, body.models)
+        app.parties.check_models(conn, pools.merged(app.parties.defaults(conn), app.parties.last_pools(conn), body.models, body.pools)[0])
         roster.picked(conn, body.crew)
         if body.project_id and not conn.execute("SELECT 1 FROM projects WHERE id = ?", (body.project_id,)).fetchone():
             raise HTTPException(404, "no such project")

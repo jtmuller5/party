@@ -120,7 +120,7 @@ export function Select<T extends string | number>({
   label?: string;
   title: string;
   value: T | null;
-  options: {value: T; label: string; detail?: string}[];
+  options: {value: T; label: string; detail?: string; disabled?: boolean}[];
   onChange: (v: T) => void;
   disabled?: boolean;
   placeholder?: string;
@@ -156,6 +156,7 @@ export function Select<T extends string | number>({
             key={String(o.value)}
             label={o.label}
             detail={o.detail}
+            disabled={o.disabled}
             selected={o.value === value}
             onPress={() => {
               setOpen(false);
@@ -182,7 +183,7 @@ export function SelectMany<T extends string | number>({
   title: string;
   note?: string;
   values: T[];
-  options: {value: T; label: string; detail?: string}[];
+  options: {value: T; label: string; detail?: string; disabled?: boolean}[];
   onChange: (v: T[]) => void;
 }) {
   const t = useTheme();
@@ -208,7 +209,7 @@ export function SelectMany<T extends string | number>({
       <Sheet open={open} onClose={() => setOpen(false)} title={title}>
         {!!note && <Text style={{color: t.muted, fontSize: 13, lineHeight: 18, paddingHorizontal: 16, paddingBottom: 6}}>{note}</Text>}
         {options.map(o => (
-          <SheetRow key={String(o.value)} label={o.label} detail={o.detail} selected={values.includes(o.value)} onPress={() => toggle(o.value)} />
+          <SheetRow key={String(o.value)} label={o.label} detail={o.detail} disabled={o.disabled} selected={values.includes(o.value)} onPress={() => toggle(o.value)} />
         ))}
       </Sheet>
     </View>

@@ -126,6 +126,32 @@ def off(conn, model: str, gateway: str = "", ask: bool = False) -> str:
     return why
 
 
+# An agent's instructions and tools take about 14k tokens before it has read anything, and up to
+# 8k are kept for its answer. A party's coordinator on a model of 32k was full after looking
+# around, three times over, and never got to its plan (2026-12-25). The app has the same number
+# (app/src/api/parties.ts).
+AGENT_CONTEXT = 64_000
+
+
+def too_small(conn, model: str, gateway: str = "") -> str:
+    """Why [model] cannot hold the work of an agent, '' when it can or its size is not known."""
+    if model.startswith(PREFIX):
+        r = conn.execute("SELECT context FROM models WHERE id = ?", (model,)).fetchone()
+        size = r["context"] if r else None
+    elif not model.startswith((gw.PREFIX, *DOOR_PREFIX)):
+        return ""   # the plans' own models are all large
+    else:
+        plain = gw.PREFIX + model.removeprefix(gw.PREFIX)
+        size = next((m.get("context") for m in gw.models(gateway) if m["id"] == plain), None)
+    if not size or size >= AGENT_CONTEXT:
+        return ""
+    return f"{label(conn, model, gateway)} is too small for an agent: it holds {_k(size)} tokens, and an agent needs {_k(AGENT_CONTEXT)}"
+
+
+def _k(n: int) -> str:
+    return f"{n // 1024 if n % 1024 == 0 else round(n / 1000)}k"
+
+
 def label(conn, model: str, gateway: str = "") -> str:
     """A model as a person knows it."""
     if model.startswith(PREFIX):

@@ -2,10 +2,11 @@ import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
 import {PartyPopper, Bot, Code, Crown, LucideIcon, Search, ShieldCheck, TestTubeDiagonal, User} from 'lucide-react-native';
 
-import {AuthorRole, CheckState, checkText, ModelKey, MODEL_KEYS, canCheck, Party, PartyAgent, PartyModels, PartyPools} from '../api/parties';
+import {AuthorRole, CheckState, checkText, ModelKey, MODEL_KEYS, canCheck, Party, tooSmall, PartyAgent, PartyModels, PartyPools} from '../api/parties';
 import {errorText} from '../api/client';
 import {Heading, Note, Select, SelectMany} from '../loops/loop/form';
 import {modelOptions, useModels} from '../loops/loop/store';
+import {usePartyData} from '../store';
 import {Theme, useTheme} from '../theme';
 import {Portrait} from './Figure';
 import {Look, lookFrom} from './look';
@@ -111,9 +112,18 @@ export function partyColor(t: Theme, p: Party): string {
   return t.faint;
 }
 
+/** Why a model has no room for an agent's work, '' when it has. No id is what chats run on. */
+export function useTooSmall(): (id: string) => string {
+  const known = useModels();
+  const {settings} = usePartyData();
+  return id => tooSmall(known?.find(m => m.id === (id || settings.chat_model))?.context);
+}
+
 /** One model for the coordinator and one for each pool of agents. */
 export function ModelFields({models, pools = {}, onChange}: {models: PartyModels; pools?: PartyPools; onChange: (key: ModelKey, ids: string[]) => void}) {
+  const t = useTheme();
   const known = useModels();
+  const small = useTooSmall();
   return (
     <>
       <Heading text="Models" />
@@ -121,14 +131,17 @@ export function ModelFields({models, pools = {}, onChange}: {models: PartyModels
         const several = key !== 'coordinator' && key !== 'checker';
         const now = (several && pools[key]) || [models[key] ?? ''];
         // What is picked stays listed even when it is off.
-        const options = [...modelOptions(known, ''), ...now.flatMap(id => modelOptions(known, id).filter(o => o.value === id))].filter((o, i, all) => all.findIndex(x => x.value === o.value) === i);
+        const options = [...modelOptions(known, ''), ...now.flatMap(id => modelOptions(known, id).filter(o => o.value === id))].filter((o, i, all) => all.findIndex(x => x.value === o.value) === i)
+          .map(o => (small(o.value) ? {...o, detail: small(o.value), disabled: true} : o));
+        const wrong = now.find(small);
         return (
           <View key={key} style={{marginBottom: 12}}>
             {several ? (
-              <SelectMany label={label} title={`Models for ${label.toLowerCase()}`} note="Pick several and the coordinator chooses one for each agent." values={now} options={options} onChange={ids => onChange(key, ids)} />
+              <SelectMany label={label} title={`Models for ${label.toLowerCase()}`} note="Pick several and the coordinator chooses one for each agent." values={now} options={options} onChange={ids => onChange(key, ids.filter(id => !small(id)))} />
             ) : (
               <Select label={label} title={`Model for ${label.toLowerCase()}`} value={now[0]} options={options.filter(o => key !== 'checker' || canCheck(o.value))} onChange={m => onChange(key, [m])} />
             )}
+            {wrong !== undefined && <Text style={{color: t.warn, fontSize: 13, lineHeight: 18, marginTop: 4}}>{`${small(wrong)}. Pick another.`}</Text>}
           </View>
         );
       })}

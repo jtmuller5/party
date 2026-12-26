@@ -144,6 +144,10 @@ class Engine:
         at, why = self._down.get(model, (0.0, ""))
         return why if why and time.time() - at < DOWN_FOR else party_models.off(conn, model, self.app.config.gateway)
 
+    def _small(self, conn, model: str) -> str:
+        """Why this model has no room for an agent's work, '' when it has."""
+        return party_models.too_small(conn, model or self.usual(conn), self.app.config.gateway)
+
     def _choices(self, conn, chat, runs: str) -> list[str]:
         """What a chat of a party may run on, best first: its own model, those the party allows
         for its role, and what chats use. A session cannot move to another CLI."""
@@ -156,7 +160,8 @@ class Engine:
             out += [x or usual for x in pools.of(p, m["role"])]
         out += [] if checker else [usual]
         cli = "claude" if checker else (chat["harness"] or "claude") if chat["session_id"] else ""
-        return [x for i, x in enumerate(out) if x not in out[:i] and (not cli or party_models.harness(x) == cli)]
+        return [x for i, x in enumerate(out) if x not in out[:i] and (not cli or party_models.harness(x) == cli)
+                and (x == runs or not self._small(conn, x))]
 
     def stand_in(self, chat, runs: str) -> str:
         """The model for a turn: `runs`, or while that one is off the next that is on. Its own
@@ -194,7 +199,7 @@ class Engine:
         r = conn.execute("SELECT value FROM settings WHERE key = 'party_models'").fetchone()
         saved = json.loads(r["value"]) if r else {}
         out = {k: "" for k in store.MODEL_KEYS} | {"checker": self.default_checker()}
-        out.update({k: v for k, v in saved.items() if k in out and party_models.known(conn, v)})
+        out.update({k: v for k, v in saved.items() if k in out and party_models.known(conn, v) and not self._small(conn, v)})
         return out
 
     @staticmethod
@@ -210,7 +215,7 @@ class Engine:
 
     def last_pools(self, conn) -> dict:
         r = conn.execute("SELECT value FROM settings WHERE key = 'party_pools'").fetchone()
-        saved = {k: [x for x in v if party_models.known(conn, x)] for k, v in (json.loads(r["value"]) if r else {}).items() if k in store.ROLES}
+        saved = {k: [x for x in v if party_models.known(conn, x) and not self._small(conn, x)] for k, v in (json.loads(r["value"]) if r else {}).items() if k in store.ROLES}
         return {k: v for k, v in saved.items() if len(v) > 1}
 
     @staticmethod
@@ -263,6 +268,8 @@ class Engine:
             if k == "checker" and party_models.harness(v) != "claude":
                 raise HTTPException(400, "models.checker: a checker runs in Claude Code, which can be held to reading only. "
                                          "Pick a Claude, local or swarm model.")
+            if why := self._small(conn, v):
+                raise HTTPException(400, f"models.{k}: {why}. Pick another.")
             out[k] = v
         return out
 
@@ -277,6 +284,8 @@ class Engine:
             for x in ids:
                 if not party_models.known(conn, x):
                     raise HTTPException(400, f"pools.{role}: no such model")
+                if why := self._small(conn, x):
+                    raise HTTPException(400, f"pools.{role}: {why}. Pick another.")
             out[role] = ids
         return out
 
@@ -286,6 +295,8 @@ class Engine:
         with self._tx() as tx:
             chosen, allowed = pools.merged(self.defaults(tx.conn), self.last_pools(tx.conn), self.check_models(tx.conn, models),
                                            self.check_pools(tx.conn, allowed))
+            # What was not picked is the last party's, or what chats run on: that too has to do.
+            self.check_models(tx.conn, chosen)
             max_agents = max_agents or self.last_max(tx.conn)
             self._keep_max(tx.conn, max_agents)
             tx.conn.execute("INSERT INTO parties (id, project_id, title, goal, models, max_agents, pools, ask, agent_key, created_at, updated_at)"

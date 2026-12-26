@@ -2,7 +2,7 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {Alert, ScrollView, View} from 'react-native';
 
 import {errorText} from '../api/client';
-import {MAX_AGENTS, partiesApi, Party, PartyModels, PartyPools} from '../api/parties';
+import {MAX_AGENTS, MODEL_KEYS, partiesApi, Party, PartyModels, PartyPools} from '../api/parties';
 import {groupsApi, isGroup, PartyGroup, RosterAgent, rosterApi} from '../api/roster';
 import {throwConfetti} from '../components/Confetti';
 import {Header, HeaderAction} from '../components/ui';
@@ -13,7 +13,7 @@ import {refresh, usePartyData} from '../store';
 import {useTheme} from '../theme';
 import AgentScreen from './AgentScreen';
 import {GroupScreen} from './GroupScreen';
-import {ModelFields, withModels} from './pieces';
+import {ModelFields, useTooSmall, withModels} from './pieces';
 import {RosterRow} from './RosterRow';
 
 const EMPTY: PartyModels = {coordinator: '', engineer: '', researcher: '', verifier: '', checker: ''};
@@ -84,7 +84,15 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
       />
     ));
 
+  const small = useTooSmall();
+  const nowModels = {...models, ...picked.models};
+  const nowPools = {...pools, ...picked.pools};
   const start = async () => {
+    const wrong = MODEL_KEYS.find(({key}) => ((key !== 'coordinator' && key !== 'checker' && nowPools[key]) || [nowModels[key]]).some(small));
+    if (wrong) {
+      Alert.alert(`Pick another model for: ${wrong.label.toLowerCase()}`, 'The one it has is too small for an agent. It would be full before the work begins.');
+      return;
+    }
     setSaving(true);
     try {
       const p = await partiesApi.create({goal: goal.trim(), project_id: project, ...picked, max_agents: maxAgents ?? undefined, crew: coming});
@@ -140,8 +148,8 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
         </View>
         <Note text="They come along, and the coordinator gives them work first. It makes others when it needs more." />
         <ModelFields
-          models={{...models, ...picked.models}}
-          pools={{...pools, ...picked.pools}}
+          models={nowModels}
+          pools={nowPools}
           onChange={(key, ids) => setPicked(v => withModels(v, key, ids))}
         />
         <Heading text="Agents at once" />

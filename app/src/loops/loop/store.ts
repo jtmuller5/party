@@ -3,6 +3,7 @@ import {Alert} from 'react-native';
 
 import {errorText, LoopDetail, loopsApi, ModelInfo} from '../../api/loops';
 import {useChoices} from '../../screens/ModelsScreen';
+import {usePartyData} from '../../store';
 
 /**
  * ONE LOOP'S SETTINGS, shared by the menu and each setting's page (Gus's
@@ -70,7 +71,11 @@ export function useLoopState(store: LoopStore): LoopState {
  */
 export function useModels(): ModelInfo[] | null {
   const {choices} = useChoices();
-  return useMemo(() => choices.map(c => ({id: c.id, label: c.label, short: c.short, unavailable: c.unavailable})), [choices]);
+  const {models} = usePartyData();
+  return useMemo(() => {
+    const size = new Map(models.map(m => [m.id.replace(/^gw:/, ''), m.context]));
+    return choices.map(c => ({id: c.id, label: c.label, short: c.short, unavailable: c.unavailable, context: size.get(c.id.replace(/^gw:/, ''))}));
+  }, [choices, models]);
 }
 
 /** The models to offer: those not hidden that can be used now, plus [current], which says so when it is off. */

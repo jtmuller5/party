@@ -5,7 +5,7 @@
 import ReactTestRenderer from 'react-test-renderer';
 import {AccessibilityInfo, Alert, Animated, Dimensions, PixelRatio} from 'react-native';
 
-import {canCheck, feedOf, newsOf, overview, partiesApi, partyOfNote, tweet, updatePreview} from '../src/api/parties';
+import {canCheck, feedOf, newsOf, overview, partiesApi, partyOfNote, tooSmall, tweet, updatePreview} from '../src/api/parties';
 import {groupsApi, memoryApi, rosterApi} from '../src/api/roster';
 import {modelOptions} from '../src/loops/loop/store';
 import {facesOf} from '../src/parties/AgentRow';
@@ -143,6 +143,33 @@ test('models that are off are not offered, and one an agent has says so', async 
   await press(r, 'Model');
   expect(texts(r)).toContain('Local Qwen on the workstation');
   expect(texts(r)).not.toContain('The big one');
+  await done(r);
+});
+
+test('a model too small for an agent cannot be picked, and one that is set stops the party', async () => {
+  expect([tooSmall(32768), tooSmall(128000), tooSmall(null)]).toEqual(['Too small for an agent: it holds 32k tokens, and an agent needs 64k', '', '']);
+  jest.spyOn(partiesApi, 'defaults').mockResolvedValue({models: {coordinator: 'm_small', engineer: '', researcher: '', verifier: '', checker: ''}, max_agents: 6, crew: [], pools: {}});
+  const create = jest.spyOn(partiesApi, 'create');
+  const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Throw a party');
+  await type(r, 'Goal', 'Name the app');
+  expect(texts(r)).toContain('an agent needs 64k. Pick another.');
+  await narrow(r, 'too small');
+  await press(r, 'Throw');
+  expect(alert.mock.calls[0][0]).toBe('Pick another model for: coordinator');
+  expect(create).not.toHaveBeenCalled();
+  await press(r, 'Model for coordinator');
+  await narrow(r, 'too small, in the sheet');
+  const row = (label: string) => r.root.findAll(n => n.props.accessibilityRole === 'radio' && n.props.accessibilityLabel === label && typeof n.props.onPress === 'function')[0];
+  expect(row('The quick one').props.disabled).toBe(true);
+  await ReactTestRenderer.act(async () => row('Local Qwen on the workstation').props.onPress());
+  expect(texts(r)).not.toContain('Pick another.');
+  await press(r, 'Throw');
+  await settle(4);
+  expect(alert.mock.calls).toHaveLength(1);
+  expect(create.mock.calls[0][0].models).toEqual({coordinator: 'm_qwen'});
   await done(r);
 });
 

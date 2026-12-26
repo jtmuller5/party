@@ -347,6 +347,15 @@ export function checkText(s: CheckState | undefined): string {
   return '';
 }
 
+/** What an agent's work needs, as on the server (models.py, AGENT_CONTEXT): with less, its
+ * instructions and a look around fill the model, and it never gets to the work. */
+const AGENT_CONTEXT = 64_000;
+const inK = (n: number) => `${n % 1024 === 0 ? n / 1024 : Math.round(n / 1000)}k`;
+
+/** Why a model that holds [context] tokens cannot run an agent; '' when it can, or nobody knows. */
+export const tooSmall = (context?: number | null) =>
+  context && context < AGENT_CONTEXT ? `Too small for an agent: it holds ${inK(context)} tokens, and an agent needs ${inK(AGENT_CONTEXT)}` : '';
+
 /** Codex and Gemini cannot run the read-only checker (it needs Claude Code's tool list). */
 export const canCheck = (model: string) => !/^(codex|gemini)/i.test(model);
 

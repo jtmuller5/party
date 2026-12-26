@@ -240,6 +240,10 @@ engineers share the folder and work one at a time.
   reason. An agent whose model is off runs on the party's model for its role, else on what chats
   use, and goes back by itself; `model_note` on the agent or the party says so meanwhile. The same
   when a model goes in the middle of a turn. With none left the turn fails.
+- **A model that is too small.** An agent needs 64k tokens of context: with less, its instructions
+  and a look around fill the model before the work begins. Setting one with a smaller `context` for
+  any role, in a pool or on an agent of your own is a 400 that says so, and one that was set before
+  is not carried into a new party. A model whose size is not known is allowed.
 - **`max_agents`** is how many work at once, 1 to 12 (default 4). The rest are queued.
 - **`pools`** allows several models for `engineer`, `researcher` or `verifier`: `{"researcher":
   ["claude:opus", "gw:local:glm"]}`. The coordinator chooses one for each agent when it first gives it

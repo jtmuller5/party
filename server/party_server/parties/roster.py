@@ -123,7 +123,7 @@ class AgentPatch(BaseModel):
     look: Optional[Look] = None
 
 
-def _checked(conn, body, own: str = "") -> dict:
+def _checked(conn, body, own: str = "", gateway: str = "") -> dict:
     out = {k: v for k, v in body.model_dump().items() if v is not None}
     if "name" in out:
         out["name"] = check_name(conn, out["name"], own)
@@ -137,6 +137,8 @@ def _checked(conn, body, own: str = "") -> dict:
         out["model"] = out["model"].strip()[:100]
         if not party_models.known(conn, out["model"]):
             raise HTTPException(400, "model: no such model")
+        if why := party_models.too_small(conn, out["model"], gateway):
+            raise HTTPException(400, f"model: {why}. Pick another.")
     if "look" in out:
         out["look"] = json.dumps(out["look"])
     return out
@@ -151,7 +153,7 @@ def list_roster(app: Party = Depends(party)):
 @router.post("/roster")
 def add(body: AgentIn, app: Party = Depends(party)):
     with app.conn() as conn:
-        roster_id = _insert(conn, _checked(conn, body))
+        roster_id = _insert(conn, _checked(conn, body, gateway=app.config.gateway))
         conn.commit()
         return row(conn, get(conn, roster_id))
 
@@ -252,7 +254,7 @@ def keep(party_id: str, member_id: str, body: AgentIn, app: Party = Depends(part
     has earned, and under its new name in this party too. It goes on with what it was doing."""
     with app.parties._tx() as tx:
         conn = tx.conn
-        m, new = _made(conn, party_id, member_id), _checked(conn, body)
+        m, new = _made(conn, party_id, member_id), _checked(conn, body, gateway=app.config.gateway)
         name, old = new["name"], m["name"]
         if any(x["id"] != m["id"] and store.plain(x["name"]) == store.plain(name) for x in store.members(conn, party_id)):
             raise HTTPException(409, f"There is another {name} in this party.")
@@ -292,7 +294,7 @@ def change(roster_id: str, body: AgentPatch, app: Party = Depends(party)):
     """A new name, role or model holds for the parties it joins from now on; a new prompt at once."""
     with app.conn() as conn:
         _one(conn, roster_id)
-        new = _checked(conn, body, roster_id)
+        new = _checked(conn, body, roster_id, app.config.gateway)
         if new:
             store.update(conn, "party_roster", roster_id, **new)
             conn.commit()

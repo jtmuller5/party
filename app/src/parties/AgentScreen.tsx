@@ -6,6 +6,7 @@ import {AgentFields, roleLabel, ROLES, RosterAgent, rosterApi} from '../api/rost
 import {Header, HeaderAction} from '../components/ui';
 import {Button, Chips, Field, Heading, Note, Select} from '../loops/loop/form';
 import {modelOptions, useModels} from '../loops/loop/store';
+import {useTooSmall} from './pieces';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
@@ -26,6 +27,7 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
   const insets = useSafeAreaInsets();
   const models = useModels();
   const [f, setF] = useState<AgentFields & {look: Look}>(() => (agent ? {name: agent.name, role: agent.role, prompt: agent.prompt, model: agent.model, look: lookFrom(agent.id, agent.look)} : {name: '', role: from?.member.role ?? 'engineer', prompt: '', model: '', look: drawnLook(from?.member.id ?? String(Math.random()))}));
+  const small = useTooSmall();
   const gone = models?.find(m => m.id === f.model)?.unavailable;
   const [about, setAbout] = useState('');
   const [writing, setWriting] = useState(false);
@@ -118,7 +120,7 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
         <Select
           title="Model"
           value={f.model}
-          options={modelOptions(models, f.model).map(o => (o.value ? o : {...o, label: 'As the party sets for its role'}))}
+          options={modelOptions(models, f.model).map(o => (o.value ? {...o, detail: small(o.value) || undefined, disabled: !!small(o.value)} : {...o, label: 'As the party sets for its role'}))}
           onChange={model => set({model})}
         />
         <Note text={gone ? `${gone.replace(/\.$/, '')}. Until it is back, this agent runs on the party's model for its role.` : "If it is ever off, the agent runs on the party's model for its role until it is back."} />
