@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Optional, Sequence
 from fastapi import HTTPException
 
 from .. import models as party_models
-from . import crash, fire, learn, memory, pictures, pools, prompts, questions, roster, store, waits, workspace
+from . import crash, fire, learn, memory, monitor, pictures, pools, prompts, questions, roster, store, waits, workspace
 from .store import COORDINATOR, USER
 
 if TYPE_CHECKING:
@@ -549,6 +549,7 @@ class Engine:
                 tx.fill.add(m["party_id"])
             return
         crash.clean_head(tx, m)
+        monitor.touch(tx.conn, m["chat_id"])
         news = self._news(tx, m["party_id"], m["name"], m["seen_post"], "party_members", m["id"], text)
         self._say(tx, m["chat_id"], text + news)
         store.update(tx.conn, "party_members", m["id"], status="working", checked_at=time.time())
@@ -630,6 +631,40 @@ class Engine:
         m = conn.execute(f"{store.MEMBERS} WHERE m.chat_id = ? OR m.checker_chat = ?", (chat_id, chat_id)).fetchone()
         return (store.get_party(conn, m["party_id"]), m, m["checker_chat"] == chat_id) if m else (None, None, False)
 
+    def observe_event(self, chat_id: str, event: dict, turn: int) -> None:
+        """Watch a party stream without changing the runner's own error handling."""
+        if self._closing.is_set():
+            return
+        with self._tx() as tx:
+            p, m, checker = self._whose(tx.conn, chat_id)
+            if not p or p["status"] not in ("running", "stalled") or p["crash"] or checker:
+                return
+            action = monitor.observe(tx.conn, chat_id, event, turn)
+            if not action or (not m and p["status"] != "running"):
+                return
+            if not m:
+                why = (f"The coordinator repeated the same tool, input and result 5 times: {action['summary']}. "
+                       "The party is stalled so the user can choose the next step.")
+                self._stall(tx, p, why)
+                self._silence(tx, chat_id)
+                tx.stops.append(chat_id)
+                return
+            if action["kind"] == "interrupt":
+                text = (f"Party stopped you because the same tool, input and result repeated 5 times in one turn: "
+                        f"{action['summary']}. Try another way; do not repeat it.")
+                self._tell(tx, m, text, interrupt=True)
+                self._event(tx, p["id"], f"{m['name']} repeated 5 times: the same tool, input and result. "
+                                         "I interrupted it and asked it to try another way.")
+                return
+            why = (f"The same tool, input and result repeated 5 times again after I interrupted it: {action['summary']}. "
+                   "The agent is stuck; the coordinator must choose the next step.")
+            store.update(tx.conn, "party_members", m["id"], status="stuck", report=why, **waits.NONE)
+            store.post(tx.conn, p["id"], m["name"], m["role"], "result", body=f"Stuck: {why}", thread=m["thread_id"])
+            self._event(tx, p["id"], f"{m['name']} is stuck after repeating the same work. The coordinator must choose the next step.")
+            self._silence(tx, m["chat_id"])
+            tx.stops.append(m["chat_id"])
+            tx.fill.add(p["id"])
+
     def after_turn(self, chat_id: str, msg, reply: Optional[str], error: str) -> None:
         """Called by the chat runner when a turn of one of our chats is stored. `reply` is
         None when it failed (`error`) or was stopped (no error)."""
@@ -675,6 +710,7 @@ class Engine:
             return   # (a crash stopped its turn)
         if reply is None:
             return self._stall(tx, p, f"The coordinator's turn failed: {error}" if error else "You stopped the coordinator's turn.")
+        monitor.finish(tx.conn, p["coordinator_chat"])
         if self._wake(tx, p["id"]):
             return
         if any(m["status"] in store.ACTIVE or waits.pending(m) for m in store.members(tx.conn, p["id"])):
@@ -699,8 +735,9 @@ class Engine:
                   + (f"\nUnanswered questions: {'; '.join(asked)}" if asked else ""))
 
     def _member_turn(self, tx, m, msg, reply: Optional[str], error: str) -> None:
-        if m["status"] == "stopped":
+        if m["status"] in ("stopped", "stuck"):
             return
+        monitor.finish(tx.conn, m["chat_id"])
         if error:
             return self._failed(tx, m, error)
         if reply is None:   # its Stop button, in its own chat

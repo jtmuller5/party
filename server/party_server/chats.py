@@ -349,7 +349,8 @@ class ChatRunner:
         # `claude` often lives in ~/.local/bin, which a service's PATH lacks.
         env["PATH"] = str(Path.home() / ".local" / "bin") + os.pathsep + env.get("PATH", "")
         # Started from inside a Claude Code session, the child would think it is nested.
-        for k in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT"):
+        for k in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
+                  "PARTY_AGENT_URL", "PARTY_AGENT_ID", "PARTY_AGENT_ROLE", "PARTY_CHAT_ID", "PARTY_PROJECT_ID"):
             env.pop(k, None)
         env.update(extra)
         return env
@@ -455,7 +456,9 @@ class ChatRunner:
         timer = threading.Timer(timeout, on_timeout)
         timer.daemon = True
         timer.start()
+        from .parties import monitor as party_monitor
         result = None
+        terminal_error = ""
         n_steps = 0
         asked: list[dict] = []
         try:
@@ -469,6 +472,16 @@ class ChatRunner:
                 if ev is None:
                     continue  # a notice, not the stream
                 etype = ev.get("type")
+                reason = party_monitor.terminal_error(ev)
+                if reason:
+                    terminal_error = reason
+                    _kill_group(proc.pid)
+                    break
+                if chat["source"] == "party":
+                    try:
+                        self.app.parties.observe_event(chat_id, ev, msg["turn"])
+                    except Exception as e:  # noqa: BLE001 -- watching must not kill a turn
+                        print(f"party: watching {chat_id} failed: {e!r}", file=sys.stderr, flush=True)
                 sid = ev.get("session_id")
                 if isinstance(sid, str) and sid and etype in ("system", "result"):
                     self._set_session(chat_id, sid, models.harness(runs))
@@ -522,6 +535,8 @@ class ChatRunner:
                          + " (it, or something it launched, ran away)")
         elif result is not None and not result.get("is_error"):
             self._finish(chat_id, msg, reply=str(result.get("result") or ""), questions=asked)
+        elif terminal_error:
+            self._finish(chat_id, msg, error=terminal_error)
         elif result is not None:
             text = str(result.get("result") or result.get("subtype") or "claude reported an error")
             self._finish(chat_id, msg, error=stepmod.one_line(text, 500))

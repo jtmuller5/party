@@ -66,11 +66,55 @@ try:
     out('[claude-code:unrecognized_model] {"model": "fake", "session_id": "not-this-one"}')
     out({"notice": "a JSON object that is not part of the stream"})
     out({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd()})
-    out({"type": "assistant", "session_id": sid, "message": {"content": [
-        {"type": "thinking", "thinking": "Let me look around."},
-        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls -la"}}]}})
-    out({"type": "user", "session_id": sid, "message": {"content": [
-        {"type": "tool_result", "tool_use_id": "t1", "content": "README.md"}]}})
+    special = any(x in trigger or x in prompt for x in
+                  ("repeat", "changing-poll", "edit-between", "context-error", "retry-error", "api-recover", "long-output"))
+    if not special:
+        out({"type": "assistant", "session_id": sid, "message": {"content": [
+            {"type": "thinking", "thinking": "Let me look around."},
+            {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls -la"}}]}})
+        out({"type": "user", "session_id": sid, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "README.md"}]}})
+    if "repeat" in trigger or "Party stopped you because" in prompt:
+        for n in range(5):
+            out({"type": "assistant", "session_id": sid, "message": {"content": [
+                {"type": "tool_use", "id": f"repeat-{n}", "name": "Bash", "input": {"command": "printf same"}}]}})
+            out({"type": "user", "session_id": sid, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"repeat-{n}", "content": "same result"}]}})
+    if "changing-poll" in trigger:
+        for n in range(5):
+            out({"type": "assistant", "session_id": sid, "message": {"content": [
+                {"type": "tool_use", "id": f"poll-{n}", "name": "Bash", "input": {"command": "poll"}}]}})
+            out({"type": "user", "session_id": sid, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"poll-{n}", "content": f"poll result {n}"}]}})
+    if "edit-between" in trigger:
+        for n in range(3):
+            out({"type": "assistant", "session_id": sid, "message": {"content": [
+                {"type": "tool_use", "id": f"same-{n}", "name": "Bash", "input": {"command": "printf same"}}]}})
+            out({"type": "user", "session_id": sid, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"same-{n}", "content": "same result"}]}})
+            out({"type": "assistant", "session_id": sid, "message": {"content": [
+                {"type": "tool_use", "id": f"edit-{n}", "name": "Edit", "input": {"file_path": "a.txt", "old_string": "a", "new_string": "b"}}]}})
+            out({"type": "user", "session_id": sid, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"edit-{n}", "content": "edited"}]}})
+    if "api-recover" in trigger:
+        out({"type": "system", "subtype": "api_error", "retryAttempt": 1, "maxRetries": 10,
+             "error": {"formatted": "temporary model outage", "isNetworkDown": True}})
+    if "context-error" in trigger or "retry-error" in trigger:
+        context = "context-error" in trigger
+        for n in range(1, 11):
+            message = ("input length and `max_tokens` exceed context limit: prompt is too large"
+                       if context else "temporary model outage")
+            out({"type": "system", "subtype": "api_error", "retryAttempt": n, "maxRetries": 10,
+                 "error": {"formatted": message, "isNetworkDown": not context}})
+        time.sleep(2)
+        sys.exit(1)
+    if "long-output" in trigger:
+        out({"type": "assistant", "session_id": sid, "message": {"content": [
+            {"type": "tool_use", "id": "long-1", "name": "Bash", "input": {"command": "long job"}}]}})
+        for n in range(20):
+            out({"type": "assistant", "session_id": sid, "message": {"content": [
+                {"type": "text", "text": f"output {n}"}]}})
+            time.sleep(0.01)
     m = re.search(r"sleep:?\s*([\d.]+)", trigger)
     if m:
         time.sleep(float(m.group(1)))

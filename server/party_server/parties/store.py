@@ -156,6 +156,18 @@ CREATE TABLE IF NOT EXISTS party_events (
     created_at REAL NOT NULL,
     quiet      INTEGER NOT NULL DEFAULT 0      -- waits for the coordinator's next turn, and starts none
 );
+
+-- Per-chat repetition and activity, kept across server restarts (parties/monitor.py).
+CREATE TABLE IF NOT EXISTS party_watch (
+    chat_id          TEXT PRIMARY KEY,
+    turn             INTEGER NOT NULL DEFAULT 0,
+    pending          TEXT NOT NULL DEFAULT '{}',
+    recent           TEXT NOT NULL DEFAULT '[]',
+    repeat_told      INTEGER NOT NULL DEFAULT 0,
+    repeat_signature TEXT NOT NULL DEFAULT '',
+    last_activity    REAL NOT NULL DEFAULT 0,
+    silence_told     INTEGER NOT NULL DEFAULT 0
+);
 """
 
 # messages.kind of what the engine says to an agent. A message without one was typed by the user.
