@@ -14,6 +14,7 @@ import json
 from typing import Optional
 
 SUMMARY_MAX = 200
+SAID_MAX = 4000   # what was said on the way is read whole, between the tool calls
 
 # The argument that says what a tool call is ABOUT.
 HEADLINE = {
@@ -98,7 +99,7 @@ def steps_of(event: dict) -> list[dict]:
                 continue
             t = b.get("type")
             if t == "text" and (b.get("text") or "").strip():
-                out.append({"kind": "text", "name": "", "summary": one_line(b["text"]), "tool_id": ""})
+                out.append({"kind": "text", "name": "", "summary": b["text"].strip()[:SAID_MAX], "tool_id": ""})
             elif t == "thinking" and (b.get("thinking") or "").strip():
                 out.append({"kind": "thinking", "name": "", "summary": one_line(b["thinking"]),
                             "tool_id": ""})
