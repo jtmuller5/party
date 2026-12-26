@@ -617,6 +617,25 @@ test('crashing a party: from its settings, with a word on why, after saying what
   await done(r);
 });
 
+test('firing the coordinator: what it does, a model and a word on why', async () => {
+  const fire = jest.spyOn(partiesApi, 'fire');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, /^Party Make/);
+  await press(r, 'Party settings');
+  await press(r, 'Fire the coordinator');
+  expect(fire).not.toHaveBeenCalled();
+  await narrow(r, 'fire');
+  await press(r, 'Model for the new coordinator');
+  await press(r, /Sonnet/);
+  await type(r, 'What went wrong', ' It forgets things ');
+  await press(r, 'Fire it');
+  await settle(4);
+  expect(fire.mock.calls[0].slice(1)).toEqual([expect.stringContaining('sonnet'), 'It forgets things']);
+  expect(texts(r)).toContain('You fired the coordinator, and a new one is taking over');
+  await done(r);
+});
+
 test("a party's title opens its project, and Back comes back", async () => {
   const r = await startApp();
   await press(r, 'Parties');

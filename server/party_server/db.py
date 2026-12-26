@@ -270,6 +270,8 @@ COLUMNS: list[tuple[str, str]] = [
     ("messages", "caption TEXT"),
     ("messages", "image TEXT"),
     ("messages", "images TEXT"),
+    # 2026-12-26: the chats of coordinators the user fired (parties/fire.py).
+    ("parties", "former TEXT NOT NULL DEFAULT '[]'"),
 ]
 
 

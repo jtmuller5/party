@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Optional, Sequence
 from fastapi import HTTPException
 
 from .. import models as party_models
-from . import crash, memory, pictures, pools, prompts, questions, roster, store, waits, workspace
+from . import crash, fire, memory, pictures, pools, prompts, questions, roster, store, waits, workspace
 from .store import COORDINATOR, USER
 
 if TYPE_CHECKING:
@@ -369,6 +369,12 @@ class Engine:
                 raise HTTPException(409, "Nobody has done anything in this party yet.")
             crash.begin(self, tx, p, words)
 
+    is_former = staticmethod(fire.is_former)   # before the method of the module's name
+
+    def fire(self, party_id: str, model: Optional[str] = None, words: str = "") -> None:
+        with self._tx() as tx:
+            fire.fire(self, tx, store.get_party(tx.conn, party_id), model, words)
+
     def heard(self, tx, party_id: str) -> None:
         """What the user writes gets an answer: a party that finished or got stuck goes on.
         One they stopped stays stopped until they start it again."""
@@ -399,7 +405,10 @@ class Engine:
             p, m, _ = self._whose(conn, chat["id"])
         if not p or m:
             return msg["text"]
-        return f"[The user writes to you directly, in this chat. Answer here, in your reply.]\n\n{msg['text']}"
+        # Fired while the party had ended: the hand-over waits for it to go on, so this comes first.
+        new = ("[You are new here: the user fired the Coordinator before you. Read the forum (forum_list) and list_agents before you answer.]\n"
+               if p["status"] in ("done", "stopped") and not chat["session_id"] and p["former"] != "[]" else "")
+        return f"{new}[The user writes to you directly, in this chat. Answer here, in your reply.]\n\n{msg['text']}"
 
     def _resume(self, tx, party_id: str, words: str = "", quiet: bool = False) -> None:
         p = store.get_party(tx.conn, party_id)
@@ -420,7 +429,7 @@ class Engine:
         with self.app.conn() as conn:
             p, team = store.get_party(conn, party_id), store.members(conn, party_id)
             project = conn.execute("SELECT path FROM projects WHERE id = ?", (p["project_id"],)).fetchone()
-        for chat_id in [p["coordinator_chat"]] + [c for m in team for c in (m["chat_id"], m["checker_chat"]) if c]:
+        for chat_id in [p["coordinator_chat"], *json.loads(p["former"])] + [c for m in team for c in (m["chat_id"], m["checker_chat"]) if c]:
             delete_chat(chat_id, self.app)
         kept = [m["workdir"] for m in team if project and m["branch"]
                 and not workspace.remove(project["path"], m["workdir"], m["branch"])]
@@ -979,6 +988,8 @@ class Engine:
         with self.app.conn() as conn:
             p, m, checker = self._whose(conn, chat["id"])
             if not p:
+                if fire.is_former(conn, chat["id"]):   # fired while this turn was being set up
+                    raise RuntimeError("this coordinator was fired")
                 return [], True
             project = conn.execute("SELECT path FROM projects WHERE id = ?", (p["project_id"],)).fetchone()
             path = project["path"] if project else ""

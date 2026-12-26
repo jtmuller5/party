@@ -119,10 +119,20 @@ export function useTooSmall(): (id: string) => string {
   return id => tooSmall(known?.find(m => m.id === (id || settings.chat_model))?.context);
 }
 
+/** The models to choose from. What is picked [now] stays listed even when it is off; one that is too small says so. */
+export function useModelChoices() {
+  const known = useModels();
+  const small = useTooSmall();
+  return (now: string[]) =>
+    [...modelOptions(known, ''), ...now.flatMap(id => modelOptions(known, id).filter(o => o.value === id))]
+      .filter((o, i, all) => all.findIndex(x => x.value === o.value) === i)
+      .map(o => (small(o.value) ? {...o, detail: small(o.value), disabled: true} : o));
+}
+
 /** One model for the coordinator and one for each pool of agents. */
 export function ModelFields({models, pools = {}, onChange}: {models: PartyModels; pools?: PartyPools; onChange: (key: ModelKey, ids: string[]) => void}) {
   const t = useTheme();
-  const known = useModels();
+  const choices = useModelChoices();
   const small = useTooSmall();
   return (
     <>
@@ -130,9 +140,7 @@ export function ModelFields({models, pools = {}, onChange}: {models: PartyModels
       {MODEL_KEYS.map(({key, label}) => {
         const several = key !== 'coordinator' && key !== 'checker';
         const now = (several && pools[key]) || [models[key] ?? ''];
-        // What is picked stays listed even when it is off.
-        const options = [...modelOptions(known, ''), ...now.flatMap(id => modelOptions(known, id).filter(o => o.value === id))].filter((o, i, all) => all.findIndex(x => x.value === o.value) === i)
-          .map(o => (small(o.value) ? {...o, detail: small(o.value), disabled: true} : o));
+        const options = choices(now);
         const wrong = now.find(small);
         return (
           <View key={key} style={{marginBottom: 12}}>

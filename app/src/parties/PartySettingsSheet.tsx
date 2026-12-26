@@ -17,6 +17,7 @@ export function PartySettingsSheet({
   onChanged,
   onDeleted,
   onCrash,
+  onFire,
   onAdd,
 }: {
   open: boolean;
@@ -26,6 +27,8 @@ export function PartySettingsSheet({
   onDeleted: () => void;
   /** Opens the sheet that crashes it. */
   onCrash: () => void;
+  /** Opens the sheet that replaces its coordinator. */
+  onFire: () => void;
   /** Opens the sheet that adds to the goal. */
   onAdd: () => void;
 }) {
@@ -79,6 +82,9 @@ export function PartySettingsSheet({
           busy={busy === 'run'}
           onPress={() => act('run', () => (running ? partiesApi.stop(party.id) : partiesApi.resume(party.id)))}
         />
+        <View style={{height: 10}} />
+        <Button kind="outline" danger label="Fire the coordinator" onPress={onFire} />
+        <Note text="A new one takes over, on the same model or another. The agents carry on." />
         {party.agents > 0 && !party.crashing && (
           <>
             <View style={{height: 10}} />

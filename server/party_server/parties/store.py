@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS parties (
     models           TEXT NOT NULL DEFAULT '{}',       -- JSON: coordinator, engineer, researcher, verifier, checker
     max_agents       INTEGER NOT NULL DEFAULT 4,       -- working at once
     coordinator_chat TEXT NOT NULL DEFAULT '',
+    former           TEXT NOT NULL DEFAULT '[]',       -- JSON: the chats of coordinators the user fired (fire.py)
     agent_key        TEXT NOT NULL,                    -- the coordinator's, for its tools
     seen_post        INTEGER NOT NULL DEFAULT 0,       -- the last post the coordinator was told of
     turns            INTEGER NOT NULL DEFAULT 0,

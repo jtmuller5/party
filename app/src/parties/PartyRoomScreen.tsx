@@ -14,6 +14,7 @@ import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import {AgentRow} from './AgentRow';
 import CrewScreen from './CrewScreen';
+import {FireSheet} from './FireSheet';
 import {PartySettingsSheet} from './PartySettingsSheet';
 import {Fab, usePolled} from './pieces';
 import {Post, UpdatePost} from './Post';
@@ -46,7 +47,7 @@ export default function PartyRoomScreen({
   const insets = useSafeAreaInsets();
   const get = useCallback(() => partiesApi.get(id), [id]);
   const {data, error, load} = usePolled(get, 5000);
-  const [sheet, setSheet] = useState<'settings' | 'add' | 'crash' | null>(null);
+  const [sheet, setSheet] = useState<'settings' | 'add' | 'crash' | 'fire' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const changed = () => {
     load();
@@ -123,8 +124,10 @@ export default function PartyRoomScreen({
       <Fab icon={MessageCircle} label="Message coordinator" onPress={() => openLoopChat(nav, party.coordinator_chat, 'Coordinator')} bottom={16 + insets.bottom} />
       <AddSheet open={sheet === 'add'} onClose={() => setSheet(null)} party={party} onAdded={changed} />
       <CrashSheet open={sheet === 'crash'} onClose={() => setSheet(null)} party={party} onCrashed={changed} />
+      <FireSheet open={sheet === 'fire'} onClose={() => setSheet(null)} party={party} onFired={changed} />
       <PartySettingsSheet
         onCrash={() => setSheet('crash')}
+        onFire={() => setSheet('fire')}
         onAdd={() => setSheet('add')}
         open={sheet === 'settings'}
         onClose={() => setSheet(null)}

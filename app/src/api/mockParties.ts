@@ -232,6 +232,10 @@ export function mockParties(method: string, parts: string[], query: string, body
     d.agents.forEach(a => Object.assign(a, {status: a.status === 'idle' ? 'idle' : 'stopped', busy: false}));
     return Object.assign(d.party, {status: 'running', crashing: true, coordinator_busy: false, agents_working: 0});
   }
+  if (parts[2] === 'fire') {
+    d.updates.unshift({...d.updates[0], id: Math.max(0, ...d.updates.map(u => u.id)) + 1, headline: 'You fired the coordinator, and a new one is taking over', body: 'The new one is reading up on what was done.', finished: false, created_at: now});
+    return Object.assign(d.party, {status: d.party.status === 'stalled' ? 'running' : d.party.status, coordinator_busy: true, models: {...d.party.models, coordinator: body.model ?? d.party.models.coordinator}});
+  }
   if (parts[2] === 'extend') return Object.assign(d.party, {status: 'running', coordinator_busy: true, goal: `${d.party.goal}\n\nAdded later:\n${body.text}`});
   if (parts[2] === 'resume') return Object.assign(d.party, {status: 'running'});
   if (method === 'PATCH') {

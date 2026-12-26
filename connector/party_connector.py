@@ -68,8 +68,8 @@ wants a team or named agents of theirs on something. One agent and one task is \
 send_instruction. The user keeps agents and groups of agents of their own, with names; \
 pass in `who` those they named, as they said them, and never add others. Follow a party with \
 check_parties, pass on answers to its questions with answer_party_question, and give it \
-more to look into with add_to_party. stop_party and crash_party only when the user asks for \
-exactly that.
+more to look into with add_to_party. stop_party, crash_party and fire_coordinator only when the \
+user asks for exactly that.
 
 An open request is a question an agent left for the user, listed by check_status. When the user wants to put one off ("defer these until next week", "snooze that until next month", "ask me again on Friday"), call defer_requests with the day as they said it, then say which were put off and until what day. Deferring does not answer or dismiss anything. Deferred requests are left out everywhere until their day; do not mention them unless the user asks what is deferred or snoozed, and then pass include_deferred. To bring one back early, use undefer_requests.
 
@@ -1100,6 +1100,24 @@ async def crash_party(party_name: str, what_bothers_them: str = "") -> dict:
     await party("POST", f"/parties/{p['id']}/crash", json={"text": what_bothers_them.strip()},
                 unsure="It may still have been crashed: check it with check_parties.")
     return {"crashed": p["title"], "project": p["project_name"], "next": "Critics are going over the work now. The agents start again after that."}
+
+
+@server.tool(title="Fire a party's coordinator", annotations=WRITE)
+async def fire_coordinator(party_name: str, model: str = "", what_went_wrong: str = "") -> dict:
+    """Replace a party's coordinator with a new one that starts fresh, on the same model or on
+    another. The agents carry on with their work. Only when the user asks to fire or replace it.
+
+    party_name: its title or its project, as the user said it, or its party_id.
+    model: what the new one runs on, only if the user named one, as they said it.
+    what_went_wrong: what the user was unhappy with, if they said. The new one is told."""
+    if len(what_went_wrong) > 4000:
+        raise ToolError("Nothing was changed. what_went_wrong is over 4000 characters.")
+    p = await find_party(party_name)
+    on = await find_model(model) if model.strip() else None
+    await party("POST", f"/parties/{p['id']}/fire", json={"text": what_went_wrong.strip(), **({"model": on["id"]} if on else {})},
+                unsure="It may still have been replaced: check it with check_parties.")
+    return {"party": p["title"], "project": p["project_name"], **_model(on), "next": "A new coordinator is taking over."
+            if p["status"] in ("running", "stalled") else "A new coordinator is ready. The party itself has ended: add_to_party starts it again."}
 
 
 def _id(chat_id: str) -> str:

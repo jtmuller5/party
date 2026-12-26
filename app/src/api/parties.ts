@@ -195,6 +195,8 @@ export const partiesApi = {
   resume: (id: string) => call<Party>('POST', `/parties/${e(id)}/resume`, {}),
   /** Stops everybody, has critics go over the work, and starts again with their notes. */
   crash: (id: string, text: string) => call<Party>('POST', `/parties/${e(id)}/crash`, {text}),
+  /** A new coordinator in place of this one; no model is the same as before. */
+  fire: (id: string, model: string | undefined, text: string) => call<Party>('POST', `/parties/${e(id)}/fire`, {model, text}),
   /** One more question or theme: part of the goal from now on. */
   extend: (id: string, text: string) => call<Party>('POST', `/parties/${e(id)}/extend`, {text}),
   remove: (id: string) => call<{kept: string[]}>('DELETE', `/parties/${e(id)}`),

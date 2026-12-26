@@ -28,6 +28,7 @@ lag", then later "how is Lantern doing?".
 | `add_to_party` | One more question or theme. A party that had ended starts again |
 | `stop_party` | Stops a party and its agents |
 | `crash_party` | Stops everyone, has critics go over the work, then starts them fresh |
+| `fire_coordinator` | Puts a new coordinator in place of a party's, on the same model or another |
 
 **Routing.** The connector matches the project by name, ignoring case, spaces and
 punctuation. When a name is unknown or could mean several projects it sends nothing and

@@ -140,6 +140,20 @@ def crash(party_id: str, body: Optional[CrashIn] = None, app: Party = Depends(pa
     return _row(app, party_id)
 
 
+class FireIn(BaseModel):
+    model: Optional[str] = None              # the new one's; None is the same as before
+    text: str = Field("", max_length=4000)   # what the user was unhappy with
+
+
+@router.post("/parties/{party_id}/fire")
+def fire(party_id: str, body: Optional[FireIn] = None, app: Party = Depends(party)):
+    """A new coordinator in place of this one; the agents work on (fire.py)."""
+    _row(app, party_id)
+    body = body or FireIn()
+    app.parties.fire(party_id, body.model, body.text.strip())
+    return _row(app, party_id)
+
+
 class ExtendIn(BaseModel):
     text: str
 

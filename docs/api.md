@@ -219,6 +219,7 @@ engineers share the folder and work one at a time.
 | `GET /parties/{id}` | `{party, agents, threads, updates, questions}`. A thread's `overview` is its post in the app's feed, which shows no titles: a tweet of whole sentences on where it stands, from `by` (`by_role`), the agent that has it or did it. The user's own threads have none. It is written by the small model (`new_app_namer`) while somebody has the party open, and `""` until then |
 | `PATCH /parties/{id}` | `{title?, models?, max_agents?, notify?, ask?, pools?}` |
 | `POST /parties/{id}/crash` | `{text?}`: stops everybody at once, has three critics go over the work, then starts again with their notes. 409 before anybody had a task |
+| `POST /parties/{id}/fire` | `{model?, text?}`: a new coordinator in place of this one. `model` is what it runs on, by default the same; `text` is what you were unhappy with |
 | `POST /parties/{id}/extend` | `{text}`: one more question or theme. It is added to the goal, and a party that had ended goes on with it |
 | `GET /party-questions` | The open questions for you, of every party that is going, the oldest first |
 | `POST /parties/{id}/stop` | Stops every agent |
@@ -253,6 +254,9 @@ engineers share the folder and work one at a time.
 - **Crashing a party.** While the critics work, `crashing` is true and the coordinator waits. Then it
   gets their reports, changes the plan, and starts the stopped agents again, each in a new session
   and with the critics' notes in its prompt. Files, branches, the forum and old transcripts stay.
+- **Firing the coordinator.** The new one starts in a new chat (`coordinator_chat` changes) with the goal, the notes, who does
+  what, your words, and whatever the old one had not finished reading. The agents work on. A stalled party goes on; one that had
+  ended stays so until you resume it. The old chat is kept until the party is deleted, and takes no more messages.
 - **Party `status`**: `running`, `stalled` (it stopped making progress; `note` says why), `done`
   (`summary` has the result) or `stopped`. `questions` counts those waiting for you.
 - **Agent `status`**: `idle` (one of your own, with no task yet), `queued`, `starting`, `working`, `checking`, `waiting`, `done`, `failed` or

@@ -677,6 +677,8 @@ def send_message(chat_id: str, body: MessageIn, app: Party = Depends(party)):
         if handoff.is_open(conn, chat_id):
             # Two writers on one session fork it: the Claude app has this chat now.
             raise HTTPException(409, "This chat is open in the Claude app. Bring it back to Party to send from here.")
+        if app.parties.is_former(conn, chat_id):
+            raise HTTPException(409, "You fired this coordinator. Write to the new one, from the party's page.")
         if body.answer_to is not None:
             asked = conn.execute("SELECT questions, answers FROM messages WHERE id = ? AND chat_id = ?"
                                  " AND role = 'assistant'", (body.answer_to, chat_id)).fetchone()

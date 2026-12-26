@@ -469,7 +469,7 @@ def parties(models):
                          a_party("pt_3", "Songs", "done", "Orbit"), a_party("pt_4", "Lights", project="PetPal"),
                          a_party("pt_5", "Sounds", project="PetPal")],
         "GET /party-questions": [ASKED], "POST /parties": a_party("pt_9", "New one")}
-    for path in ("parties/pt_1/stop", "parties/pt_1/crash", "parties/pt_3/extend", "parties/pt_1/threads/41/comments"):
+    for path in ("parties/pt_1/stop", "parties/pt_1/crash", "parties/pt_1/fire", "parties/pt_3/extend", "parties/pt_1/threads/41/comments"):
         models.answers[f"POST /{path}"] = a_party("pt_1", "Slow start", "stopped")
     models.posts = lambda: [(path, body) for method, path, body in models.seen if method == "POST"]
     return models
@@ -545,6 +545,10 @@ def test_add_stop_and_crash(parties):
     assert run(pc.stop_party("slow start party"))["stopped"]
     run(pc.crash_party("Lantern", "It is ugly"))
     assert parties.posts()[-1] == ("/parties/pt_1/crash", {"text": "It is ugly"})
+    assert run(pc.fire_coordinator("Lantern", "opus", "It forgets things"))["next"].startswith("A new coordinator is taking")
+    assert parties.posts()[-1] == ("/parties/pt_1/fire", {"text": "It forgets things", "model": "claude:opus"})
+    run(pc.fire_coordinator("Lantern"))
+    assert parties.posts()[-1] == ("/parties/pt_1/fire", {"text": ""})
     n = len(parties.posts())
     for said, error in (("petpal", "not clearly one party"), ("banana", "not clearly"), ("", "Which party"), ("songs", "is not going on")):
         with pytest.raises(ToolError, match=error):
