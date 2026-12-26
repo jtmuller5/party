@@ -119,3 +119,7 @@ dependencies {
         implementation jscFlavor
     }
 }
+
+// The code inside the APK is stored as it is, not compressed: a compressed file changes all over
+// when one line of it does, and an update sends only what changed (updatekit's README).
+android { packaging { dex { useLegacyPackaging = false } } }

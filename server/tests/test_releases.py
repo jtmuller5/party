@@ -1,5 +1,6 @@
 import hashlib
 import json
+import random
 import socket
 import threading
 import time
@@ -77,6 +78,34 @@ def test_keeps_last_three(client, env):
     assert sorted(p.name for p in folder.glob("*.apk")) == ["party-3.apk", "party-4.apk", "party-5.apk"]
     assert client.get("/releases/android/2.apk").status_code == 404
     assert client.get("/releases/android/3.apk").status_code == 200
+
+
+def test_patches(client, env):
+    """The patch from each kept build rebuilds the new one exactly."""
+    from party_server import apkpatch
+    rnd = random.Random(1)
+    base = b"PK\x03\x04" + rnd.randbytes(200_000)
+    builds = {b: base[:b * 1000] + rnd.randbytes(500) + base[b * 1000:] for b in (1, 2, 3, 4)}
+    for b, data in builds.items():
+        rel = post(client, b, data).json()
+    assert set(rel["patches"]) == {"3", "2"}
+    for old, size in rel["patches"].items():
+        r = client.get(f"/releases/android/{old}-4.patch")
+        assert r.status_code == 200 and len(r.content) == size < 5000
+        assert apkpatch.apply(builds[int(old)], r.content) == builds[4]
+    folder = env.tmp / "releases" / "android"
+    assert sorted(p.name for p in folder.glob("*.patch")) == [
+        "party-1-3.patch", "party-2-3.patch", "party-2-4.patch", "party-3-4.patch"]
+    assert client.get("/releases/android/1-4.patch").status_code == 404
+    assert TestClient(client.app).get("/releases/android/3-4.patch").status_code == 401
+
+
+def test_a_failed_patch_does_not_stop_publishing(client, monkeypatch):
+    from party_server import releases
+    post(client, 1)
+    monkeypatch.setattr(releases, "PATCH_TIMEOUT", 0)
+    r = post(client, 2)
+    assert r.status_code == 200 and r.json()["patches"] == {}
 
 
 def _free_port():

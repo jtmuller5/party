@@ -938,7 +938,7 @@ users. Builds are stored in `releases/android/` beside the database (default
 
 ```json
 Release = {"build": 1796226098, "version": "0.1.0", "size": 52428800,
-           "sha256": "hex", "notes": "", "published_at": 0}
+           "sha256": "hex", "patches": {"1796220000": 262115}, "notes": "", "published_at": 0}
 ```
 
 - `GET /releases/android/latest` → Release; 404 when none has been published. The app
@@ -947,6 +947,11 @@ Release = {"build": 1796226098, "version": "0.1.0", "size": 52428800,
   with Content-Length); 404 for an unknown or pruned build. Auth: the bearer header OR
   `?token=<token>` (this path only; the token is redacted from the access log). Download
   by build number and check the file against `sha256` before installing.
+- `GET /releases/android/{from}-{build}.patch` → what changed between two builds
+  (`application/octet-stream`; the format is in `server/party_server/apkpatch.py`); 404 when
+  there is none. `patches` in Release lists the builds the latest one has a patch from, with
+  its size in bytes. The app applies it to its installed APK and checks the result against
+  `sha256`. Bearer header only.
 - `POST /releases/android`, multipart: `file` (the APK), `build` (int, greater than the
   latest), `version`, `notes?`, `sha256?` → Release. The server computes the sha256 itself
   and refuses a mismatch with the given one (400). 400 for a file that is not a zip/APK
