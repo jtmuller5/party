@@ -8,7 +8,7 @@ import {modelMaker} from 'chatkit';
 import {AccessibilityInfo, Alert, Animated, Dimensions, PixelRatio} from 'react-native';
 
 import {canCheck, feedOf, newsOf, overview, partiesApi, PartyAgent, partyOfNote, tooSmall, tweet, updatePreview} from '../src/api/parties';
-import {groupsApi, memoryApi, rosterApi} from '../src/api/roster';
+import {findAgents, groupsApi, learnedApi, memoryApi, RosterAgent, rosterApi, withTags} from '../src/api/roster';
 import {modelOptions} from '../src/loops/loop/store';
 import {facesOf} from '../src/parties/AgentRow';
 import {formation} from '../src/parties/Formation';
@@ -183,6 +183,7 @@ test('what the coordinator remembers is read, written and deleted', async () => 
   const r = await startApp();
   await press(r, 'Parties');
   await press(r, 'Your agents');
+  await press(r, 'More');
   await press(r, "Coordinator's memory");
   expect(texts(r)).toContain('3 notes');
   expect(texts(r)).toContain('Ada + Max');
@@ -523,6 +524,7 @@ test('groups: made from who is ticked, picked with one tap, changed and deleted'
   const r = await startApp();
   await press(r, 'Parties');
   await press(r, 'Your agents');
+  await press(r, 'More');
   await press(r, 'Party groups');
   expect(texts(r)).toContain('Max, Ada');
   await narrow(r, 'groups');
@@ -554,6 +556,107 @@ test('groups: made from who is ticked, picked with one tap, changed and deleted'
   await press(r, 'Throw');
   await settle(4);
   expect(create.mock.calls[0][0].crew).toEqual(['pa_max', 'pa_ada']);
+  await done(r);
+});
+
+test('tags: typed or tapped, and an agent is found by them', async () => {
+  const add = jest.spyOn(rosterApi, 'add');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Your agents');
+  expect(texts(r)).toContain('React Native · accessibility');
+  await press(r, 'New agent');
+  await type(r, 'Name', 'Rae');
+  await type(r, 'Add a tag', '#Kotlin,');
+  await press(r, 'React Native');   // Max has it
+  await type(r, 'Add a tag', 'speed');   // not added yet when Save is tapped
+  await narrow(r, 'tags');
+  await press(r, 'Save');
+  expect(add.mock.calls[0][0].tags).toEqual(['Kotlin', 'React Native', 'speed']);
+  await settle(4);
+  await press(r, 'Find an agent');
+  await narrow(r, 'find');
+  await press(r, 'accessibility');
+  expect(texts(r)).toContain('Verifier · React Native, accessibility · proposes a change');
+  expect(texts(r)).not.toContain('Researcher · ');
+  await type(r, 'Search agents', 'nothing like it');
+  expect(texts(r)).toContain('Nobody matches that.');
+  await type(r, 'Search agents', 'native verifier');
+  await press(r, 'Max, Verifier, level 4');
+  expect(texts(r)).toContain('Level 4 verifier');
+  await done(r);
+});
+
+test('a search takes every word, and names and tags before prompts', () => {
+  const a = (name: string, tags: string[] | undefined, prompt = '') => ({name, role: 'engineer', tags, prompt}) as RosterAgent;
+  const all = [a('Bo', undefined, 'You know Kotlin.'), a('Cy', ['Kotlin', 'GraphQL']), a('Di', ['Flutter'])];
+  const names = (q: string) => findAgents(all, q).map(x => x.name).join();
+  expect([names(' '), names('kotlin'), names('#graphql kot'), names('engineer flutter'), names('rust')]).toEqual(['Bo,Cy,Di', 'Cy,Bo', 'Cy', 'Di', '']);
+  expect(withTags(['Kotlin'], ' kotlin, #C#,, react  native')).toEqual(['Kotlin', 'C#', 'react native']);
+});
+
+test('a long list of agents to pick from can be searched, and the ticked stay', async () => {
+  const many = Array.from({length: 8}, (_, i) => ({id: `pa_${i}`, name: `Bot ${'ABCDEFGH'[i]}`, role: 'engineer', prompt: '', model: '', look: null, tags: i === 7 ? ['Kotlin'] : [], tasks: 0, parties: 0, working: false, level: 1, xp: 0, xp_level: 0, xp_next: 4, created_at: 0, updated_at: 0}) as RosterAgent);
+  jest.spyOn(rosterApi, 'list').mockResolvedValue(many);
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Throw a party');
+  await press(r, 'Bot A, Engineer, level 1');
+  await type(r, 'Search agents', 'kotlin');
+  expect(texts(r)).toContain('Bot H');
+  expect(texts(r)).toContain('Bot A');
+  expect(texts(r)).not.toContain('Bot B');
+  await done(r);
+});
+
+test('what an agent learnt: skills changed, undone and dropped, notes, and its prompt with your OK', async () => {
+  const change = jest.spyOn(rosterApi, 'change');
+  const restore = jest.spyOn(learnedApi, 'restore');
+  const drop = jest.spyOn(learnedApi, 'dropSkill');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Your agents');
+  expect(texts(r)).toContain('It proposes a change to its prompt.');
+  await press(r, 'Edit');
+  await narrow(r, 'learnt');
+  expect(texts(r)).toMatch(/small-phone-pass\|.*Improved in Party · 2h/);
+  expect(texts(r)).toContain('On Haiku');
+  expect(texts(r)).toContain('I check sheets as well as screens from now on.');
+  await press(r, 'Use it');
+  await settle(4);
+  expect(texts(r)).not.toContain('Max would change this to');
+
+  await press(r, 'Skill small-phone-pass');
+  await settle(4);
+  expect(texts(r)).toContain('A clipped button got past the first pass.');
+  await press(r, 'Version 1');
+  await narrow(r, 'skill');
+  await press(r, 'Go back to this one');
+  expect(restore).toHaveBeenCalledWith('sk_phone', 1);
+  await settle(4);
+  await press(r, 'Skill small-phone-pass');
+  await press(r, 'Drop this skill');
+  expect(drop).toHaveBeenCalledWith('sk_phone');
+  await settle(4);
+  await press(r, 'Skill retry-flaky-tests');
+  await press(r, 'Bring it back');
+  expect(restore).toHaveBeenLastCalledWith('sk_old');
+  await settle(4);
+  await press(r, 'Add a skill');
+  await type(r, 'Skill name', 'read-logs');
+  await type(r, 'When to use it', 'When a log is long.');
+  await type(r, 'What to do', 'Start at the end.');
+  await press(r, 'Save');
+  await settle(4);
+  expect(texts(r)).toContain('read-logs');
+  await press(r, 'Add a note to itself');
+  await type(r, 'Note to itself', 'Be brief.');
+  await press(r, 'Save');
+  await settle(4);
+  expect(texts(r)).toContain('Be brief.');
+
+  await press(r, 'Save');   // the page's own: it keeps the wording that was just accepted
+  expect(change.mock.calls[0][1].prompt).toContain('You name the build you tested.');
   await done(r);
 });
 

@@ -301,12 +301,22 @@ work, and tagging it in the forum while it is `idle` makes your words its task.
 | Call | Does |
 |---|---|
 | `GET /roster` | Your agents, the highest level first |
-| `POST /roster/draft` | `{text}` → `{name, role, prompt}`: an agent from a description of it, written by a model. Saves nothing. Needs the gateway |
-| `POST /roster` | `{name, role, prompt?, model?, look?}` |
+| `POST /roster/draft` | `{text}` → `{name, role, prompt, tags}`: an agent from a description of it, written by a model. Saves nothing. Needs the gateway |
+| `POST /roster` | `{name, role, prompt?, model?, look?, tags?}` |
 | `PATCH /roster/{id}` | Any of the same. A new prompt holds from the agent's next turn, in every party |
 | `DELETE /roster/{id}` | Retires it. It stays in the parties it is in |
 | `POST /parties/{id}/agents/{agent}/draft` | A name and a prompt for an agent the coordinator made, from what it did. Saves nothing. Needs the gateway |
 | `POST /parties/{id}/agents/{agent}/keep` | The fields of `POST /roster`: that agent is one of yours from now on, with what it earned, and carries its new name in the party too. 409 when it is one already |
+| `GET /roster/{id}/learned` | What it learnt: `{skills, notes, prompt, retros}` (below) |
+| `POST /roster/{id}/skills` | `{name, description, body}`: a skill you write for it. `description` says when to use it |
+| `PATCH /roster-skills/{id}` | Any of the same. The old version is kept |
+| `DELETE /roster-skills/{id}` | Drops it: the agent no longer has it, and it can come back |
+| `GET /roster-skills/{id}/versions` | Every version, the newest first |
+| `POST /roster-skills/{id}/restore` | `{version?}`: that version again, as the newest. Without one, a dropped skill comes back |
+| `POST /roster/{id}/notes` | `{text, model?}`: a reminder to itself, for one model or for all |
+| `PATCH /roster-notes/{id}` | `{text}` |
+| `DELETE /roster-notes/{id}` | Forgets it |
+| `POST /roster/{id}/prompt` | `{accept}`: use the wording it proposes for its prompt, or not. 409 when it proposes nothing |
 | `GET /party-groups` | `[{id, name, agents}]`: named sets of your agents, to pick together. `agents` are roster ids |
 | `POST /party-groups` | `{name, agents}` |
 | `PATCH /party-groups/{id}` | `{name?, agents?}` |
@@ -317,6 +327,14 @@ work, and tagging it in the forum while it is `idle` makes your words its task.
 | `DELETE /party-memories/{id}` | Forgets it |
 
 - **`model`**: `""` follows the party's model for its role.
+- **`tags`**: at most 8, of at most 24 characters: a specialty or a stack, to find an agent by. The
+  coordinator sees them. A tag another agent has is spelled as it is there.
+- **Skills** belong to the agent and come along to every party, in any project. On Claude Code they
+  are a plugin of its own, loaded with `--plugin-dir`; other harnesses are told which files to read.
+- **Looking back**: when a party is over, each of your agents that worked in it gets a retro. One
+  model reads what it did and proposes changes to its skills and notes; a second one turns down
+  what is too specific or was not earned. A change to the prompt is only proposed: `proposes` is
+  true on the agent until you answer. An agent has at most 12 skills, 8 notes and 5 for each model.
 - **`look`**: `{body, arms, head, face}`, where the first three are `{shape, color}`. `null` until
   it is dressed: the app then draws one from its id. The app says which shapes there are
   (`app/src/parties/look.ts`).

@@ -1,4 +1,4 @@
-import type {PartyGroup, PartyNote, RosterAgent} from './roster';
+import type {AgentNote, AgentSkill, Learned, PartyGroup, PartyNote, RosterAgent, SkillVersion} from './roster';
 import type {Party, PartyAgent, PartyComment, PartyDetail, PartyQuestion, PartyThread, PartyUpdate} from './parties';
 
 /** The demo's parties: one in the middle of its work, with a question for you and a flag. */
@@ -60,16 +60,19 @@ let demos: Demo[] | null = null;
 let roster: RosterAgent[] | null = null;
 let groups: PartyGroup[] | null = null;
 let notes: PartyNote[] | null = null;
+let learnt: Record<string, Learned> | null = null;
+const earlier: Record<string, SkillVersion[]> = {};
 export const resetParties = () => {
   demos = null;
   roster = null;
   groups = null;
   notes = null;
+  learnt = null;
   checks.clear();
 };
 
 const mine = (id: string, name: string, role: RosterAgent['role'], prompt: string, level: number, now: number): RosterAgent => ({
-  id, name, role, prompt, model: '', look: null, tasks: level * 2, parties: level, working: false, level,
+  id, name, role, prompt, model: '', look: null, tags: [], skills: 0, proposes: false, tasks: level * 2, parties: level, working: false, level,
   xp: 4 * (level - 1) ** 2 + 3, xp_level: 4 * (level - 1) ** 2, xp_next: 4 * level ** 2, created_at: now, updated_at: now,
 });
 
@@ -131,23 +134,87 @@ export function mockGroups(method: string, parts: string[], body: any, now: numb
 /** Answers /roster… for the demo. */
 export function mockRoster(method: string, parts: string[], body: any, now: number): unknown {
   const all = (roster ??= [
-    mine('pa_max', 'Max', 'verifier', 'You try every screen on a small phone and report the steps.', 4, now),
+    {...mine('pa_max', 'Max', 'verifier', 'You try every screen on a small phone and report the steps.', 4, now), tags: ['React Native', 'accessibility'], skills: 1, proposes: true},
     {...mine('pa_ada', 'Ada', 'researcher', 'You quote your sources and say how sure you are.', 2, now), look: {body: {shape: 'cone', color: '#8a5bb8'}, arms: {shape: 'ball', color: '#e3bf45'}, head: {shape: 'ball', color: '#f0ead8'}, face: 'happy'}},
   ]);
-  if (parts[1] === 'draft') return {name: 'Rae', role: 'engineer', prompt: `You work the way you were described: ${body.text}`};
+  if (parts[1] === 'draft') return {name: 'Rae', role: 'engineer', prompt: `You work the way you were described: ${body.text}`, tags: ['React Native']};
   if (parts.length === 1) {
     if (method === 'GET') return [...all];
-    const made = {...mine(`pa_${all.length}`, body.name, body.role, body.prompt, 1, now), model: body.model, look: body.look, xp: 0, tasks: 0, parties: 0};
+    const made = {...mine(`pa_${all.length}`, body.name, body.role, body.prompt, 1, now), model: body.model, look: body.look, tags: body.tags ?? [], xp: 0, tasks: 0, parties: 0};
     all.push(made);
     return made;
   }
   const a = all.find(x => x.id === parts[1]);
   if (!a) return undefined;
+  if (parts[2]) return mockLearned(method, parts, body, now, a);
   if (method === 'DELETE') {
     all.splice(all.indexOf(a), 1);
     return {};
   }
   return Object.assign(a, body);
+}
+
+/** Answers what an agent has learnt, for the demo: /roster/{id}/… with [a], /roster-skills… and /roster-notes…. */
+export function mockLearned(method: string, parts: string[], body: any, now: number, a?: RosterAgent): unknown {
+  const skill = (over: Partial<AgentSkill>): AgentSkill => ({
+    id: `sk_${Math.random()}`, name: '', description: '', body: '', version: 1, updated_at: now, dropped: false, by: 'user', why: '', project_name: '', ...over});
+  const note = (over: Partial<AgentNote>): AgentNote => ({id: Math.floor(Math.random() * 1e9), text: '', model: '', updated_at: now, by: 'user', project_name: '', ...over});
+  const all = (learnt ??= {
+    pa_max: {
+      skills: [
+        skill({id: 'sk_phone', name: 'small-phone-pass', description: 'When a screen changed: how to try it on a narrow phone with large text.', body: '1. Set 340 px and 1.3x text.\n2. Open every sheet.\n3. Report the steps to see each fault.',
+          version: 2, by: 'agent', why: 'A clipped button got past the first pass.', project_name: 'Party', updated_at: now - 7200}),
+        skill({id: 'sk_old', name: 'retry-flaky-tests', description: 'When a test fails now and then.', body: 'Run it again.', dropped: true, by: 'agent', project_name: 'Party', updated_at: now - 90000}),
+      ],
+      notes: [
+        note({id: 1, text: 'Say which build you tested before you list what you found.', by: 'agent', project_name: 'Party', updated_at: now - 7200}),
+        note({id: 2, text: 'Read a long log from its end, or it fills your memory.', model: 'Haiku', by: 'agent', project_name: 'Party', updated_at: now - 7200}),
+      ],
+      prompt: {text: 'You try every screen on a small phone and report the steps. You name the build you tested.', why: 'Twice the engineer could not tell which build a fault was in.'},
+      retros: [{id: 1, project_name: 'Party', said: 'I check sheets as well as screens from now on.', changes: [{text: 'Improved skill: small-phone-pass', why: 'A clipped button got past the first pass.'}], created_at: now - 7200}],
+    },
+  });
+  const count = (id: string) => {
+    const x = roster?.find(r => r.id === id);
+    if (x) Object.assign(x, {skills: all[id].skills.filter(s => !s.dropped).length, proposes: !!all[id].prompt});
+  };
+  if (a) {
+    const its = (all[a.id] ??= {skills: [], notes: [], prompt: null, retros: []});
+    if (parts[2] === 'learned') return {...its, skills: [...its.skills], notes: [...its.notes]};
+    if (parts[2] === 'prompt') {
+      if (body.accept) a.prompt = its.prompt!.text;
+      its.prompt = null;
+      count(a.id);
+      return a;
+    }
+    const made = parts[2] === 'skills' ? skill(body) : note(body);
+    (parts[2] === 'skills' ? its.skills : its.notes).push(made as any);
+    count(a.id);
+    return made;
+  }
+  for (const [id, its] of Object.entries(all)) {
+    const n = parts[0] === 'roster-notes' && its.notes.find(x => x.id === Number(parts[1]));
+    if (n) {
+      if (method !== 'DELETE') return Object.assign(n, body, {updated_at: now});
+      its.notes.splice(its.notes.indexOf(n), 1);
+      return {};
+    }
+    const s = its.skills.find(x => x.id === parts[1]);
+    if (!s) continue;
+    const old = (earlier[s.id] ??= s.version > 1 ? [{version: 1, name: s.name, description: s.description, body: 'Try the screen on a narrow phone.', by: 'user', why: '', project_name: '', created_at: now - 90000}] : []);
+    const current = (): SkillVersion => ({version: s.version, name: s.name, description: s.description, body: s.body, by: s.by, why: s.why, project_name: s.project_name, created_at: s.updated_at});
+    if (parts[2] === 'versions') return [current(), ...old];
+    if (method === 'DELETE') s.dropped = true;
+    else if (parts[2] === 'restore' && !body.version) s.dropped = false;
+    else {
+      const from = parts[2] === 'restore' ? old.find(v => v.version === body.version)! : body;
+      old.unshift(current());
+      Object.assign(s, {name: from.name ?? s.name, description: from.description ?? s.description, body: from.body ?? s.body, version: s.version + 1, by: 'user', why: '', project_name: '', dropped: false, updated_at: now});
+    }
+    count(id);
+    return s;
+  }
+  return undefined;
 }
 
 /** Answers /parties… for the demo; undefined when there is no such thing. */
@@ -211,7 +278,7 @@ export function mockParties(method: string, parts: string[], query: string, body
   if (parts[2] === 'agents') {
     const a = d.agents.find(x => x.id === parts[3]);
     if (!a) return undefined;
-    if (parts[4] === 'draft') return {name: 'Rae', role: a.role, prompt: 'You measure first, then you fix the largest cause.'};
+    if (parts[4] === 'draft') return {name: 'Rae', role: a.role, prompt: 'You measure first, then you fix the largest cause.', tags: ['speed']};
     if (parts[4] === 'keep') {
       const kept = mockRoster('POST', ['roster'], body, now) as RosterAgent;
       const th = d.threads.find(x => x.id === a.thread_id);

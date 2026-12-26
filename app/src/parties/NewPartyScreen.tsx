@@ -15,6 +15,7 @@ import AgentScreen from './AgentScreen';
 import {GroupScreen} from './GroupScreen';
 import {ModelFields, useTooSmall, withModels} from './pieces';
 import {RosterRow} from './RosterRow';
+import {useAgentSearch} from './FindAgent';
 
 const EMPTY: PartyModels = {coordinator: '', engineer: '', researcher: '', verifier: '', checker: ''};
 
@@ -85,6 +86,7 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
     ));
 
   const small = useTooSmall();
+  const search = useAgentSearch(roster, crew);
   const nowModels = {...models, ...picked.models};
   const nowPools = {...pools, ...picked.pools};
   const start = async () => {
@@ -137,7 +139,8 @@ export default function NewPartyScreen({projectId = '', onCreated}: {projectId?:
               })}
           </View>
         )}
-        {roster.map(a => (
+        {search.field}
+        {search.found.map(a => (
           <RosterRow key={a.id} agent={a} picked={crew.includes(a.id)} onPress={() => toggle(a.id)} />
         ))}
         <View style={{flexDirection: 'row', flexWrap: 'wrap'}}>

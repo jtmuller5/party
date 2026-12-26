@@ -1,4 +1,4 @@
-import {mockGroups, mockNotes, mockParties, mockQuestions, mockRoster, resetParties} from './mockParties';
+import {mockGroups, mockLearned, mockNotes, mockParties, mockQuestions, mockRoster, resetParties} from './mockParties';
 import type {Agent, Card, Chat, Drop, Message, Model, Project, Upload, Request, Root, Settings, Step, Suggestion} from './types';
 
 /**
@@ -594,6 +594,7 @@ export async function mockFetch(method: string, fullPath: string, body?: any): P
   if (parts[0] === 'party-questions') return mockQuestions(now);
   if (parts[0] === 'party-memories') return mockNotes(method, parts, qs ?? '', body, now) ?? notFound();
   if (parts[0] === 'party-groups') return mockGroups(method, parts, body, now) ?? notFound();
+  if (parts[0] === 'roster-skills' || parts[0] === 'roster-notes') return mockLearned(method, parts, body, now) ?? notFound();
   if (parts[0] === 'roster') return mockRoster(method, parts, body, now) ?? notFound();
   if (parts[0] === 'parties') {
     return mockParties(method, parts, qs ?? '', body, now, id => d.projects.find(p => p.id === id)?.name ?? '') ?? notFound();

@@ -114,7 +114,7 @@ def test_drafted_from_a_description(env, monkeypatch):
     monkeypatch.setattr(competition_draft, "ask", ask)
     assert client.post("/roster/draft", json={"text": "  "}).status_code == 400
     got = client.post("/roster/draft", json={"text": "someone who breaks things"}).json()
-    assert got == {"name": "Scout", "role": "verifier", "prompt": "You try to break it."}   # Ada is taken
+    assert got == {"name": "Scout", "role": "verifier", "prompt": "You try to break it.", "tags": []}   # Ada is taken
     assert "taken: Ada" in asked[1][0]["content"] and asked[1][1]["content"] == "someone who breaks things"
     assert len(client.get("/roster").json()) == 1   # nothing saved
     monkeypatch.setattr(competition_draft, "ask", lambda *a, **k: "I cannot")
@@ -179,5 +179,26 @@ def test_a_draft_from_what_an_agent_did(env, project, monkeypatch):
                         or '{"name": "Vic", "role": "engineer", "prompt": "You try the odd cases."}')
     m = room.agent("Verifier 1")
     got = client.post(f"/parties/{room.id}/agents/{m['id']}/draft").json()
-    assert got == {"name": "Vic", "role": "verifier", "prompt": "You try the odd cases."}
+    assert got == {"name": "Vic", "role": "verifier", "prompt": "You try the odd cases.", "tags": []}
     assert "Send it empty" in asked[0] and client.get("/roster").json() == []
+
+
+def test_tags_find_it_by_specialty_or_stack(env, client, project, ada):
+    assert ada["tags"] == []
+    tag = lambda tags: client.patch(f"/roster/{ada['id']}", json={"tags": tags})   # noqa: E731
+    assert tag(["#React Native", " react  native ", "", "C#"]).json()["tags"] == ["React Native", "C#"]
+    assert client.patch(f"/roster/{ada['id']}", json={"name": "Ada"}).json()["tags"] == ["React Native", "C#"]   # left alone
+    bob = client.post("/roster", json={"name": "Bob", "role": "engineer", "tags": ["REACT NATIVE", "testing"]}).json()
+    assert bob["tags"] == ["React Native", "testing"]   # spelled as on the others
+    assert tag(["x" * 25]).status_code == 400 and tag([str(n) for n in range(9)]).status_code == 400
+    room = Room(env, client, project, crew=[ada["id"]])
+    assert "- Ada, researcher [React Native, C#]: Quote your sources." in " ".join(wait_for(lambda: room.runs("THE USER'S OWN AGENTS"))[0]["argv"])
+
+
+def test_a_draft_comes_with_tags(client, ada):
+    from party_server.parties import roster
+    client.patch(f"/roster/{ada['id']}", json={"tags": ["Flutter"]})
+    with client.app.state.party.conn() as conn:
+        got = roster.read_draft(conn, json.dumps({"name": "Pip", "role": "engineer", "prompt": "You build.", "tags": ["flutter", 3, "x" * 40, "speed"]}))
+        assert got["tags"] == ["Flutter", "speed"]
+        assert roster.read_draft(conn, '{"name": "Pip", "prompt": "You build.", "tags": null}')["tags"] == []

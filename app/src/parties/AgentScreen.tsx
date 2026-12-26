@@ -2,7 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {Alert, ScrollView, Text, View} from 'react-native';
 
 import {errorText} from '../api/client';
-import {AgentFields, roleLabel, ROLES, RosterAgent, rosterApi} from '../api/roster';
+import {AgentFields, roleLabel, ROLES, RosterAgent, rosterApi, withTags} from '../api/roster';
 import {Header, HeaderAction} from '../components/ui';
 import {Button, Chips, Field, Heading, Note, Select} from '../loops/loop/form';
 import {modelOptions, useModels} from '../loops/loop/store';
@@ -13,8 +13,12 @@ import {useTheme} from '../theme';
 import {Figure} from './Figure';
 import {drawnLook, Look, lookFrom} from './look';
 import {LookSheet} from './LookSheet';
+import {Notes, PromptProposal, Retros, Skills, useLearned} from './Learned';
+import {TagsField} from './TagsField';
 import {AgentMemory} from './Memory';
 import type {PartyAgent} from '../api/parties';
+
+type Fields = AgentFields & {look: Look; tags: string[]};
 
 /**
  * ONE OF YOUR AGENTS, or a new one. A new one can be described in a sentence: the server
@@ -26,19 +30,22 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
   const nav = useNav();
   const insets = useSafeAreaInsets();
   const models = useModels();
-  const [f, setF] = useState<AgentFields & {look: Look}>(() => (agent ? {name: agent.name, role: agent.role, prompt: agent.prompt, model: agent.model, look: lookFrom(agent.id, agent.look)} : {name: '', role: from?.member.role ?? 'engineer', prompt: '', model: '', look: drawnLook(from?.member.id ?? String(Math.random()))}));
+  const [f, setF] = useState<Fields>(() => (agent ? {tags: agent.tags ?? [], name: agent.name, role: agent.role, prompt: agent.prompt, model: agent.model, look: lookFrom(agent.id, agent.look)} : {tags: [], name: '', role: from?.member.role ?? 'engineer', prompt: '', model: '', look: drawnLook(from?.member.id ?? String(Math.random()))}));
   const small = useTooSmall();
   const gone = models?.find(m => m.id === f.model)?.unavailable;
   const [about, setAbout] = useState('');
   const [writing, setWriting] = useState(false);
   const [dressing, setDressing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const set = (c: Partial<AgentFields & {look: Look}>) => setF(v => ({...v, ...c}));
+  const [typed, setTyped] = useState('');
+  const learned = useLearned(agent?.id);
+  const set = (c: Partial<Fields>) => setF(v => ({...v, ...c}));
 
   const write = async () => {
     setWriting(true);
     try {
-      set(await (from ? rosterApi.draftFrom(from.partyId, from.member.id) : rosterApi.draft(about.trim())));
+      const got = await (from ? rosterApi.draftFrom(from.partyId, from.member.id) : rosterApi.draft(about.trim()));
+      set({...got, tags: got.tags ?? []});
     } catch (e) {
       Alert.alert('Could not write it', errorText(e));
     }
@@ -49,7 +56,7 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
   const save = async () => {
     setSaving(true);
     try {
-      const fields = {...f, name: f.name.trim(), prompt: f.prompt.trim()};
+      const fields = {...f, name: f.name.trim(), prompt: f.prompt.trim(), tags: withTags(f.tags, typed)};
       const saved = agent ? await rosterApi.change(agent.id, fields) : from ? await rosterApi.keep(from.partyId, from.member.id, fields) : await rosterApi.add(fields);
       nav.pop();
       onSaved(saved);
@@ -113,9 +120,12 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
         <Heading text="Role" />
         <Chips options={ROLES} value={f.role} onChange={role => set({role})} />
         <Note text={ROLES.find(r => r.value === f.role)!.detail} />
+        <Heading text="Tags" />
+        <TagsField tags={f.tags} onChange={tags => set({tags})} typed={typed} onType={setTyped} />
         <Heading text="How it works" />
         <Field accessibilityLabel="Prompt" value={f.prompt} onChangeText={prompt => set({prompt})} multiline autoCapitalize="sentences" placeholder="You test on a small phone first. You report what you saw, with the steps to see it again." />
         <Note text="It reads this on every turn, in every party." />
+        {agent && learned.data?.prompt && <PromptProposal agent={agent} proposal={learned.data.prompt} onAnswered={learned.load} onUsed={prompt => set({prompt})} />}
         <Heading text="Model" />
         <Select
           title="Model"
@@ -126,6 +136,11 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
         <Note text={gone ? `${gone.replace(/\.$/, '')}. Until it is back, this agent runs on the party's model for its role.` : "If it is ever off, the agent runs on the party's model for its role until it is back."} />
         {agent && (
           <>
+            <Heading text="Skills" />
+            <Skills agent={agent} learned={learned} />
+            <Heading text="Notes to itself" />
+            <Notes agent={agent} learned={learned} />
+            <Retros learned={learned} />
             <Heading text="What the coordinator remembers" />
             <AgentMemory agent={agent} />
           </>

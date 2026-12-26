@@ -2,6 +2,7 @@
 agent whose session was compacted, or that moved to another CLI, still has them."""
 from __future__ import annotations
 
+import json
 import re
 import shlex
 import sys
@@ -109,7 +110,7 @@ YOUR TASK: {title}
 {task}
 </task>
 
-{about} Do your task, not the whole goal.{own}{review}
+{about} Do your task, not the whole goal.{own}{learnt}{review}
 
 HOW IT WORKS
 - {workspace}
@@ -189,7 +190,8 @@ def coordinator(p, branches: bool, harness: str, team=(), notes: str = "", flagg
     own = [m for m in team if m["roster_id"]]
     record = {m["id"]: f" ({m['passed']} tasks passed, flagged {(flagged or {}).get(m['id'], 0)} times)" if m["passed"] or (flagged or {}).get(m["id"]) else ""
               for m in own}
-    lines = "\n".join(f"- {m['name']}, {m['role']}{record[m['id']]}" + (f": {' '.join(m['prompt'].split())[:400]}" if m["prompt"] else "") for m in own)
+    tags = {m["id"]: f" [{', '.join(json.loads(m['tags']))}]" if m["tags"] not in (None, "", "[]") else "" for m in own}
+    lines = "\n".join(f"- {m['name']}, {m['role']}{tags[m['id']]}{record[m['id']]}" + (f": {' '.join(m['prompt'].split())[:400]}" if m["prompt"] else "") for m in own)
     return COORDINATOR.format(goal=p["goal"], max_agents=p["max_agents"], show=SHOW, decide=DECIDE, tools=tools_note(harness),
                               crew=CREW.format(lines=lines) if own else "",
                               models=MODELS.format(lines=models) if models else "",
@@ -197,7 +199,7 @@ def coordinator(p, branches: bool, harness: str, team=(), notes: str = "", flagg
                               workspace=COORD_BRANCHES if branches else COORD_SHARED)
 
 
-def member(p, m, project_path: str, is_git: bool, harness: str) -> str:
+def member(p, m, project_path: str, is_git: bool, harness: str, learnt: str = "") -> str:
     if m["branch"]:
         workspace = ENGINEER_BRANCH.format(branch=m["branch"], project=project_path)
     elif m["role"] == "engineer":
@@ -207,6 +209,7 @@ def member(p, m, project_path: str, is_git: bool, harness: str) -> str:
     return MEMBER.format(name=m["name"], article=_article(m["role"]), role=m["role"], goal=p["goal"], title=m["title"],
                          task=m["task"], about=ABOUT[m["role"]],
                          own=f"\n\nHOW THE USER WANTS YOU TO WORK\n{m['prompt']}" if m["prompt"] else "",
+                         learnt=learnt,
                          review=REVIEW.format(notes=p["review"]) if p["review"] else "", workspace=workspace, thread=m["thread_id"],
                          show=SHOW, decide=DECIDE, tools=tools_note(harness))
 

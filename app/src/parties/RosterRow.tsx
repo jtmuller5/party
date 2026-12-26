@@ -30,7 +30,7 @@ export function RosterRow({agent: a, onPress, picked, disabled}: {agent: RosterA
           </Text>
         </View>
         <Text numberOfLines={1} style={{color: t.muted, fontSize: 13, marginTop: 2}}>
-          {[roleLabel(a.role), a.working ? 'working' : null, a.prompt.replace(/\s+/g, ' ')].filter(Boolean).join(' · ')}
+          {[roleLabel(a.role), a.working ? 'working' : null, a.tags?.length ? a.tags.join(', ') : null, a.proposes ? 'proposes a change' : null, a.tags?.length ? null : a.prompt.replace(/\s+/g, ' ')].filter(Boolean).join(' · ')}
         </Text>
       </View>
       {ticks && (

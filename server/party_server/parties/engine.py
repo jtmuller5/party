@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Optional, Sequence
 from fastapi import HTTPException
 
 from .. import models as party_models
-from . import crash, fire, memory, pictures, pools, prompts, questions, roster, store, waits, workspace
+from . import crash, fire, learn, memory, pictures, pools, prompts, questions, roster, store, waits, workspace
 from .store import COORDINATOR, USER
 
 if TYPE_CHECKING:
@@ -73,6 +73,7 @@ class Engine:
         self.lock = threading.RLock()
         self._closing = threading.Event()
         self._down: dict[str, tuple[float, str]] = {}   # models that failed a turn: when, and why (stand_in)
+        self.looking_back = threading.Lock()   # one retro at a time (learn.py)
         self.merging = threading.Lock()   # one merge at a time (tools.py)
 
     # --- the lock and the database ---------------------------------------------------
@@ -950,6 +951,7 @@ class Engine:
                 self.look_in()
                 waits.wake(self, time.time())
                 waits.spare(self, time.time())
+                learn.tick(self)
                 questions.remind(self, time.time(), time.localtime().tm_hour)
             except Exception as e:  # noqa: BLE001 -- the next tick tries again
                 print(f"party: checking in failed: {e!r}", file=sys.stderr, flush=True)
@@ -998,14 +1000,20 @@ class Engine:
                 # everything a check needs is in its message.
                 return ["--tools", "Read,Grep,Glob", "--strict-mcp-config", "--setting-sources", "",
                         "--system-prompt", prompts.checker(m)], False
-            prompt = (prompts.member(p, m, path, workspace.owns_repo(path), harness) if m
+            skills, learnt = None, ""
+            if m and m["roster_id"]:
+                skills, plugin = learn.folder(self.app, conn, m["roster_id"])
+                runs = conn.execute("SELECT last_model, model FROM chats WHERE id = ?", (chat["id"],)).fetchone()
+                learnt = learn.brief(conn, m, skills, plugin, harness, runs["last_model"] or runs["model"] or self.usual(conn), self.app.config.gateway)
+            prompt = (prompts.member(p, m, path, workspace.owns_repo(path), harness, learnt) if m
                       else self._brief(conn, p, workspace.can_branch(path), harness))
             servers = json.loads(loophost.mcp_args(conn, chat)[-1])["mcpServers"]
         if harness != "claude":
             return ["--append-system-prompt", prompt], True
         servers["party"] = {"type": "stdio", "command": sys.executable, "args": [str(prompts.TOOL)]}
         may_edit = bool(m) and m["role"] == "engineer"
-        return ["--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": servers}), "--allowedTools", "mcp__party",
+        return [*(["--plugin-dir", str(skills)] if skills else []),
+                "--strict-mcp-config", "--mcp-config", json.dumps({"mcpServers": servers}), "--allowedTools", "mcp__party",
                 "--disallowedTools", ",".join(NOT_FOR_AGENTS + ([] if may_edit else NO_EDITS)),
                 "--append-system-prompt", prompt], True
 

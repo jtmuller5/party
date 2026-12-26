@@ -12,6 +12,7 @@ import {useNav} from '../nav';
 import {useTheme} from '../theme';
 import {checkColor, CheckTag, leadRunsOn, lookOf, RoleFace, runsOn, useModelName} from './pieces';
 import {RosterRow} from './RosterRow';
+import {useAgentSearch} from './FindAgent';
 
 const ENDED = new Set<PartyAgent['status']>(['idle', 'done', 'failed', 'stopped']);
 
@@ -31,6 +32,7 @@ export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: bo
       .catch(() => {});
   }, [open]);
   const others = roster.filter(a => !agents.some(m => m.roster_id === a.id || m.name.toLowerCase() === a.name.toLowerCase()));
+  const search = useAgentSearch(others);
   const [bringing, setBringing] = useState('');
   const bring = async (a: RosterAgent) => {
     setBringing(a.id);
@@ -129,7 +131,8 @@ export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: bo
           <Text numberOfLines={1} style={{color: t.muted, fontSize: 13, fontWeight: '700', paddingHorizontal: 4, paddingBottom: 4}}>
             Tap to bring in
           </Text>
-          {others.map(a => (
+          {search.field}
+          {search.found.map(a => (
             <RosterRow key={a.id} agent={a} disabled={!!bringing} onPress={() => bring(a)} />
           ))}
         </View>

@@ -1,15 +1,17 @@
 import React, {useState} from 'react';
 import {ScrollView, Text, View} from 'react-native';
-import {Brain, Component, UserPlus} from 'lucide-react-native';
+import {Brain, Component, EllipsisVertical, Search, UserPlus} from 'lucide-react-native';
 
 import {RosterAgent, rosterApi} from '../api/roster';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
-import {Button} from '../loops/loop/form';
+import {Sheet} from '../components/Sheet';
+import {Button, MenuRow} from '../loops/loop/form';
 import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import AgentScreen, {Level} from './AgentScreen';
 import {GroupsScreen} from './GroupScreen';
+import {FindAgentSheet} from './FindAgent';
 import {Formation, GOLD, INK, NIGHT} from './Formation';
 import MemoryScreen from './Memory';
 import {usePolled} from './pieces';
@@ -21,6 +23,12 @@ export default function RosterScreen() {
   const insets = useSafeAreaInsets();
   const {data, error, load} = usePolled(rosterApi.list, 15000);
   const [chosen, setChosen] = useState('');
+  const [finding, setFinding] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const go = (name: string, page: () => React.ReactElement) => {
+    setMenu(false);
+    nav.push(name, page);
+  };
   const open = (a?: RosterAgent) =>
     nav.push(a ? `agent-${a.id}` : 'new-agent', () => (
       <AgentScreen
@@ -41,9 +49,9 @@ export default function RosterScreen() {
         subtitle={data ? [`${data.length} ${data.length === 1 ? 'agent' : 'agents'}`, working ? `${working} working` : null].filter(Boolean).join(' · ') : undefined}
         actions={
           <>
-            <IconAction icon={Brain} label="Coordinator's memory" onPress={() => nav.push('memory', () => <MemoryScreen />)} />
-            <IconAction icon={Component} label="Party groups" onPress={() => nav.push('groups', () => <GroupsScreen />)} />
+            {!!data?.length && <IconAction icon={Search} label="Find an agent" onPress={() => setFinding(true)} />}
             <IconAction icon={UserPlus} label="New agent" onPress={() => open()} />
+            <IconAction icon={EllipsisVertical} label="More" onPress={() => setMenu(true)} />
           </>
         }
       />
@@ -70,15 +78,33 @@ export default function RosterScreen() {
                 </View>
                 <Button label="Edit" onPress={() => open(one)} />
               </View>
-              {!!one.prompt && (
-                <Text numberOfLines={2} style={{color: '#b9b1a0', fontSize: 13, lineHeight: 18, marginTop: 8}}>
-                  {one.prompt.replace(/\s+/g, ' ')}
+              {!!one.tags?.length && (
+                <Text numberOfLines={1} style={{color: GOLD, fontSize: 13, marginTop: 8}}>
+                  {one.tags.join(' · ')}
+                </Text>
+              )}
+              {(one.proposes || !!one.prompt) && (
+                <Text numberOfLines={2} style={{color: one.proposes ? INK : '#b9b1a0', fontSize: 13, lineHeight: 18, marginTop: one.tags?.length ? 4 : 8}}>
+                  {one.proposes ? 'It proposes a change to its prompt. Tap Edit to read it.' : one.prompt.replace(/\s+/g, ' ')}
                 </Text>
               )}
             </View>
           </View>
         </>
       )}
+      <FindAgentSheet
+        open={finding}
+        onClose={() => setFinding(false)}
+        agents={data ?? []}
+        onPick={a => {
+          setChosen(a.id);
+          setFinding(false);
+        }}
+      />
+      <Sheet open={menu} onClose={() => setMenu(false)} title="More">
+        <MenuRow icon={Component} title="Party groups" value="Agents who go together" onPress={() => go('groups', () => <GroupsScreen />)} />
+        <MenuRow icon={Brain} title="Coordinator's memory" value="What it learnt about your agents" onPress={() => go('memory', () => <MemoryScreen />)} />
+      </Sheet>
     </View>
   );
 }

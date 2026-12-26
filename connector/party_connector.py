@@ -942,6 +942,7 @@ async def list_party_agents() -> dict:
     roster, groups = await asyncio.gather(party("GET", "/roster"), party("GET", "/party-groups"))
     names = {a["id"]: a["name"] for a in roster}
     return {"agents": [{"name": a["name"], "role": a["role"], "level": a["level"], "good_at": a["prompt"][:300],
+                        **({"tags": a["tags"]} if a.get("tags") else {}),
                         **({"working_now": True} if a["working"] else {})} for a in roster],
             "groups": [{"name": g["name"], "agents": [names[i] for i in g["agents"] if i in names]} for g in groups]}
 
@@ -966,7 +967,7 @@ async def create_party_agent(description: str, name: str = "", role: Optional[Ro
     draft = await party("POST", "/roster/draft", json={"text": text + asked}, timeout=90, unsure="Nothing was made.")
     made = await party("POST", "/roster", unsure="It may still have been made: look in list_party_agents.", json={
         "name": name.strip() or draft["name"], "role": role or draft["role"], "prompt": draft["prompt"],
-        **({"model": on["id"]} if on else {})})
+        **({"tags": draft["tags"]} if draft.get("tags") else {}), **({"model": on["id"]} if on else {})})
     log.info("made agent %s", made["id"])
     return {"created": made["name"], "role": made["role"], "instructions": made["prompt"], **_model(on)}
 

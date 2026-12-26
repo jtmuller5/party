@@ -272,6 +272,11 @@ COLUMNS: list[tuple[str, str]] = [
     ("messages", "images TEXT"),
     # 2026-12-26: the chats of coordinators the user fired (parties/fire.py).
     ("parties", "former TEXT NOT NULL DEFAULT '[]'"),
+    # 2026-12-26: wording an agent proposes for its own prompt, until the user answers (parties/learn.py).
+    ("party_roster", "prompt_new TEXT NOT NULL DEFAULT ''"),
+    ("party_roster", "prompt_why TEXT NOT NULL DEFAULT ''"),
+    # 2026-12-26: a specialty or a stack, to find an agent by.
+    ("party_roster", "tags TEXT NOT NULL DEFAULT '[]'"),
 ]
 
 
@@ -304,6 +309,8 @@ def init(path: str) -> None:
         conn.executescript(party_memory.SCHEMA)
         from .parties import overviews as party_overviews
         conn.executescript(party_overviews.SCHEMA)
+        from .parties import learn as party_learn
+        conn.executescript(party_learn.SCHEMA)
         party_store.migrate(conn)
         # 2026-12-02: questions moved to request files in each project
         # (requests_files.py). Ask cards still open then are dismissed, once.

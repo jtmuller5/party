@@ -15,6 +15,11 @@ export type RosterAgent = {
   model: string;
   /** Null until you dress it: then it is drawn from its id (parties/look.ts). */
   look: Look | null;
+  /** What you find it by: a specialty, a stack. A server from before 2026-12-26 sends none. */
+  tags?: string[];
+  /** How many skills it has, and whether it asks to change its prompt. */
+  skills?: number;
+  proposes?: boolean;
   /** Tasks finished that its checker passed. */
   tasks: number;
   parties: number;
@@ -28,8 +33,8 @@ export type RosterAgent = {
   updated_at: number;
 };
 
-export type AgentFields = Pick<RosterAgent, 'name' | 'role' | 'prompt' | 'model' | 'look'>;
-export type AgentDraft = Pick<RosterAgent, 'name' | 'role' | 'prompt'>;
+export type AgentFields = Pick<RosterAgent, 'name' | 'role' | 'prompt' | 'model' | 'look' | 'tags'>;
+export type AgentDraft = Pick<RosterAgent, 'name' | 'role' | 'prompt' | 'tags'>;
 
 const e = encodeURIComponent;
 
@@ -40,10 +45,46 @@ export const rosterApi = {
   add: (a: AgentFields) => call<RosterAgent>('POST', '/roster', a),
   change: (id: string, a: Partial<AgentFields>) => call<RosterAgent>('PATCH', `/roster/${e(id)}`, a),
   /** For an agent a party's coordinator made: a name and a prompt from what it did, */
-  draftFrom: (partyId: string, member: string) => call<Pick<AgentFields, 'name' | 'role' | 'prompt'>>('POST', `/parties/${e(partyId)}/agents/${e(member)}/draft`),
+  draftFrom: (partyId: string, member: string) => call<AgentDraft>('POST', `/parties/${e(partyId)}/agents/${e(member)}/draft`),
   /** and it is one of yours from then on. */
   keep: (partyId: string, member: string, f: AgentFields) => call<RosterAgent>('POST', `/parties/${e(partyId)}/agents/${e(member)}/keep`, f),
   retire: (id: string) => call<void>('DELETE', `/roster/${e(id)}`),
+};
+
+/** What an agent has learnt, and takes along to every project. */
+export type AgentSkill = {
+  id: string;
+  name: string;
+  /** When to use it. */
+  description: string;
+  body: string;
+  version: number;
+  updated_at: number;
+  dropped: boolean;
+  by: 'user' | 'agent';
+  /** What it was last changed for, and in which project. */
+  why: string;
+  project_name: string;
+};
+export type SkillFields = Pick<AgentSkill, 'name' | 'description' | 'body'>;
+export type SkillVersion = SkillFields & Pick<AgentSkill, 'version' | 'by' | 'why' | 'project_name'> & {created_at: number};
+export type AgentNote = {id: number; text: string; /** The model it holds for; empty for all. */ model: string; updated_at: number; by: 'user' | 'agent'; project_name: string};
+export type AgentRetro = {id: number; project_name: string; said: string; changes: {text: string; why: string}[]; created_at: number};
+export type Learned = {skills: AgentSkill[]; notes: AgentNote[]; /** New wording it asks for. */ prompt: {text: string; why: string} | null; retros: AgentRetro[]};
+
+export const learnedApi = {
+  get: (id: string) => call<Learned>('GET', `/roster/${e(id)}/learned`),
+  addSkill: (id: string, s: SkillFields) => call<AgentSkill>('POST', `/roster/${e(id)}/skills`, s),
+  changeSkill: (skill: string, s: Partial<SkillFields>) => call<AgentSkill>('PATCH', `/roster-skills/${e(skill)}`, s),
+  dropSkill: (skill: string) => call<void>('DELETE', `/roster-skills/${e(skill)}`),
+  versions: (skill: string) => call<SkillVersion[]>('GET', `/roster-skills/${e(skill)}/versions`),
+  /** An earlier version again; without one, a dropped skill comes back. */
+  restore: (skill: string, version?: number) => call<AgentSkill>('POST', `/roster-skills/${e(skill)}/restore`, version ? {version} : {}),
+  addNote: (id: string, text: string) => call<AgentNote>('POST', `/roster/${e(id)}/notes`, {text}),
+  changeNote: (note: number, text: string) => call<AgentNote>('PATCH', `/roster-notes/${note}`, {text}),
+  removeNote: (note: number) => call<void>('DELETE', `/roster-notes/${note}`),
+  /** Use the wording it asks for, or not. */
+  answerPrompt: (id: string, accept: boolean) => call<RosterAgent>('POST', `/roster/${e(id)}/prompt`, {accept}),
 };
 
 /** What the coordinator keeps in mind from party to party. */
@@ -77,6 +118,33 @@ export const groupsApi = {
   change: (id: string, g: Partial<GroupFields>) => call<PartyGroup>('PATCH', `/party-groups/${e(id)}`, g),
   remove: (id: string) => call<void>('DELETE', `/party-groups/${e(id)}`),
 };
+
+/** The agents every word of [query] is found in: the name, the role, a tag or the prompt. Those named or tagged so come first. */
+export function findAgents(all: RosterAgent[], query: string): RosterAgent[] {
+  const words = query.toLowerCase().replace(/#/g, ' ').split(/[\s,]+/).filter(Boolean);
+  if (!words.length) return all;
+  const label = (a: RosterAgent) => [a.name, a.role, ...(a.tags ?? [])].join('\n').toLowerCase();
+  const near = (a: RosterAgent) => words.every(w => label(a).includes(w));
+  const found = all.filter(a => words.every(w => `${label(a)}\n${a.prompt.toLowerCase()}`.includes(w)));
+  return [...found.filter(near), ...found.filter(a => !near(a))];
+}
+
+/** The tags in use, the most used first. */
+export function tagsOf(all: RosterAgent[]): string[] {
+  const n = new Map<string, number>();
+  all.forEach(a => a.tags?.forEach(tag => n.set(tag, (n.get(tag) ?? 0) + 1)));
+  return [...n.keys()].sort((a, b) => n.get(b)! - n.get(a)! || a.localeCompare(b));
+}
+
+/** [tags] with those typed in [text], commas between them. */
+export function withTags(tags: string[], text: string): string[] {
+  const out = [...tags];
+  for (const raw of text.split(',')) {
+    const tag = raw.trim().replace(/^[#\s]+/, '').replace(/\s+/g, ' ');
+    if (tag && !out.some(x => x.toLowerCase() === tag.toLowerCase())) out.push(tag);
+  }
+  return out;
+}
 
 /** Whether [picked] is exactly the group. */
 export const isGroup = (g: PartyGroup, picked: string[]) => g.agents.length === picked.length && g.agents.every(id => picked.includes(id));

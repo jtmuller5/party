@@ -117,9 +117,12 @@ CREATE TABLE IF NOT EXISTS party_roster (
     prompt     TEXT NOT NULL DEFAULT '',
     model      TEXT NOT NULL DEFAULT '',     -- '' follows the party's model for its role
     look       TEXT NOT NULL DEFAULT '',     -- JSON: its body, arms, head and face, '' for ones drawn from its id
+    tags       TEXT NOT NULL DEFAULT '[]',   -- JSON: what the user finds it by, such as a specialty or a stack
     xp         INTEGER NOT NULL DEFAULT 0,
     tasks      INTEGER NOT NULL DEFAULT 0,   -- finished, and passed by its checker
     archived   INTEGER NOT NULL DEFAULT 0,
+    prompt_new TEXT NOT NULL DEFAULT '',     -- wording it proposes for its prompt, until the user answers (learn.py)
+    prompt_why TEXT NOT NULL DEFAULT '',
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
@@ -192,7 +195,7 @@ def get_party(conn, party_id: str):
 
 
 # With what only the roster knows of an agent that is one of the user's.
-MEMBERS = ("SELECT m.*, COALESCE(r.look, '') AS look, COALESCE(r.xp, 0) AS xp, COALESCE(r.tasks, 0) AS passed, COALESCE(r.prompt, '') AS prompt,"
+MEMBERS = ("SELECT m.*, COALESCE(r.look, '') AS look, COALESCE(r.xp, 0) AS xp, COALESCE(r.tasks, 0) AS passed, COALESCE(r.prompt, '') AS prompt, COALESCE(r.tags, '[]') AS tags,"
            " COALESCE(r.model, '') AS own_model, (SELECT c.model FROM chats c WHERE c.id = m.chat_id) AS chat_model,"
            " (SELECT c.last_model FROM chats c WHERE c.id = m.chat_id) AS last_model FROM party_members m LEFT JOIN party_roster r ON r.id = m.roster_id")
 

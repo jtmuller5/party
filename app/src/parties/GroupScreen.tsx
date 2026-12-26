@@ -13,8 +13,10 @@ import {Portrait} from './Figure';
 import {lookFrom} from './look';
 import {Fab, usePolled} from './pieces';
 import {RosterRow} from './RosterRow';
+import {useAgentSearch} from './FindAgent';
 
 const FACES = 4;
+const NONE: RosterAgent[] = [];
 
 /** YOUR PARTY GROUPS: agents who go together, ticked with one tap when a party starts. */
 export function GroupsScreen() {
@@ -79,6 +81,7 @@ export function GroupScreen({group, agents = [], onChanged}: {group?: PartyGroup
   const [name, setName] = useState(group?.name ?? '');
   const [picked, setPicked] = useState<string[]>(group?.agents ?? agents);
   const [roster, setRoster] = useState<RosterAgent[] | null>(null);
+  const search = useAgentSearch(roster ?? NONE, picked);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const load = useCallback(() => {
@@ -126,10 +129,11 @@ export function GroupScreen({group, agents = [], onChanged}: {group?: PartyGroup
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 16, paddingBottom: insets.bottom + 48}}>
         <Field label="Name" accessibilityLabel="Group name" value={name} onChangeText={setName} maxLength={40} autoCapitalize="sentences" placeholder="App crew" />
         <Heading text="Who is in it" />
+        {search.field}
         {!roster ? (
           error ? <ErrorNote text={error} onRetry={load} /> : <Loading />
         ) : (
-          roster.map(a => (
+          search.found.map(a => (
             <RosterRow key={a.id} agent={a} picked={picked.includes(a.id)} onPress={() => setPicked(p => (p.includes(a.id) ? p.filter(x => x !== a.id) : [...p, a.id]))} />
           ))
         )}
