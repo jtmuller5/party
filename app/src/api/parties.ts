@@ -279,17 +279,23 @@ export function tweet(text: string): string {
 }
 
 /** How a thread goes, as a post that stands without its title: the server's words for it. Without them, what its agent
- * is at now, else what was said last, else what it is for. */
+ * is at now, else what was said last, after what it is about: "Merged into the project." alone says nothing. */
 export function overview(th: PartyThread, a?: PartyAgent): string {
   if (th.overview) return th.overview;
+  const about = (text: string) => {
+    const title = th.title.replace(/…$/, '');
+    const said = tweet(text);
+    return !said || plain(text).startsWith(plain(title)) ? said || th.title : `${th.title.replace(/([^.!?…])$/, '$1.')} ${said}`;
+  };
   // Your own words stay yours, title and all.
-  if (th.role === 'user') return tweet(plain(th.body).startsWith(plain(th.title).replace(/…$/, '')) ? th.body : `${th.title.replace(/([^.!?…])$/, '$1.')} ${th.body}`);
-  if (a?.status === 'working' && a.check_state === 'flag') return tweet(`Fixing what my checker found: ${a.check_note || a.doing || th.body}`);
-  if (a?.status === 'working' && a.doing) return tweet(a.doing);
+  if (th.role === 'user') return about(th.body);
+  if (a?.status === 'working' && a.check_state === 'flag') return about(`Fixing what my checker found: ${a.check_note || a.doing || th.body}`);
+  if (a?.status === 'working' && a.doing) return about(a.doing);
   if (a?.status === 'queued') return tweet(`Up next: ${th.title}`);
+  if (th.last?.role === 'user') return about(`You said: “${plain(th.last.text)}”`);
   // A checker's word is on the post as a tag; the work itself is what to read.
-  if (th.last && th.last.role !== 'checker') return tweet(th.last.text);
-  return tweet(th.body) || th.title;
+  if (th.last && th.last.role !== 'checker') return about(th.last.text);
+  return about(th.body);
 }
 
 /** The room's subtitle: its state, how far it is, and its project. */

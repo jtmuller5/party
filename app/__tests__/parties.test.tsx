@@ -75,7 +75,7 @@ test('the party as a feed: the last update, and a post for each thread', async (
   const all = texts(r);
   for (const x of ['Working · 1 of 3 tasks done · Party', 'Coordinator asks you', 'We know why the start is slow', 'Fixing what my checker found: It says', 'Up next: Measure ten cold starts', 'loading the 40 icons takes 2.1 of the 4 seconds.']) expect(all).toContain(x);
   expect(all).not.toContain('First I measure');
-  expect(all).not.toContain('Load the icons after the first screen'); // no titles
+  expect(all).toContain('Load the icons after the first screen. Fixing'); // not summed up by the server: it says what it is about
   await press(r, 'Earlier updates');
   expect(texts(r)).toContain('First I measure');
   await narrow(r, 'party');
@@ -220,11 +220,12 @@ test('the faces: whoever works is on the left, and a face opens its session', as
 });
 
 test('what a post says: what is done now, in plain words', () => {
-  const th = {body: 'Do **it**', last: {author: 'A', role: 'engineer', kind: 'result', text: '- Read [the log](http://x) in `a_b.ts`'}} as any;
+  const th = {title: 'Slow start', body: 'Do **it**', last: {author: 'A', role: 'engineer', kind: 'result', text: '- Read [the log](http://x) in `a_b.ts`'}} as any;
   expect(overview({...th, overview: 'It is done.'})).toBe('It is done.');
-  expect(overview(th)).toBe('Read the log in a_b.ts');
-  expect(overview(th, {status: 'working', doing: 'Timing it', check_state: ''} as any)).toBe('Timing it');
-  expect(overview({...th, last: {...th.last, role: 'checker'}})).toBe('Do it');
+  expect(overview(th)).toBe('Slow start. Read the log in a_b.ts');
+  expect(overview({...th, title: 'Keep it?', last: {author: 'You', role: 'user', kind: 'comment', text: 'Yes'}})).toBe('Keep it? You said: “Yes”');
+  expect(overview(th, {status: 'working', doing: 'Timing it', check_state: ''} as any)).toBe('Slow start. Timing it');
+  expect(overview({...th, last: {...th.last, role: 'checker'}})).toBe('Slow start. Do it');
   // Whole sentences, however long it is; your own post keeps its title.
   expect(tweet(`It takes 2.5 s now. ${'It was slower. '.repeat(30)}`)).toMatch(/^It takes 2\.5 s now\. .*slower\.$/);
   expect(tweet('One is done. The second is alm…')).toBe('One is done.');

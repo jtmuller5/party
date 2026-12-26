@@ -321,6 +321,9 @@ def post_row(r) -> dict:
             "updated_at": r["updated_at"], "images": json.loads(r["images"])}
 
 
+MERGED = "Merged into the project."   # says nothing of the work, so the feed's posts are not written from it
+
+
 def speaker(conn, th, m) -> tuple[str, str]:
     """(name, role) of whose post a thread is in the feed: the agent that has it, or that did it
     before it moved on to its next task; else who opened it."""

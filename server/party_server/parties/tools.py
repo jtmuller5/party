@@ -201,7 +201,7 @@ def merge_agent(eng: Engine, p, args) -> str:
                       "commit; then try again.")
     with eng._tx() as tx:
         store.update(tx.conn, "party_members", m["id"], merged_at=time.time())
-        store.post(tx.conn, p["id"], COORDINATOR, "coordinator", "comment", body="Merged into the project.", thread=m["thread_id"])
+        store.post(tx.conn, p["id"], COORDINATOR, "coordinator", "comment", body=store.MERGED, thread=m["thread_id"])
     return f"Merged.\n{said}"
 
 

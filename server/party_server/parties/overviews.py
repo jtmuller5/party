@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS party_overviews (
 SYSTEM = """You write one post of a feed, like a tweet, for an agent in a team. It tells the person the team works for how that agent's piece of work is going. They scroll it on a phone, have not followed, and do not read code.
 
 - Write as the agent, in the first person ("I found", "I'm testing"). At most 220 characters, in whole sentences.
-- It stands on its own: nobody sees a title or the notes. Name in everyday words the thing it is about, then say what came out or what is being done now, whichever is newer, with the number or finding that matters most.
+- It stands on its own: nobody sees a title or the notes, and posts about other work stand above and below it. The first sentence names the thing it is about in everyday words, as the title does, and what for if that is not plain. "All seven fixes are done" or "My check is finished" tells nobody anything: fixes to what, a check of what?
+- Then say what came out or what is being done now, whichever is newer, with the number or finding that matters most. If it did not pass or is not ready, say why.
 - What came out of it matters, not how the team works: leave out merges, commits, test counts and names only an engineer would know. No dashes.
 - If its state is queued, say what is up next. If a checker found a problem that is not fixed yet, say so.
 - Sound like a person who enjoys the work. A light joke is welcome when the news is good and it costs no clarity; none when something is wrong.
@@ -87,7 +88,7 @@ def _due(conn, party_id: str) -> list[tuple[int, str, str, str]]:
         doing = store.doing(conn, m) if m else ""
         if old and old["state"] == state and (old["doing"] == doing or time.time() - old["made_at"] < AGAIN):
             continue
-        said = conn.execute("SELECT * FROM party_posts WHERE parent_id = ? ORDER BY id DESC LIMIT 4", (th["id"],)).fetchall()[::-1]
+        said = conn.execute("SELECT * FROM party_posts WHERE parent_id = ? AND body != ? ORDER BY id DESC LIMIT 4", (th["id"], store.MERGED)).fetchall()[::-1]
         by, role = store.speaker(conn, th, m)
         lines = [f"You write as: {by}, {role}", f"Title: {th['title']}",
                  f"{'The task it was given' if th['kind'] == 'task' else 'What it posted'}: {th['body'][:SOURCE]}"]
