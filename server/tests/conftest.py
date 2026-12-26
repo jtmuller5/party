@@ -3,6 +3,11 @@ import os
 import time
 from pathlib import Path
 
+# The tests' files live in memory where there is such a place (Linux): each test makes a
+# database, and waiting for a disk to sync it took 3 seconds a test.
+if os.access("/dev/shm", os.W_OK):
+    os.environ.setdefault("PYTEST_DEBUG_TEMPROOT", "/dev/shm")
+
 import pytest
 from fastapi.testclient import TestClient
 

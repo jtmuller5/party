@@ -1,7 +1,7 @@
 module.exports = {
   preset: 'react-native',
   setupFiles: ['./jest.setup.js'],
-  testTimeout: 60000,
+  testTimeout: 10000,
   testPathIgnorePatterns: ['/node_modules/', '__tests__/helpers', '__tests__/fixtures'],
   // Its package points Jest at an .mjs build Babel does not pick up; use the CommonJS one.
   moduleNameMapper: {

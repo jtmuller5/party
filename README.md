@@ -260,7 +260,7 @@ through Sparkle from `releases/mac/` on the same server. See [docs/mac.md](docs/
 ## Develop
 
 ```bash
-cd server && uv run pytest
+cd server && uv run pytest        # all of it, 8 at once; -n 0 for one process
 cd cli && uv run pytest
 ```
 
