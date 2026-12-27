@@ -421,7 +421,11 @@ class Engine:
         """A message as its agent gets it: the user's own, in a coordinator's chat, marked as theirs."""
         if chat["source"] != "party":
             return msg["text"]
-        brief = self._turn_starts(chat, msg)
+        brief = ""
+        try:
+            brief = self._turn_starts(chat, msg)
+        except Exception as e:  # noqa: BLE001 -- watching must not end a turn
+            print(f"party: watching {chat['id']} failed: {e!r}", file=sys.stderr, flush=True)
         return brief + self._marked(chat, msg)
 
     def _marked(self, chat, msg) -> str:

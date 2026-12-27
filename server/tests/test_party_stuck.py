@@ -285,6 +285,7 @@ def test_a_fault_in_watching_never_ends_a_healthy_turn(room, monkeypatch):
         raise AttributeError("a bad event")
 
     monkeypatch.setattr(monitor, "observe", broken)
+    monkeypatch.setattr(monitor, "begin", broken)
     start(room, "FAKE:parallel:1")
     room.say("member", "Fine.")
     room.until("Researcher 1", "checking")

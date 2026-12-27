@@ -13,7 +13,7 @@
 | machine             | PARTY_MACHINE             | this machine's short hostname: new projects' `machine`, matched against `party-hook`'s |
 | turn_timeout        | PARTY_TURN_TIMEOUT        | 21600 (6 h; a stuck-process backstop, not a deadline) |
 | repeat_at           | PARTY_REPEAT_AT           | 5 repeated steps before a watcher interruption |
-| silence_after       | PARTY_SILENCE_AFTER       | 2700 (45 minutes without activity or a low-diversity loop) |
+| silence_after       | PARTY_SILENCE_AFTER       | 2700 (45 minutes of silence, or of a slow loop)      |
 | roots               | PARTY_ROOTS (`:`-separated) | none: folders to watch, added once on start |
 | allowed_paths       | PARTY_ALLOWED_PATHS (`:`-separated) | none: browsable besides your home |
 | scan_interval       | PARTY_SCAN_INTERVAL       | 300 (seconds between root rescans; 0 = never) |
