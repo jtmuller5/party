@@ -93,7 +93,8 @@ def begin(eng: "Engine", tx, p, words: str) -> None:
     tx.fill.add(p["id"])
     store.add_update(tx.conn, p["id"], "You crashed the party, and critics are going over the work",
                      f"Everybody has stopped. {len(LOOK_AT)} critics who had no part in it are looking at what was done. "
-                     "Then the agents start again, with a clean head and the critics' notes.")
+                     "Then the agents start again, with a clean head and the critics' notes."
+                     + (f"\n\nYou said: {words}" if words else ""), kind="crash")
 
 
 def over(eng: "Engine", tx, p) -> bool:
@@ -119,6 +120,10 @@ def over(eng: "Engine", tx, p) -> bool:
              "- Nobody was in the middle of anything. Hand out what the critique calls for, or finish if it calls for nothing.\n")
     text += "- The other agents also begin with a clean head if you give them another task."
     _note(tx, p["id"], text)
+    store.add_update(tx.conn, p["id"], "The critics are done, and the work starts again",
+                     ("The coordinator makes a new plan from their notes, and every agent gets them. What they found is in their posts." if notes else
+                      "None of them came back with anything, so the coordinator looks at the work itself.")
+                     + (f"\n\nStopped in the middle: {', '.join(names)}." if names else ""), kind="review")
     return True
 
 

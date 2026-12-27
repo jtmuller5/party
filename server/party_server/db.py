@@ -277,6 +277,8 @@ COLUMNS: list[tuple[str, str]] = [
     ("party_roster", "prompt_why TEXT NOT NULL DEFAULT ''"),
     # 2026-12-26: a specialty or a stack, to find an agent by.
     ("party_roster", "tags TEXT NOT NULL DEFAULT '[]'"),
+    # 2026-12-26: what Party itself says in a party's feed (a crash, a new coordinator, another model).
+    ("party_updates", "kind TEXT NOT NULL DEFAULT ''"),
     # 2026-12-26: the projects an agent is picked for by itself.
     ("party_roster", "pins TEXT NOT NULL DEFAULT '[]'"),
 ]
@@ -313,6 +315,8 @@ def init(path: str) -> None:
         conn.executescript(party_overviews.SCHEMA)
         from .parties import learn as party_learn
         conn.executescript(party_learn.SCHEMA)
+        from .parties import changes as party_changes
+        conn.executescript(party_changes.SCHEMA)
         party_store.migrate(conn)
         # 2026-12-02: questions moved to request files in each project
         # (requests_files.py). Ask cards still open then are dismissed, once.

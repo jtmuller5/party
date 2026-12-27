@@ -19,6 +19,7 @@ import {PartySettingsSheet} from './PartySettingsSheet';
 import {Fab, leadRunsOn, usePolled} from './pieces';
 import {Post, UpdatePost} from './Post';
 import {QuestionCard} from './Questions';
+import {ModelHistorySheet, SpecialPost} from './Special';
 import ThreadScreen from './ThreadScreen';
 
 /**
@@ -47,7 +48,7 @@ export default function PartyRoomScreen({
   const insets = useSafeAreaInsets();
   const get = useCallback(() => partiesApi.get(id), [id]);
   const {data, error, load} = usePolled(get, 5000);
-  const [sheet, setSheet] = useState<'settings' | 'add' | 'crash' | 'fire' | null>(null);
+  const [sheet, setSheet] = useState<'settings' | 'add' | 'crash' | 'fire' | 'models' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const changed = () => {
     load();
@@ -69,7 +70,9 @@ export default function PartyRoomScreen({
     const th = threads.find(x => x.id === q.id);
     if (th) openThread(th);
   };
-  const {pinned, posts} = newsOf(data);
+  const {special, pinned, posts} = newsOf(data);
+  const openModels = () => setSheet('models');
+  const happened = special.map(u => <SpecialPost key={`u${u.id}`} update={u} party={party} onModels={openModels} />);
   const needsYou = !!error || party.status === 'stalled' || questions.length > 0;
   const openCrew = () => nav.push(`crew-${id}`, () => <CrewScreen id={id} onChanged={changed} />);
   return (
@@ -99,6 +102,8 @@ export default function PartyRoomScreen({
           />
         }>
         <AgentRow party={party} agents={agents} onOpen={f => (f.chat ? openLoopChat(nav, f.chat, f.name) : openCrew())} />
+        {/* Everything waits for the critics, a question too. */}
+        {party.crashing && happened}
         {needsYou && <View style={{paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line}}>
           {!!error && <Text style={{color: t.error, paddingBottom: 8}}>{error}</Text>}
           {party.status === 'stalled' && (
@@ -110,12 +115,14 @@ export default function PartyRoomScreen({
             <QuestionCard key={q.id} question={q} onOpen={() => openQuestion(q)} onAnswered={changed} />
           ))}
         </View>}
+        {!party.crashing && happened}
         {pinned ? (
           <UpdatePost key={`u${pinned.id}`} update={pinned} pinned busy={party.coordinator_busy} model={leadRunsOn(party)} />
         ) : (
           <Text style={{color: t.muted, fontSize: 15, lineHeight: 22, padding: 16}}>The coordinator is making a plan. Its first update shows up here.</Text>
         )}
         {posts.map(x => {
+          if (!('thread' in x) && x.kind) return <SpecialPost key={`u${x.id}`} update={x} party={party} onModels={openModels} />;
           if (!('thread' in x)) return <UpdatePost key={`u${x.id}`} update={x} model={leadRunsOn(party)} />;
           const {thread, agent, by, session} = x;
           return <Post key={thread.id} partyId={id} thread={thread} agent={agent} by={by} onOpen={() => (session ? openLoopChat(nav, session, thread.title) : openThread(thread))} onComments={() => openThread(thread)} />;
@@ -125,9 +132,11 @@ export default function PartyRoomScreen({
       <AddSheet open={sheet === 'add'} onClose={() => setSheet(null)} party={party} onAdded={changed} />
       <CrashSheet open={sheet === 'crash'} onClose={() => setSheet(null)} party={party} onCrashed={changed} />
       <FireSheet open={sheet === 'fire'} onClose={() => setSheet(null)} party={party} onFired={changed} />
+      <ModelHistorySheet open={sheet === 'models'} onClose={() => setSheet(null)} party={party} />
       <PartySettingsSheet
         onCrash={() => setSheet('crash')}
         onFire={() => setSheet('fire')}
+        onModels={openModels}
         onAdd={() => setSheet('add')}
         open={sheet === 'settings'}
         onClose={() => setSheet(null)}

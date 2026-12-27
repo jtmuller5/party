@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Optional, Sequence
 from fastapi import HTTPException
 
 from .. import models as party_models
-from . import crash, fire, learn, memory, pictures, pools, prompts, questions, roster, store, waits, workspace
+from . import changes, crash, fire, learn, memory, pictures, pools, prompts, questions, roster, store, waits, workspace
 from .store import COORDINATOR, USER
 
 if TYPE_CHECKING:
@@ -175,6 +175,8 @@ class Engine:
             note = f"{name(runs)} is off, so it runs on {name(use)} until that is back." if use != runs else ""
         with self._tx() as tx:
             p, m, checker = self._whose(tx.conn, chat["id"])
+            if p:
+                changes.record(tx, p, m, checker, chat, runs, use, why, self.app.config.gateway)
             if p and not checker and (m or p)["model_note"] != note:
                 store.update(tx.conn, "party_members" if m else "parties", (m or p)["id"], model_note=note)
                 if note and m:
@@ -435,7 +437,7 @@ class Engine:
         kept = [m["workdir"] for m in team if project and m["branch"]
                 and not workspace.remove(project["path"], m["workdir"], m["branch"])]
         with self._tx() as tx:
-            for table in ("party_events", "party_posts", "party_members"):
+            for table in ("party_events", "party_posts", "party_members", "party_model_changes"):
                 tx.conn.execute(f"DELETE FROM {table} WHERE party_id = ?", (party_id,))
             tx.conn.execute("DELETE FROM parties WHERE id = ?", (party_id,))
             pictures.drop(self.app, party_id)
@@ -667,7 +669,7 @@ class Engine:
         """An agent finished or failed, and the coordinator said so in its chat alone: what it
         said there is the update."""
         if reply and msg["kind"] == store.FROM_PARTY and OUTCOME.search(msg["text"]) and store.plain_line(reply) and not tx.conn.execute(
-                "SELECT 1 FROM party_updates WHERE party_id = ? AND created_at >= ?", (p["id"], msg["created_at"])).fetchone():
+                "SELECT 1 FROM party_updates WHERE party_id = ? AND kind = '' AND created_at >= ?", (p["id"], msg["created_at"])).fetchone():
             store.add_update(tx.conn, p["id"], store.plain_line(reply), reply)
 
     def _coordinator_turn(self, tx, p, reply: Optional[str], error: str) -> None:

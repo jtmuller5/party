@@ -68,6 +68,11 @@ def test_an_agent_whose_model_is_off_runs_on_the_partys(env, served):
     room.until("Ada", "done")
     room.call("message_agent", agent="Ada", message="More")
     wait_for(lambda: len(ran(room, "Ada")) == 2)
+    # Both are on record, and the feed does not speak of agents' models.
+    log = [r for r in c.get(f"/parties/{room.id}/models").json() if r["who"] == "Ada"]
+    assert [(r["reason"], r["from_name"], r["to_name"], r["turns"]) for r in log] == [("back", "Local:Small", "Local:Big", 0), ("start", "", "Local:Small", 1)]
+    assert (log[1]["own_model"], log[1]["why"], log[1]["roster_id"]) == ("local:big", "Not being served", ada["id"])
+    assert not [u for u in room.get()["updates"] if u["kind"]]
     assert ran(room, "Ada")[1] == "local:big" and room.agent("Ada")["model_note"] == "" and room.agent("Ada")["runs_on"] == "local:big"
 
 
@@ -79,6 +84,35 @@ def test_the_coordinators_own(env, served):
     assert "Local:Big is off" in room.get()["party"]["model_note"]
     assert room.get()["party"]["coordinator_runs_on"] != "local:big"
     assert [n["title"] for n in room.db("SELECT title FROM loop_notifications")] == ["The coordinator's model is off"]
+
+
+def test_the_coordinators_changes_are_told_and_on_record(env, served):
+    c = served.client
+    room = Room(env, c, served.project, models={"coordinator": "local:big"})
+    room.call("create_agent", role="researcher", title="T", task="t")   # somebody is at work, so nothing nudges it
+    wait_for(lambda: ran(room, "the Coordinator"))
+    room.say("coordinator")
+    wait_for(lambda: not room.get()["party"]["coordinator_busy"])
+    assert c.patch(f"/parties/{room.id}", json={"models": {"coordinator": "local:small"}}).status_code == 200
+    chat = room.get()["party"]["coordinator_chat"]
+    ask = lambda: c.post(f"/chats/{chat}/messages", json={"text": "And?"})   # noqa: E731
+    for n, off in ((2, set()), (3, {"local:small"}), (4, set())):
+        served.off.clear()
+        served.off.update(off)
+        gateway._cache.clear()
+        ask()
+        wait_for(lambda: len(ran(room, "the Coordinator")) == n)
+        room.say("coordinator")
+        wait_for(lambda: not room.get()["party"]["coordinator_busy"])
+    log = c.get(f"/parties/{room.id}/models").json()
+    assert [r["reason"] for r in log if r["role"] == "coordinator"] == ["back", "off", "picked", "start"]
+    assert all(r["turns"] == 1 for r in log if r["role"] == "coordinator")
+    told = [u["headline"] for u in room.get()["updates"] if u["kind"] == "model"]
+    assert told[0] == "The coordinator is back on Local:Small" and told[2] == "The coordinator runs on Local:Small now"
+    assert told[1].endswith("for now") and len(told) == 3
+    assert "coordinator is back" not in room.get()["party"]["headline"]   # that stays the coordinator's own news
+    assert c.delete(f"/parties/{room.id}").status_code == 200 and not room.db("SELECT 1 FROM party_model_changes")
+    assert c.get(f"/parties/{room.id}/models").status_code == 404
 
 
 def test_one_that_goes_in_the_middle_of_a_turn(env, served):

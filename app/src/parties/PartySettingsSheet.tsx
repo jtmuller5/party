@@ -18,6 +18,7 @@ export function PartySettingsSheet({
   onDeleted,
   onCrash,
   onFire,
+  onModels,
   onAdd,
 }: {
   open: boolean;
@@ -29,6 +30,8 @@ export function PartySettingsSheet({
   onCrash: () => void;
   /** Opens the sheet that replaces its coordinator. */
   onFire: () => void;
+  /** Opens which model ran when. */
+  onModels: () => void;
   /** Opens the sheet that adds to the goal. */
   onAdd: () => void;
 }) {
@@ -128,6 +131,8 @@ export function PartySettingsSheet({
           }}
         />
         <Note text="An agent whose model is no longer picked changes with its next turn. One that would have to change tools for it keeps its old one." />
+        <View style={{height: 10}} />
+        <Button kind="outline" label="Model history" onPress={onModels} />
         <Heading text="Agents at once" />
         <Chips
           options={MAX_AGENTS.map(v => ({value: v, label: String(v)}))}

@@ -37,7 +37,8 @@ def test_all_stop_are_reviewed_and_start_again(room):
     chat = room.agent("Researcher 1")["chat_id"]
     wait_for(lambda: room.db("SELECT session_id s FROM chats WHERE id = ?", chat)[0]["s"])
     p = crash(room, "It is too slow")
-    assert p["crashing"] is True and p["status"] == "running"
+    assert p["crashing"] is True and p["status"] == "running" and p["critics"] == {"of": 3, "done": 0}
+    assert (room.get()["updates"][0]["kind"], "You said: It is too slow" in room.get()["updates"][0]["body"]) == ("crash", True)
     assert room.agent("Researcher 1")["status"] == "stopped"
     assert [a["name"] for a in critics(room)] == ["Critic 1", "Critic 2", "Critic 3"]
     assert all("It is too slow" in a["task"] for a in critics(room))
@@ -51,7 +52,9 @@ def test_all_stop_are_reviewed_and_start_again(room):
                                    '- Researcher 1 (researcher): "Dig"'))
     assert said.index("WRONG: one") < said.index("START OVER")
     p = room.get()["party"]
-    assert p["crashing"] is False and p["status"] == "running"
+    assert p["crashing"] is False and p["status"] == "running" and p["critics"] is None
+    u = next(u for u in room.get()["updates"] if u["kind"] == "review")
+    assert u["headline"] == "The critics are done, and the work starts again" and "Researcher 1" in u["body"]
     # It starts again: the same agent and chat, a new session, the notes before it.
     n = len(room.runs("You are Researcher 1"))
     room.call("create_agent", agent="Researcher 1", title="Dig better", task="dig there")

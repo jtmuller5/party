@@ -144,6 +144,7 @@ CREATE TABLE IF NOT EXISTS party_updates (
     headline   TEXT NOT NULL,
     body       TEXT NOT NULL DEFAULT '',
     finished   INTEGER NOT NULL DEFAULT 0,     -- something the user waits for is done
+    kind       TEXT NOT NULL DEFAULT '',       -- '' is the coordinator's word; crash, review, fire and model are Party's own
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS party_updates_party ON party_updates(party_id, id);
@@ -163,6 +164,13 @@ FROM_PARTY = "party"
 
 
 def migrate(conn) -> None:
+    # 2026-12-26: until now these were kept as if the coordinator had said them.
+    for kind, start in (("crash", "You crashed the party, and critics"), ("fire", "You fired the coordinator, and a new one")):
+        conn.execute("UPDATE party_updates SET kind = ? WHERE kind = '' AND headline LIKE ?", (kind, start + "%"))
+    _kinds(conn)
+
+
+def _kinds(conn) -> None:
     """2026-12-24: until now the engine's messages had no kind, and nobody typed in these chats."""
     if conn.execute("SELECT 1 FROM meta WHERE key = 'party_kinds'").fetchone():
         return
@@ -273,10 +281,10 @@ def plain_line(text: str, limit: int = 140) -> str:
     return one_line(first[:end.end()].rstrip(":") if end else first, limit)
 
 
-def add_update(conn, party_id: str, headline: str, body: str, finished: bool = False) -> None:
+def add_update(conn, party_id: str, headline: str, body: str, finished: bool = False, kind: str = "") -> None:
     now = time.time()
-    conn.execute("INSERT INTO party_updates (party_id, headline, body, finished, created_at) VALUES (?, ?, ?, ?, ?)",
-                 (party_id, one_line(headline, 140), body[:BODY_MAX], int(finished), now))
+    conn.execute("INSERT INTO party_updates (party_id, headline, body, finished, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                 (party_id, one_line(headline, 140), body[:BODY_MAX], int(finished), kind, now))
     conn.execute("UPDATE parties SET updated_at = ? WHERE id = ?", (now, party_id))
 
 
@@ -284,11 +292,11 @@ def updates(conn, p, limit: int = 30) -> list[dict]:
     """The newest first. A party from before there were any has what its coordinator said last."""
     rows = conn.execute("SELECT * FROM party_updates WHERE party_id = ? ORDER BY id DESC LIMIT ?", (p["id"], limit)).fetchall()
     if rows:
-        return [{"id": r["id"], "headline": r["headline"], "body": r["body"], "finished": bool(r["finished"]), "created_at": r["created_at"]}
+        return [{"id": r["id"], "headline": r["headline"], "body": r["body"], "finished": bool(r["finished"]), "kind": r["kind"], "created_at": r["created_at"]}
                 for r in rows]
     said = conn.execute("SELECT text, created_at FROM messages WHERE chat_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1",
                         (p["coordinator_chat"],)).fetchone()
-    return [{"id": 0, "headline": plain_line(said["text"]), "body": said["text"], "finished": False, "created_at": said["created_at"]}] \
+    return [{"id": 0, "headline": plain_line(said["text"]), "body": said["text"], "finished": False, "kind": "", "created_at": said["created_at"]}] \
         if said and plain_line(said["text"]) else []
 
 
@@ -318,6 +326,14 @@ def member_row(m, busy) -> dict:
         "merged": bool(m["merged_at"]), "busy": bool(m["chat_id"]) and busy(m["chat_id"])}
 
 
+def _critics(team, p) -> Optional[dict]:
+    """How far the critics are, while they go over a crashed party."""
+    if not p["crash"]:
+        return None
+    now = [m for m in team if m["critic"] and m["created_at"] >= json.loads(p["crash"])["at"]]
+    return {"of": len(now), "done": sum(m["status"] not in ACTIVE and m["status"] != "waiting" for m in now)}
+
+
 def party_row(conn, p, busy) -> dict:
     team = members(conn, p["id"])
     project = conn.execute("SELECT name FROM projects WHERE id = ?", (p["project_id"],)).fetchone()
@@ -326,8 +342,8 @@ def party_row(conn, p, busy) -> dict:
             "coordinator_runs_on": _runs_on(p["model_note"], lead["last_model"], lead["model"]) if lead else "",
             "title": p["title"], "goal": p["goal"], "status": p["status"], "note": p["note"], "summary": p["summary"],
             "models": json.loads(p["models"]), "pools": {r: pools.of(p, r) for r in ROLES}, "max_agents": p["max_agents"], "coordinator_chat": p["coordinator_chat"],
-            "coordinator_busy": busy(p["coordinator_chat"]), "notify": p["notify"], "ask": p["ask"], "crashing": bool(p["crash"]), "model_note": p["model_note"],
-            "headline": next((u["headline"] for u in updates(conn, p, 1)), ""), "turns": p["turns"],
+            "coordinator_busy": busy(p["coordinator_chat"]), "notify": p["notify"], "ask": p["ask"], "crashing": bool(p["crash"]), "critics": _critics(team, p), "model_note": p["model_note"],
+            "headline": next((u["headline"] for u in updates(conn, p) if u["kind"] != "model"), ""), "turns": p["turns"],
             "created_at": p["created_at"], "updated_at": p["updated_at"], "ended_at": p["ended_at"],
             "agents": len(team), "agents_working": sum(m["status"] in ("starting", "working", "checking") for m in team),
             "flags": sum(m["check_state"] == "flag" for m in team),

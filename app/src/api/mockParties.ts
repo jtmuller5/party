@@ -1,5 +1,5 @@
 import type {AgentNote, AgentSkill, Learned, PartyGroup, PartyNote, RosterAgent, SkillVersion} from './roster';
-import type {Party, PartyAgent, PartyComment, PartyDetail, PartyQuestion, PartyThread, PartyUpdate} from './parties';
+import type {ModelChange, Party, PartyAgent, PartyComment, PartyDetail, PartyQuestion, PartyThread, PartyUpdate} from './parties';
 
 /** The demo's parties: one in the middle of its work, with a question for you and a flag. */
 type Demo = {party: Party; agents: PartyAgent[]; threads: PartyThread[]; updates: PartyUpdate[]; comments: Record<number, PartyComment[]>};
@@ -302,13 +302,24 @@ export function mockParties(method: string, parts: string[], query: string, body
     all.splice(all.indexOf(d), 1);
     return {kept: []};
   }
+  if (parts[2] === 'models') {
+    const c = (id: number, who: string, role: ModelChange['role'], reason: ModelChange['reason'], from_name: string, to_name: string, turns: number, ago: number, why = ''): ModelChange => ({
+      id, who, role, reason, from_name, to_name, from_model: from_name, to_model: to_name, own_model: why ? from_name : to_name, why, turns, created_at: now - ago});
+    return [
+      c(4, 'Coordinator', 'coordinator', 'back', 'Sonnet', 'Mistral 5 Nano', 2, 600),
+      c(3, 'Coordinator', 'coordinator', 'off', 'Mistral 5 Nano', 'Sonnet', 1, 1500, 'Not being served'),
+      c(2, "Researcher 1's checker", 'checker', 'start', '', 'Haiku', 1, 2000),
+      c(1, 'Coordinator', 'coordinator', 'start', '', 'Mistral 5 Nano', 3, 3500),
+    ];
+  }
   if (parts[2] === 'stop') return Object.assign(d.party, {status: 'stopped'});
   if (parts[2] === 'crash') {
     d.agents.forEach(a => Object.assign(a, {status: a.status === 'idle' ? 'idle' : 'stopped', busy: false}));
-    return Object.assign(d.party, {status: 'running', crashing: true, coordinator_busy: false, agents_working: 0});
+    d.updates.unshift({id: Math.max(0, ...d.updates.map(u => u.id)) + 1, kind: 'crash', headline: 'You crashed the party, and critics are going over the work', body: `Everybody has stopped. 3 critics who had no part in it are looking at what was done.${body.text ? `\n\nYou said: ${body.text}` : ''}`, finished: false, created_at: now});
+    return Object.assign(d.party, {status: 'running', crashing: true, critics: {of: 3, done: 1}, coordinator_busy: false, agents_working: 0});
   }
   if (parts[2] === 'fire') {
-    d.updates.unshift({...d.updates[0], id: Math.max(0, ...d.updates.map(u => u.id)) + 1, headline: 'You fired the coordinator, and a new one is taking over', body: 'The new one is reading up on what was done.', finished: false, created_at: now});
+    d.updates.unshift({kind: 'fire', id: Math.max(0, ...d.updates.map(u => u.id)) + 1, headline: 'You fired the coordinator, and a new one is taking over', body: 'The new one is reading up on what was done.', finished: false, created_at: now});
     return Object.assign(d.party, {status: d.party.status === 'stalled' ? 'running' : d.party.status, coordinator_busy: true, models: {...d.party.models, coordinator: body.model ?? d.party.models.coordinator}});
   }
   if (parts[2] === 'extend') return Object.assign(d.party, {status: 'running', coordinator_busy: true, goal: `${d.party.goal}\n\nAdded later:\n${body.text}`});
