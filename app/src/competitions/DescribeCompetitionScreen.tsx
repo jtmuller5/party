@@ -46,7 +46,7 @@ export default function DescribeCompetitionScreen({
   const send = async ({text}: {text: string}) => {
     const words = text.trim();
     if (!words) return;
-    const mine: ChatMessage = {id: `u${++seq.current}`, role: 'user', text: words};
+    const mine: ChatMessage = {id: `u${++seq.current}`, role: 'user', text: words, at: Date.now() / 1000};
     const next = [...messages, mine];
     setMessages(next);
     setBusy(true);
@@ -58,7 +58,7 @@ export default function DescribeCompetitionScreen({
         settings,
       });
       setDraft(got.draft);
-      setMessages(m => [...m, {id: `a${++seq.current}`, role: 'assistant', text: got.reply}]);
+      setMessages(m => [...m, {id: `a${++seq.current}`, role: 'assistant', text: got.reply, at: Date.now() / 1000}]);
     } catch (e) {
       // Take the message back: it goes back in the box, with the error above it.
       setMessages(messages);

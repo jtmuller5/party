@@ -334,7 +334,7 @@ export default function ChatScreen({
       if (m.text.trim() || got.length || !m.questions)
         items.push({
           kind: 'message',
-          message: {id: String(m.id), role: m.role === 'user' ? 'user' : 'assistant', text: m.text, ...(images.length ? {images} : {}), ...(files.length ? {files} : {})},
+          message: {id: String(m.id), role: m.role === 'user' ? 'user' : 'assistant', text: m.text, at: m.created_at, ...(images.length ? {images} : {}), ...(files.length ? {files} : {})},
         });
       if (m.questions?.length) {
         const asked = m;

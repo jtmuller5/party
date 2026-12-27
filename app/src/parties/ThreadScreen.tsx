@@ -48,6 +48,7 @@ export default function ThreadScreen({partyId, threadId, title, agents, lead, on
           role: mine ? 'user' : 'assistant',
           text: p.body || ('title' in p ? p.title : ''),
           caption: ago(p.created_at),
+          at: p.created_at,
           images: conn && !conn.demo ? p.images?.map(i => ({uri: imageUri(conn.url, partyId, i.id), headers: {Authorization: `Bearer ${conn.token}`}})) : undefined,
           author: mine
             ? undefined
