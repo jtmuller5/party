@@ -256,6 +256,8 @@ class Engine:
             task += ("\n\n(You worked in this party before. The project may have moved on: first merge its current branch into yours.)")
         store.update(tx.conn, "party_members", m["id"], title=store.one_line(title), task=task, thread_id=thread, status="queued",
                      rounds=0, check_state="", check_note="", report="", merged_at=None)
+        if m["chat_id"]:
+            monitor.reset(tx.conn, m["chat_id"])
         tx.fill.add(m["party_id"])
 
     def check_models(self, conn, given: dict) -> dict:
@@ -404,6 +406,9 @@ class Engine:
             return msg["text"]
         with self.app.conn() as conn:
             p, m, _ = self._whose(conn, chat["id"])
+        if m and m["status"] == "failed" and not chat["session_id"] and monitor.context_failure(m["report"]):
+            with self._tx() as tx:
+                return self._afresh(tx, m) + msg["text"]
         if not p or m:
             return msg["text"]
         # Fired while the party had ended: the hand-over waits for it to go on, so this comes first.
@@ -549,6 +554,8 @@ class Engine:
                 tx.fill.add(m["party_id"])
             return
         crash.clean_head(tx, m)
+        if m["status"] == "failed" and monitor.context_failure(m["report"]):
+            text = self._afresh(tx, m) + text
         monitor.touch(tx.conn, m["chat_id"])
         news = self._news(tx, m["party_id"], m["name"], m["seen_post"], "party_members", m["id"], text)
         self._say(tx, m["chat_id"], text + news)
@@ -556,7 +563,27 @@ class Engine:
         if interrupt and self.app.runner.is_busy(m["chat_id"]):
             tx.stops.append(m["chat_id"])
 
+    def _afresh(self, tx, m) -> str:
+        """What a new session needs when the old one was too full: the task, the thread and
+        where the branch is. Also drops the old session."""
+        tx.conn.execute("UPDATE chats SET session_id = NULL WHERE id = ?", (m["chat_id"],))
+        monitor.reset(tx.conn, m["chat_id"])
+        thread = store.get_thread(tx.conn, m["party_id"], m["thread_id"])
+        said = f"forum thread {m['thread_id']}" + (f", \"{thread['title']}\" (forum_read shows it)" if thread else "")
+        state = ""
+        if m["workdir"]:
+            changed = workspace.changes(m["workdir"], m["base"])
+            state = (f"\n\nBranch {m['branch'] or '(none)'} in {m['workdir']}, at {workspace.head(m['workdir']) or 'no commit'}.\n"
+                     + (changed[:6000] if changed else "Nothing changed yet."))
+        return ("Your last session was too full to go on, so this is a new one without its history.\n\n"
+                f"Your task, in {said}:\n{m['task'][:6000]}{state}\n\n")
+
     def _failed(self, tx, m, why: str) -> None:
+        if m["chat_id"] and monitor.context_failure(why):
+            # The old session cannot make this request again. Keep its transcript in
+            # Party, but do not resume it for the next attempt.
+            tx.conn.execute("UPDATE chats SET session_id = NULL WHERE id = ?", (m["chat_id"],))
+            monitor.reset(tx.conn, m["chat_id"])
         store.update(tx.conn, "party_members", m["id"], status="failed", report=why, **waits.NONE)
         memory.issue(tx.conn, m["party_id"], m, "failed", f"{m['name']} failed at \"{m['title']}\": {why}")
         store.post(tx.conn, m["party_id"], m["name"], m["role"], "result", body=f"Failed: {why}", thread=m["thread_id"])
@@ -631,6 +658,44 @@ class Engine:
         m = conn.execute(f"{store.MEMBERS} WHERE m.chat_id = ? OR m.checker_chat = ?", (chat_id, chat_id)).fetchone()
         return (store.get_party(conn, m["party_id"]), m, m["checker_chat"] == chat_id) if m else (None, None, False)
 
+    def _watch_action(self, tx, p, m, action: dict) -> None:
+        """Apply one watcher decision to an agent or to the coordinator."""
+        if not action or p["status"] not in ("running", "stalled") or p["crash"]:
+            return
+        if not m and p["status"] != "running":
+            return
+        what = (f"the same few calls kept coming back for {monitor._minutes(self.app.config.silence_after)} "
+                "with nothing changed, committed or posted" if action["window"]
+                else f"the same call gave the same result {self.app.config.repeat_at} times in one turn")
+        if not m:
+            if action["kind"] == "interrupt":
+                self._say(tx, p["coordinator_chat"],
+                          f"Party stopped your turn because {what}: {action['summary']}. If you are waiting for "
+                          "something, do not check it again: end your turn, you are woken when an agent finishes or "
+                          "writes, and a job or a time of day can be an agent's wait_for. Otherwise try another way.")
+                tx.stops.append(p["coordinator_chat"])
+                return
+            why = (f"The coordinator went round in the same work again after I interrupted it: {action['summary']}. "
+                   "The party is stalled so you can choose the next step.")
+            self._stall(tx, p, why)
+            self._silence(tx, p["coordinator_chat"])
+            return
+        if action["kind"] == "interrupt":
+            self._tell(tx, m, f"Party stopped you because {what}: {action['summary']}. If you are waiting for a job "
+                       "or a time, that is fine, but use Party's `wait_for` tool (`pid` or `minutes`) and end your "
+                       "turn: you then count as waiting. Otherwise try another way; do not repeat it.",
+                       interrupt=True, author="Party")
+            self._event(tx, p["id"], f"I interrupted {m['name']} because {what}: {action['summary']}. "
+                                     "I asked it to try another way or to use wait_for.")
+            return
+        why = f"It went round in the same work again after I interrupted it: {action['summary']}."
+        store.update(tx.conn, "party_members", m["id"], status="stuck", report=why, **waits.NONE)
+        store.post(tx.conn, p["id"], m["name"], m["role"], "result", body=f"Stuck: {why}", thread=m["thread_id"])
+        self._event(tx, p["id"], f"{m['name']} ({m['title']}) is stuck: {why} I stopped its turn. "
+                                 "message_agent gives it another way to try; stop_agent ends it.")
+        self._silence(tx, m["chat_id"])
+        tx.fill.add(p["id"])
+
     def observe_event(self, chat_id: str, event: dict, turn: int) -> None:
         """Watch a party stream without changing the runner's own error handling."""
         if self._closing.is_set():
@@ -639,38 +704,16 @@ class Engine:
             p, m, checker = self._whose(tx.conn, chat_id)
             if not p or p["status"] not in ("running", "stalled") or p["crash"] or checker:
                 return
-            action = monitor.observe(tx.conn, chat_id, event, turn)
-            if not action or (not m and p["status"] != "running"):
-                return
-            if not m:
-                why = (f"The coordinator repeated the same tool, input and result 5 times: {action['summary']}. "
-                       "The party is stalled so the user can choose the next step.")
-                self._stall(tx, p, why)
-                self._silence(tx, chat_id)
-                tx.stops.append(chat_id)
-                return
-            if action["kind"] == "interrupt":
-                text = (f"Party stopped you because the same tool, input and result repeated 5 times in one turn: "
-                        f"{action['summary']}. Try another way; do not repeat it.")
-                self._tell(tx, m, text, interrupt=True)
-                self._event(tx, p["id"], f"{m['name']} repeated 5 times: the same tool, input and result. "
-                                         "I interrupted it and asked it to try another way.")
-                return
-            why = (f"The same tool, input and result repeated 5 times again after I interrupted it: {action['summary']}. "
-                   "The agent is stuck; the coordinator must choose the next step.")
-            store.update(tx.conn, "party_members", m["id"], status="stuck", report=why, **waits.NONE)
-            store.post(tx.conn, p["id"], m["name"], m["role"], "result", body=f"Stuck: {why}", thread=m["thread_id"])
-            self._event(tx, p["id"], f"{m['name']} is stuck after repeating the same work. The coordinator must choose the next step.")
-            self._silence(tx, m["chat_id"])
-            tx.stops.append(m["chat_id"])
-            tx.fill.add(p["id"])
+            action = monitor.observe(tx.conn, chat_id, event, turn, repeat_at=self.app.config.repeat_at)
+            if action:
+                self._watch_action(tx, p, m, action)
 
     def after_turn(self, chat_id: str, msg, reply: Optional[str], error: str) -> None:
         """Called by the chat runner when a turn of one of our chats is stored. `reply` is
         None when it failed (`error`) or was stopped (no error)."""
         if self._closing.is_set():
             return   # the server is going down and took the turn with it: `recover` goes on
-        again = bool(error) and self._went_away(chat_id)
+        again = bool(error) and not monitor.context_failure(error) and self._went_away(chat_id)
         with self._tx() as tx:
             p, m, checker = self._whose(tx.conn, chat_id)
             if not p or p["status"] not in ("running", "stalled"):
@@ -709,11 +752,18 @@ class Engine:
         if p["status"] != "running" or (p["crash"] and reply is None):
             return   # (a crash stopped its turn)
         if reply is None:
+            if error and monitor.context_failure(error):
+                tx.conn.execute("UPDATE chats SET session_id = NULL WHERE id = ?", (p["coordinator_chat"],))
+                monitor.reset(tx.conn, p["coordinator_chat"])
+                # Held until the user resumes: the new session knows none of what happened.
+                self._event(tx, p["id"], "Your last session was too full to go on, so this is a new one without its "
+                                         "history. Read the forum (forum_list) and list_agents first.", quiet=True)
             return self._stall(tx, p, f"The coordinator's turn failed: {error}" if error else "You stopped the coordinator's turn.")
         monitor.finish(tx.conn, p["coordinator_chat"])
         if self._wake(tx, p["id"]):
             return
-        if any(m["status"] in store.ACTIVE or m["status"] == "stuck" or waits.pending(m)
+        # A stuck agent does nothing by itself, so it does not count: the nudge below names it.
+        if any(m["status"] in store.ACTIVE or waits.pending(m)
                for m in store.members(tx.conn, p["id"])):
             return   # somebody's result will wake it
         holding = [q for q in store.open_questions(tx.conn, p["id"], to_user=True) if q["blocking"]]
@@ -733,6 +783,8 @@ class Engine:
                  if q["author"] != COORDINATOR]
         self._say(tx, p["coordinator_chat"], "Nobody is working, and the party is not finished, so nothing will wake you. "
                   "Hand out the next task, ask the user in the forum, or call finish."
+                  + "".join(f"\n{m['name']} is stuck: message_agent or stop_agent." for m in store.members(tx.conn, p["id"])
+                            if m["status"] == "stuck")
                   + (f"\nUnanswered questions: {'; '.join(asked)}" if asked else ""))
 
     def _member_turn(self, tx, m, msg, reply: Optional[str], error: str) -> None:
@@ -987,13 +1039,16 @@ class Engine:
         while not self._closing.wait(TICK):
             try:
                 self.look_in()
-                monitor.tick(self, time.time())
                 waits.wake(self, time.time())
                 waits.spare(self, time.time())
                 learn.tick(self)
                 questions.remind(self, time.time(), time.localtime().tm_hour)
             except Exception as e:  # noqa: BLE001 -- the next tick tries again
                 print(f"party: checking in failed: {e!r}", file=sys.stderr, flush=True)
+            try:   # on its own, so a fault in watching never holds up a wait or a wake
+                monitor.tick(self, time.time())
+            except Exception as e:  # noqa: BLE001
+                print(f"party: watching failed: {e!r}", file=sys.stderr, flush=True)
 
     def shutdown(self) -> None:
         self._closing.set()

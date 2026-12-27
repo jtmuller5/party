@@ -349,8 +349,7 @@ class ChatRunner:
         # `claude` often lives in ~/.local/bin, which a service's PATH lacks.
         env["PATH"] = str(Path.home() / ".local" / "bin") + os.pathsep + env.get("PATH", "")
         # Started from inside a Claude Code session, the child would think it is nested.
-        for k in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT",
-                  "PARTY_AGENT_URL", "PARTY_AGENT_ID", "PARTY_AGENT_ROLE", "PARTY_CHAT_ID", "PARTY_PROJECT_ID"):
+        for k in ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT"):
             env.pop(k, None)
         env.update(extra)
         return env
@@ -458,7 +457,7 @@ class ChatRunner:
         timer.start()
         from .parties import monitor as party_monitor
         result = None
-        terminal_error = ""
+        tries = 0
         n_steps = 0
         asked: list[dict] = []
         try:
@@ -472,11 +471,7 @@ class ChatRunner:
                 if ev is None:
                     continue  # a notice, not the stream
                 etype = ev.get("type")
-                reason = party_monitor.terminal_error(ev)
-                if reason:
-                    terminal_error = reason
-                    _kill_group(proc.pid)
-                    break
+                tries = party_monitor.retries(ev) or tries
                 if chat["source"] == "party":
                     try:
                         self.app.parties.observe_event(chat_id, ev, msg["turn"])
@@ -532,8 +527,8 @@ class ChatRunner:
             self._finish(chat_id, msg, error=f"the turn ran past {int(timeout)} s and was stopped")
         elif result is not None and not result.get("is_error"):
             self._finish(chat_id, msg, reply=str(result.get("result") or ""), questions=asked)
-        elif terminal_error:
-            self._finish(chat_id, msg, error=terminal_error)
+        elif party_monitor.failure(result, tries):
+            self._finish(chat_id, msg, error=party_monitor.failure(result, tries))
         elif cap and result is None and proc.returncode in (-9, 137, -15, 143):
             self._finish(chat_id, msg, error=loophost.MEMORY_CAP_ERROR % cap
                          + " (it, or something it launched, ran away)")

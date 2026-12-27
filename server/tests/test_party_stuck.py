@@ -52,16 +52,38 @@ def silent_notices(room):
     return room.db("SELECT text FROM messages WHERE text LIKE '%silent for 45 minutes%'")
 
 
+def interruptions(room):
+    return room.db("SELECT text FROM messages WHERE text LIKE 'The Coordinator writes%Party stopped%'"
+                   " OR text LIKE '%Party stopped your turn%' OR text LIKE '%Party stopped you because%'")
+
+
 def test_five_identical_results_interrupt_then_mark_stuck(room):
-    start(room, "FAKE:repeat")
-    said = room.heard("Researcher 1", "repeated 5 times")
-    assert "printf same" in said and "another way" in said
-    room.until("Researcher 1", "working")
-    room.say("coordinator")
-    assert "repeated 5 times" in room.heard("Coordinator", "repeated 5 times")
+    start(room, "FAKE:repeat")   # twelve in the pipe: what follows the fifth does not count
+    said = room.heard("Researcher 1", "Party stopped you")
+    assert "gave the same result 5 times" in said and "printf same" in said
+    assert "another way" in said and "wait_for" in said
+    assert room.agent("Researcher 1")["status"] == "working"
     room.until("Researcher 1", "stuck")
-    assert "repeated" in room.agent("Researcher 1")["failure_reason"]
+    room.say("coordinator")
+    assert "printf same" in room.agent("Researcher 1")["failure_reason"]
+    assert "is stuck" in room.heard("Coordinator", "is stuck")
+    assert len(interruptions(room)) == 1
     assert "still at work" in room.call("finish", code=409, summary="x")
+    room.call("stop_agent", agent="Researcher 1")
+    cleanup(room)
+
+
+def test_parallel_calls_are_one_step(room):
+    start(room, "FAKE:parallel:4")   # eight calls, four steps
+    room.say("member", "Read them.")
+    room.until("Researcher 1", "checking")
+    assert not interruptions(room)
+    cleanup(room)
+
+
+def test_the_fifth_parallel_step_interrupts(room):
+    start(room, "FAKE:parallel:6")
+    assert "2 tools" in room.heard("Researcher 1", "Party stopped you")
     cleanup(room)
 
 
@@ -181,34 +203,61 @@ def test_user_stop_is_not_overridden(room):
     cleanup(room)
 
 
-def test_coordinator_silence_stalls_the_party(room):
+def test_coordinator_silence_only_tells_the_user_once(room):
     chat = room.get()["party"]["coordinator_chat"]
     wait_for(lambda: room.get()["party"]["coordinator_busy"])
     wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
     age(room, chat, monitor.SILENCE_AFTER + 1)
     monitor.tick(eng(room), time.time())
-    assert room.get()["party"]["status"] == "stalled"
-    assert "silent for 45 minutes" in room.get()["party"]["note"]
-    assert room.c.get("/notifications").json()
+    monitor.tick(eng(room), time.time())
+    party = room.get()["party"]
+    assert party["status"] == "running" and party["coordinator_busy"]
+    assert len([n for n in room.c.get("/notifications").json() if n["title"] == "Coordinator silent"]) == 1
     cleanup(room)
 
 
-def test_context_failure_has_a_plain_reason(room):
-    start(room, "FAKE:context-error")
+def test_a_coordinator_between_turns_is_not_silent(room):
+    chat = room.get()["party"]["coordinator_chat"]
+    start(room, "ordinary work")
+    wait_for(lambda: not room.get()["party"]["coordinator_busy"])
+    age(room, chat, monitor.SILENCE_AFTER * 3)
+    monitor.tick(eng(room), time.time())
+    assert not [n for n in room.c.get("/notifications").json() if n["title"] == "Coordinator silent"]
+    assert room.get()["party"]["status"] == "running"
+    cleanup(room)
+
+
+def test_context_failure_has_a_plain_reason_and_a_retry_starts_afresh(room):
+    start(room, "Look into the ducks.")
+    first = room.agent("Researcher 1")
+    room.say("member", "FAKE: nothing yet")
+    room.until("Researcher 1", "checking")
+    room.say("checker", "OK")
+    room.until("Researcher 1", "done")
+    room.say("coordinator")
+    room.call("message_agent", agent="Researcher 1", message="FAKE:context-error")
     room.until("Researcher 1", "failed")
     assert "context is too full" in room.agent("Researcher 1")["failure_reason"]
-    assert room.agent("Researcher 1")["status"] == "failed"
+    assert not room.db("SELECT 1 FROM chats WHERE id = ? AND session_id IS NOT NULL", first["chat_id"])
+    room.call("message_agent", agent="Researcher 1", message="Try again, in smaller steps.")
+    said = room.heard("Researcher 1", "smaller steps")
+    assert "too full" in said and "Look into the ducks." in said and f"forum thread {first['thread_id']}" in said
+    last = wait_for(lambda: [r for r in room.env.runs()
+                             if r.get("event") == "start" and "smaller steps" in r["prompt"]])[-1]
+    assert "--resume" not in last["argv"]
     cleanup(room)
 
 
-def test_retry_exhaustion_has_a_plain_reason(room):
+def test_retry_exhaustion_has_a_plain_reason_and_keeps_the_session(room):
     start(room, "FAKE:retry-error")
     room.until("Researcher 1", "failed")
     assert "after 10 retries" in room.agent("Researcher 1")["failure_reason"]
+    chat = room.agent("Researcher 1")["chat_id"]
+    assert room.db("SELECT 1 FROM chats WHERE id = ? AND session_id IS NOT NULL", chat)
     cleanup(room)
 
 
-def test_a_short_outage_can_recover(room):
+def test_an_outage_that_recovers_on_the_last_retry_never_ends_the_turn(room):
     start(room, "FAKE:api-recover")
     room.say("member", "Recovered.")
     room.until("Researcher 1", "checking")
@@ -216,17 +265,16 @@ def test_a_short_outage_can_recover(room):
     cleanup(room)
 
 
-def test_real_log_ending_is_a_context_failure():
-    path = Path.home() / ".claude/projects/-home-joemuller-projects-mindpanel-pt-3b034c19-pixel/3721ba20-0f90-4d91-a698-2e8a8d8e6be8.jsonl"
-    events = []
-    if path.exists():
-        events = [json.loads(line) for line in path.open(encoding="utf-8") if line.strip()]
-        events = [e for e in events if e.get("type") == "system" and e.get("subtype") == "api_error"][-10:]
-    if not events:
-        events = [{"type": "system", "subtype": "api_error", "retryAttempt": 1, "maxRetries": 10,
-                   "error": {"formatted": "input length and max_tokens exceed context limit"}}]
-    reasons = [monitor.terminal_error(e) for e in events]
-    assert all("context is too full" in reason for reason in reasons)
+def test_a_fault_in_watching_never_ends_a_healthy_turn(room, monkeypatch):
+    def broken(*a, **kw):
+        raise AttributeError("a bad event")
+
+    monkeypatch.setattr(monitor, "observe", broken)
+    start(room, "FAKE:parallel:1")
+    room.say("member", "Fine.")
+    room.until("Researcher 1", "checking")
+    assert room.agent("Researcher 1")["failure_reason"] == ""
+    cleanup(room)
 
 
 def test_coordinator_context_failure_stalls_the_party(room):
@@ -235,6 +283,8 @@ def test_coordinator_context_failure_stalls_the_party(room):
     assert room.c.post(f"/chats/{chat}/messages", json={"text": "FAKE:context-error"}).status_code == 202
     wait_for(lambda: room.get()["party"]["status"] == "stalled")
     assert "context is too full" in room.get()["party"]["note"]
+    assert not room.db("SELECT 1 FROM chats WHERE id = ? AND session_id IS NOT NULL", chat)
+    assert room.db("SELECT 1 FROM party_events WHERE party_id = ? AND text LIKE '%too full%'", room.id)
     cleanup(room)
 
 
@@ -247,6 +297,7 @@ def test_file_edit_and_commit_reset_silence(env, client, project):
     chat = room.agent("Engineer 1")["chat_id"]
     wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
     workdir = room.db("SELECT workdir FROM party_members WHERE party_id = ? AND name = 'Engineer 1'", room.id)[0]["workdir"]
+    monitor.tick(eng(room), time.time())   # what the folder looks like to begin with
     age(room, chat, monitor.SILENCE_AFTER + 1)
     (Path(workdir) / "a.txt").write_text("changed without a commit\n")
     monitor.tick(eng(room), time.time())
@@ -268,10 +319,12 @@ def test_a_forum_post_resets_silence(room):
     cleanup(room)
 
 
-def test_coordinator_repetition_stalls_the_party(room):
+def test_coordinator_repetition_interrupts_once_and_then_stalls(room):
     chat = room.get()["party"]["coordinator_chat"]
     room.say("coordinator", "Plan posted.")
     assert room.c.post(f"/chats/{chat}/messages", json={"text": "FAKE:repeat"}).status_code == 202
+    wait_for(lambda: room.db("SELECT 1 FROM messages WHERE chat_id = ? AND text LIKE 'Party stopped your turn%'", chat))
     wait_for(lambda: room.get()["party"]["status"] == "stalled")
-    assert "repeated the same tool" in room.get()["party"]["note"]
+    assert "again after I interrupted" in room.get()["party"]["note"]
+    assert len(interruptions(room)) == 1
     cleanup(room)
