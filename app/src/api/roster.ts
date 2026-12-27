@@ -91,6 +91,37 @@ export const learnedApi = {
   answerPrompt: (id: string, accept: boolean) => call<RosterAgent>('POST', `/roster/${e(id)}/prompt`, {accept}),
 };
 
+/** A skill as the library shows it: the copies that read the same, and whose they are. */
+export type SharedSkill = SkillFields & {/** The copy changed last. */ id: string; updated_at: number; users: {agent: RosterAgent; skill: AgentSkill}[]};
+
+/** Every skill your agents have, the last changed first. */
+export async function skillLibrary(): Promise<SharedSkill[]> {
+  const agents = (await rosterApi.list()).filter(a => a.skills);
+  const learned = await Promise.all(agents.map(a => learnedApi.get(a.id)));
+  return shareSkills(agents.flatMap((agent, i) => learned[i].skills.filter(s => !s.dropped).map(skill => ({agent, skill}))));
+}
+
+export function shareSkills(all: {agent: RosterAgent; skill: AgentSkill}[]): SharedSkill[] {
+  const same = new Map<string, SharedSkill>();
+  for (const u of [...all].sort((a, b) => b.skill.updated_at - a.skill.updated_at)) {
+    const {id, name, description, body, updated_at} = u.skill;
+    const key = JSON.stringify([name, description, body.trim()]);
+    const had = same.get(key);
+    if (had) had.users.push(u);
+    else same.set(key, {id, name, description, body, updated_at, users: [u]});
+  }
+  return [...same.values()];
+}
+
+/** The skills every word of [query] is found in: the name, what it is for, what it says, or who has it. */
+export function findSkills(all: SharedSkill[], query: string): SharedSkill[] {
+  const words = query.toLowerCase().split(/[\s,]+/).filter(Boolean);
+  return all.filter(s => {
+    const text = [s.name, s.description, s.body, ...s.users.map(u => u.agent.name)].join('\n').toLowerCase();
+    return words.every(w => text.includes(w));
+  });
+}
+
 /** What the coordinator keeps in mind from party to party. */
 export type PartyNote = {
   id: number;

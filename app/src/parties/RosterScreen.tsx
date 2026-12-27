@@ -1,6 +1,6 @@
 import React, {useState} from 'react';
 import {Alert, ScrollView, Text, View} from 'react-native';
-import {Brain, Component, CopyPlus, EllipsisVertical, Search, UserPlus} from 'lucide-react-native';
+import {BookOpen, Brain, Component, CopyPlus, EllipsisVertical, Search, UserPlus} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {RosterAgent, rosterApi} from '../api/roster';
@@ -17,6 +17,7 @@ import {Formation, GOLD, INK, NIGHT} from './Formation';
 import {lookFrom} from './look';
 import MemoryScreen from './Memory';
 import {usePolled} from './pieces';
+import SkillLibraryScreen from './SkillLibrary';
 
 /** YOUR AGENTS: in formation, with a card about the one you tapped. */
 export default function RosterScreen() {
@@ -116,6 +117,7 @@ export default function RosterScreen() {
       />
       <Sheet open={menu} onClose={() => setMenu(false)} title="More">
         {one && <MenuRow icon={CopyPlus} title={`Duplicate ${one.name}`} value="Another like it, with its skills and notes, at level 1" onPress={() => duplicate(one)} />}
+        <MenuRow icon={BookOpen} title="Skills" value="Everything your agents learnt to do, and who does it" onPress={() => go('skills', () => <SkillLibraryScreen />)} />
         <MenuRow icon={Component} title="Party groups" value="Agents who go together" onPress={() => go('groups', () => <GroupsScreen />)} />
         <MenuRow icon={Brain} title="Coordinator's memory" value="What it learnt about your agents" onPress={() => go('memory', () => <MemoryScreen />)} />
       </Sheet>

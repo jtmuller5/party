@@ -8,7 +8,7 @@ import {modelMaker} from 'chatkit';
 import {AccessibilityInfo, Alert, Animated, Dimensions, Linking, PixelRatio, Text} from 'react-native';
 
 import {canCheck, feedOf, newsOf, overview, partiesApi, PartyAgent, partyOfNote, tooSmall, tweet, updatePreview} from '../src/api/parties';
-import {crewFor, findAgents, groupsApi, learnedApi, memoryApi, movedCrew, RosterAgent, rosterApi, withTags} from '../src/api/roster';
+import {crewFor, findAgents, groupsApi, findSkills, learnedApi, shareSkills, memoryApi, movedCrew, RosterAgent, rosterApi, withTags} from '../src/api/roster';
 import {modelOptions} from '../src/loops/loop/store';
 import {facesOf} from '../src/parties/AgentRow';
 import {formation} from '../src/parties/Formation';
@@ -782,6 +782,56 @@ test('what an agent learnt: skills changed, undone and dropped, notes, and its p
   await press(r, 'Save');   // the page's own: it keeps the wording that was just accepted
   expect(change.mock.calls[0][1].prompt).toContain('You name the build you tested.');
   await done(r);
+});
+
+test('the library of skills: who has each, read, and changed for everyone who has it', async () => {
+  const change = jest.spyOn(learnedApi, 'changeSkill');
+  const drop = jest.spyOn(learnedApi, 'dropSkill');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Your agents');
+  await press(r, 'More');
+  await press(r, 'Duplicate Max');   // Max 2 has the same skill
+  await settle(4);
+  await press(r, 'Back');
+  await press(r, 'More');
+  await press(r, 'Skills');
+  await settle(4);
+  expect(texts(r)).toContain('1 skill · 2 agents');   // the dropped one is left out
+  await narrow(r, 'skills');
+  await press(r, /^Skill small-phone-pass, Max/);
+  await settle(4);
+  expect(texts(r)).toContain('Report the steps to see each fault.');
+  await layout(r, 340);
+  expect(unboundedRowTexts(r).filter(x => !/^\d+\.$/.test(x))).toEqual([]);   // a list's numbers are short
+  await press(r, 'Edit skill');
+  await settle(4);
+  expect(texts(r)).toMatch(/Changes it for Max( 2)?, Max( 2)?\./);
+  await type(r, 'What to do', 'Open every sheet.');
+  await press(r, 'Save');
+  await settle(6);
+  expect(change).toHaveBeenCalledTimes(2);
+  expect(texts(r)).toContain('Open every sheet.');
+  expect(texts(r)).not.toContain('Report the steps to see each fault.');
+  await press(r, /^Max 2, Verifier/);
+  expect(texts(r)).toContain('NOTES TO ITSELF');
+  await press(r, 'Back');
+  await press(r, 'Edit skill');
+  await press(r, 'Drop this skill for all 2');
+  await settle(6);
+  expect(drop).toHaveBeenCalledTimes(2);
+  expect(texts(r)).toContain('None yet. After each party your agents look back');
+  await done(r);
+});
+
+test('copies of a skill that differ are apart, and a search takes every word', () => {
+  const s = (id: string, body: string, updated_at: number, name = 'logs') => ({id, name, description: 'When long.', body, updated_at}) as any;
+  const jax = {id: 'j', name: 'Jax'} as any;
+  const max = {id: 'm', name: 'Max'} as any;
+  const all = shareSkills([{agent: jax, skill: s('a', 'Read the end.', 1)}, {agent: max, skill: s('b', 'Read the end.\n', 3)}, {agent: jax, skill: s('c', 'Grep.', 2)}]);
+  expect(all.map(x => [x.id, x.users.map(u => u.agent.name)])).toEqual([['b', ['Max', 'Jax']], ['c', ['Jax']]]);
+  expect(findSkills(all, 'max END').map(x => x.id)).toEqual(['b']);
+  expect(findSkills(all, '')).toHaveLength(2);
 });
 
 test('an agent is duplicated, and its copy opens to be changed', async () => {

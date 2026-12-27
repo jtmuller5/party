@@ -1,8 +1,8 @@
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {Alert, Pressable, Text, View} from 'react-native';
 
 import {errorText} from '../api/client';
-import {AgentNote, AgentSkill, Learned, learnedApi, RosterAgent, SkillVersion} from '../api/roster';
+import {AgentNote, AgentSkill, Learned, learnedApi, RosterAgent, SharedSkill, SkillFields, SkillVersion} from '../api/roster';
 import {Sheet} from '../components/Sheet';
 import {Button, Field, Heading, Note} from '../loops/loop/form';
 import {useTheme} from '../theme';
@@ -25,7 +25,7 @@ const Quiet = ({text}: {text: string}) => {
   return <Text style={{color: t.muted, fontSize: 14, lineHeight: 20}}>{text}</Text>;
 };
 
-function Row({label, title, tag, text, foot, faint, onPress}: {label: string; title?: string; tag?: string; text: string; foot: string; faint?: boolean; onPress: () => void}) {
+export function Row({label, title, tag, text, foot, faint, onPress}: {label: string; title?: string; tag?: string; text: string; foot: string; faint?: boolean; onPress: () => void}) {
   const t = useTheme();
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({pressed}) => ({paddingVertical: 10, borderRadius: 10, opacity: faint ? 0.55 : 1, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
@@ -47,7 +47,7 @@ function Row({label, title, tag, text, foot, faint, onPress}: {label: string; ti
   );
 }
 
-const where = (x: {by: 'user' | 'agent'; project_name: string}, did: string) => (x.by === 'user' ? 'You wrote this' : `${did} ${x.project_name ? `in ${x.project_name}` : 'after a party'}`);
+export const where = (x: {by: 'user' | 'agent'; project_name: string}, did: string) => (x.by === 'user' ? 'You wrote this' : `${did} ${x.project_name ? `in ${x.project_name}` : 'after a party'}`);
 
 function useAct(onDone: () => void) {
   const [busy, setBusy] = useState('');
@@ -103,14 +103,30 @@ export function Skills({agent, learned: {data, error, load}}: {agent: RosterAgen
   );
 }
 
-function SkillForm({agent, skill, onDone}: {agent: string; skill: AgentSkill | null; onDone: () => void}) {
+/** [shared]: every agent that has it just like this. A change here is then made for all of them. */
+export function SkillForm({agent, skill, shared, onDone}: {agent: string; skill: AgentSkill | null; shared?: SharedSkill; onDone: (dropped?: boolean) => void}) {
   const t = useTheme();
   const [name, setName] = useState(skill?.name ?? '');
   const [description, setDescription] = useState(skill?.description ?? '');
   const [body, setBody] = useState(skill?.body ?? '');
   const [old, setOld] = useState<SkillVersion[]>([]);
   const [reading, setReading] = useState(0);
-  const {busy, act} = useAct(onDone);
+  const gone = useRef(false);
+  const {busy, act} = useAct(() => onDone(gone.current));
+  const others = shared?.users.filter(u => u.skill.id !== skill?.id) ?? [];
+  const change = async (f: SkillFields) => {
+    await learnedApi.changeSkill(skill!.id, f);
+    for (const u of others) await learnedApi.changeSkill(u.skill.id, f);
+  };
+  const drop = async () => {
+    await learnedApi.dropSkill(skill!.id);
+    for (const u of others) await learnedApi.dropSkill(u.skill.id);
+    gone.current = true;
+  };
+  const back = async (v: SkillVersion) => {
+    await learnedApi.restore(skill!.id, v.version);
+    for (const u of others) await learnedApi.changeSkill(u.skill.id, {name: v.name, description: v.description, body: v.body});
+  };
   const id = skill && skill.version > 1 ? skill.id : '';
   useEffect(() => {
     if (id)
@@ -137,8 +153,9 @@ function SkillForm({agent, skill, onDone}: {agent: string; skill: AgentSkill | n
       {skill?.dropped ? (
         <Button label="Bring it back" busy={busy === 'back'} disabled={!!busy} onPress={() => act('back', () => learnedApi.restore(skill.id))} />
       ) : (
-        <Button label="Save" busy={busy === 'save'} disabled={same || !fields.name || !fields.description || !fields.body || !!busy} onPress={() => act('save', () => (skill ? learnedApi.changeSkill(skill.id, fields) : learnedApi.addSkill(agent, fields)))} />
+        <Button label="Save" busy={busy === 'save'} disabled={same || !fields.name || !fields.description || !fields.body || !!busy} onPress={() => act('save', () => (skill ? change(fields) : learnedApi.addSkill(agent, fields)))} />
       )}
+      {others.length > 0 && <Note text={`Changes it for ${shared!.users.map(u => u.agent.name).join(', ')}.`} />}
       {old.length > 0 && <Heading text="Earlier versions" />}
       {old.map(v => (
         <View key={v.version}>
@@ -148,14 +165,14 @@ function SkillForm({agent, skill, onDone}: {agent: string; skill: AgentSkill | n
               <Text selectable style={{color: t.text, fontSize: 14, lineHeight: 20, marginBottom: 10}}>
                 {v.body}
               </Text>
-              <Button kind="outline" label="Go back to this one" busy={busy === 'old'} disabled={!!busy} onPress={() => act('old', () => learnedApi.restore(skill!.id, v.version))} />
+              <Button kind="outline" label="Go back to this one" busy={busy === 'old'} disabled={!!busy} onPress={() => act('old', () => back(v))} />
             </View>
           )}
         </View>
       ))}
       {skill && !skill.dropped && (
         <View style={{marginTop: 8}}>
-          <Button kind="text" danger label="Drop this skill" busy={busy === 'drop'} disabled={!!busy} onPress={() => act('drop', () => learnedApi.dropSkill(skill.id))} />
+          <Button kind="text" danger label={others.length ? `Drop this skill for all ${others.length + 1}` : 'Drop this skill'} busy={busy === 'drop'} disabled={!!busy} onPress={() => act('drop', drop)} />
         </View>
       )}
     </View>
