@@ -13,6 +13,7 @@ import ProjectScreen from '../screens/ProjectScreen';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import {ago} from '../units/stats';
+import {OpenAgent, useOpenAgent} from './AgentPage';
 import {AgentRow} from './AgentRow';
 import CrewScreen from './CrewScreen';
 import {FireSheet} from './FireSheet';
@@ -25,11 +26,11 @@ import ThreadScreen from './ThreadScreen';
 
 type Open = (th: PartyThread, session?: string) => void;
 /** A post is drawn again only when it, its agent or its time (`when`) changed: a long party has hundreds. */
-const ThreadItem = memo(function ThreadItem({partyId, thread, agent, by, session, open}: {partyId: string; thread: PartyThread; agent?: PartyAgent; by?: PartyAgent; session?: string; when: string; open: Open}) {
-  return <Post partyId={partyId} thread={thread} agent={agent} by={by} onOpen={() => open(thread, session)} onComments={() => open(thread)} />;
+const ThreadItem = memo(function ThreadItem({partyId, thread, agent, by, session, open, onAgent}: {onAgent: OpenAgent; partyId: string; thread: PartyThread; agent?: PartyAgent; by?: PartyAgent; session?: string; when: string; open: Open}) {
+  return <Post partyId={partyId} thread={thread} agent={agent} by={by} onOpen={() => open(thread, session)} onComments={() => open(thread)} onAgent={onAgent} />;
 });
-const UpdateItem = memo(function UpdateItem({update, model}: {update: PartyUpdate; model: string; when: string}) {
-  return <UpdatePost update={update} model={model} />;
+const UpdateItem = memo(function UpdateItem({update, model, onAgent}: {onAgent: OpenAgent; update: PartyUpdate; model: string; when: string}) {
+  return <UpdatePost update={update} model={model} onAgent={onAgent} />;
 });
 
 /**
@@ -65,10 +66,13 @@ export default function PartyRoomScreen({
   // One function for as long as the page is there, or every post would be drawn again for it.
   const opens = useRef<Open>(() => {});
   const open = useCallback<Open>((th, session) => opens.current(th, session), []);
-  const changed = () => {
+  const told = useRef(onChanged);
+  told.current = onChanged;
+  const changed = useCallback(() => {
     load();
-    onChanged?.();
-  };
+    told.current?.();
+  }, [load]);
+  const openAgent = useOpenAgent(id, changed);
   if (!data || !news) {
     return (
       <View style={{flex: 1, backgroundColor: t.bg}}>
@@ -127,7 +131,7 @@ export default function PartyRoomScreen({
         }
         ListHeaderComponent={
           <>
-            <AgentRow party={party} agents={agents} onOpen={f => (f.chat ? openLoopChat(nav, f.chat, f.name) : openCrew())} />
+            <AgentRow party={party} agents={agents} onOpen={f => openAgent(agents.find(a => a.id === f.id) ?? null)} />
             {/* Everything waits for the critics, a question too. */}
             {party.crashing && happened}
             {needsYou && <View style={{paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line}}>
@@ -143,7 +147,7 @@ export default function PartyRoomScreen({
             </View>}
             {!party.crashing && happened}
             {pinned ? (
-              <UpdatePost key={`u${pinned.id}`} update={pinned} pinned busy={party.coordinator_busy} model={leadRunsOn(party)} />
+              <UpdatePost key={`u${pinned.id}`} update={pinned} pinned busy={party.coordinator_busy} model={leadRunsOn(party)} onAgent={openAgent} />
             ) : (
               <Text style={{color: t.muted, fontSize: 15, lineHeight: 22, padding: 16}}>The coordinator is making a plan. Its first update shows up here.</Text>
             )}
@@ -151,11 +155,11 @@ export default function PartyRoomScreen({
         }
         renderItem={({item: x}) =>
           'thread' in x ? (
-            <ThreadItem partyId={id} thread={x.thread} agent={x.agent} by={x.by} session={x.session} when={ago(x.thread.updated_at)} open={open} />
+            <ThreadItem partyId={id} thread={x.thread} agent={x.agent} by={x.by} session={x.session} when={ago(x.thread.updated_at)} open={open} onAgent={openAgent} />
           ) : x.kind ? (
             <SpecialPost update={x} party={party} onModels={openModels} />
           ) : (
-            <UpdateItem update={x} model={lead} when={ago(x.created_at)} />
+            <UpdateItem update={x} model={lead} when={ago(x.created_at)} onAgent={openAgent} />
           )
         }
       />

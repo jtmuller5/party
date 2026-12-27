@@ -8,6 +8,7 @@ import {ErrorNote, Header, Loading} from '../components/ui';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import {ago} from '../units/stats';
+import {FaceButton, useOpenAgent} from './AgentPage';
 import {mentionAt, mentioned} from './Mentions';
 import {lookOf, RoleFace, roleColor, runsOn, usePolled} from './pieces';
 
@@ -26,6 +27,7 @@ export default function ThreadScreen({partyId, threadId, title, agents, lead, on
   const conn = useConnection();
   const get = useCallback(() => partiesApi.thread(partyId, threadId), [partyId, threadId]);
   const {data, error, load, put} = usePolled(get, 5000);
+  const openAgent = useOpenAgent(partyId, onChanged);
   const send = async ({text}: {text: string}) => {
     try {
       put(await partiesApi.comment(partyId, threadId, text));
@@ -52,12 +54,18 @@ export default function ThreadScreen({partyId, threadId, title, agents, lead, on
           images: conn && !conn.demo ? p.images?.map(i => ({uri: imageUri(conn.url, partyId, i.id), headers: {Authorization: `Bearer ${conn.token}`}})) : undefined,
           author: mine
             ? undefined
-            : {name: p.author, color: roleColor(t, p.role as AuthorRole), avatar: <RoleFace role={p.role} look={look} size={26} model={model} />, avatarKey: `${p.role} ${model} ${JSON.stringify(look ?? '')}`, tag, alert},
+            : {name: p.author, color: roleColor(t, p.role as AuthorRole), 
+                avatar: (
+                  <FaceButton name={p.author} onPress={by || p.role === 'coordinator' ? () => openAgent(by ?? null) : undefined}>
+                    <RoleFace role={p.role} look={look} size={26} model={model} />
+                  </FaceButton>
+                ),
+                avatarKey: `${p.role} ${by?.id ?? ''} ${by?.roster_id ?? ''} ${by?.chat_id ?? ''} ${model} ${JSON.stringify(look ?? '')}`, tag, alert},
         },
       };
     };
     return [say(data.thread), ...data.comments.map(c => say(c, KIND[c.kind], c.kind === 'flag'))];
-  }, [data, agents, lead, t, conn, partyId]);
+  }, [data, agents, lead, t, conn, partyId, openAgent]);
   const completions = useCallback(
     (draft: string): Completion[] =>
       mentioned(draft, agents).map(p => ({

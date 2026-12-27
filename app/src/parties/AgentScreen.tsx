@@ -1,12 +1,14 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {Alert, ScrollView, Text, View} from 'react-native';
+import {ScrollText} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
 import {AgentDraft, AgentFields, roleLabel, ROLES, RosterAgent, rosterApi, withTags} from '../api/roster';
-import {Header, HeaderAction} from '../components/ui';
+import {Header, HeaderAction, IconAction} from '../components/ui';
 import {Button, Chips, Field, Heading, Note, Select, SelectMany} from '../loops/loop/form';
 import {modelOptions, useModels} from '../loops/loop/store';
 import {useTooSmall} from './pieces';
+import {openLoopChat} from '../loops/openChat';
 import {useNav} from '../nav';
 import {usePartyData} from '../store';
 import {useSafeAreaInsets} from '../safeArea';
@@ -26,7 +28,7 @@ type Fields = AgentFields & {look: Look; tags: string[]; pins: string[]};
  * writes the name, the role, the prompt and the tags, but none that you filled in yourself. With
  * [from] it is one a party's coordinator made, to keep: written from what it did there.
  */
-export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: RosterAgent; from?: {partyId: string; member: PartyAgent}; onSaved: (a: RosterAgent) => void; onRetired?: () => void}) {
+export default function AgentScreen({agent, from, session, onSaved, onRetired}: {agent?: RosterAgent; /** Its chat in the party this was opened from. */ session?: string; from?: {partyId: string; member: PartyAgent}; onSaved: (a: RosterAgent) => void; onRetired?: () => void}) {
   const t = useTheme();
   const nav = useNav();
   const insets = useSafeAreaInsets();
@@ -107,7 +109,12 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
 
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
-      <Header title={agent ? agent.name : from ? `Add ${from.member.name}` : 'New agent'} subtitle={writing && from ? 'Writing it from what it did…' : undefined} actions={<HeaderAction label={saving ? 'Saving…' : 'Save'} disabled={saving || writing || !f.name.trim()} onPress={save} />} />
+      <Header title={agent ? agent.name : from ? `Add ${from.member.name}` : 'New agent'} subtitle={writing && from ? 'Writing it from what it did…' : undefined} actions={
+          <>
+            {agent && !!session && <IconAction icon={ScrollText} label="Its session in this party" onPress={() => openLoopChat(nav, session, agent.name)} />}
+            <HeaderAction label={saving ? 'Saving…' : 'Save'} disabled={saving || writing || !f.name.trim()} onPress={save} />
+          </>
+        } />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 16, paddingBottom: insets.bottom + 48}}>
         {!!from && <Text style={{color: t.muted, fontSize: 14, lineHeight: 20, marginBottom: 18}}>It joins your agents with the experience it has so far, and goes on with its work in this party under its new name.</Text>}
         {!agent && !from && (

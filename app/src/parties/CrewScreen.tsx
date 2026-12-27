@@ -12,6 +12,7 @@ import {useNav} from '../nav';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import AgentScreen from './AgentScreen';
+import {useOpenAgent} from './AgentPage';
 import {AgentsSheet} from './AgentsSheet';
 import {Formation, GOLD, INK, NIGHT, Stander} from './Formation';
 import {leadRunsOn, usePolled} from './pieces';
@@ -54,18 +55,19 @@ export function crewOf(party: Party, agents: PartyAgent[]): Stander[] {
 }
 
 /** WHO IS IN THE PARTY, in formation: whoever works moves, and a card tells what the one you tapped is at. */
-export default function CrewScreen({id, onChanged}: {id: string; onChanged?: () => void}) {
+export default function CrewScreen({id, first = '', onChanged}: {id: string; /** Who is chosen when it opens. */ first?: string; onChanged?: () => void}) {
   const t = useTheme();
   const nav = useNav();
   const insets = useSafeAreaInsets();
   const get = useCallback(() => partiesApi.get(id), [id]);
   const {data, error, load} = usePolled(get, 5000);
-  const [chosen, setChosen] = useState('');
+  const [chosen, setChosen] = useState(first);
   const [listing, setListing] = useState(false);
   const changed = () => {
     load();
     onChanged?.();
   };
+  const openAgent = useOpenAgent(id, changed);
   if (!data) {
     return (
       <View style={{flex: 1, backgroundColor: t.bg}}>
@@ -113,6 +115,7 @@ export default function CrewScreen({id, onChanged}: {id: string; onChanged?: () 
                 onPress={() => nav.push(`thread-${thread.id}`, () => <ThreadScreen partyId={id} threadId={thread.id} title={thread.title} agents={agents} lead={leadRunsOn(party)} onChanged={changed} />)}
               />
             )}
+            {!!a?.roster_id && <Button kind="outline" label="Its page" onPress={() => openAgent(a)} />}
             {!!a && !a.roster_id && (
               <Button
                 kind="outline"
@@ -135,7 +138,7 @@ export default function CrewScreen({id, onChanged}: {id: string; onChanged?: () 
           </View>
         </View>
       </View>
-      <AgentsSheet open={listing} onClose={() => setListing(false)} party={party} agents={agents} onChanged={changed} />
+      <AgentsSheet onAgent={openAgent} open={listing} onClose={() => setListing(false)} party={party} agents={agents} onChanged={changed} />
     </View>
   );
 }
