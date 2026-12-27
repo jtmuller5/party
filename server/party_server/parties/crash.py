@@ -58,10 +58,10 @@ def _note(tx, party_id: str, text: str) -> None:
 
 def begin(eng: "Engine", tx, p, words: str) -> None:
     team = [m for m in store.members(tx.conn, p["id"]) if not is_critic(m)]
-    stopped = [m for m in team if m["status"] in store.ACTIVE or m["status"] == "waiting"]
+    stopped = [m for m in team if m["status"] in store.ACTIVE or m["status"] in ("waiting", "stuck")]
     # Critics of an earlier crash that is itself crashed go too.
     for m in store.members(tx.conn, p["id"]):
-        if m["status"] in store.ACTIVE or m["status"] == "waiting":
+        if m["status"] in store.ACTIVE or m["status"] in ("waiting", "stuck"):
             eng._stop_member(tx, m)
     eng._silence(tx, p["coordinator_chat"])
     earlier = json.loads(p["crash"])["stopped"] if p["crash"] else []
@@ -102,7 +102,7 @@ def over(eng: "Engine", tx, p) -> bool:
     told how to start again (in the same message as their reports)."""
     since = json.loads(p["crash"])["at"]
     critics = [m for m in store.members(tx.conn, p["id"]) if is_critic(m) and m["created_at"] >= since]
-    if any(m["status"] in store.ACTIVE or m["status"] == "waiting" for m in critics):
+    if any(m["status"] in store.ACTIVE or m["status"] in ("waiting", "stuck") for m in critics):
         return False
     notes = "\n\n".join(f"{m['title']}\n{m['report'][:NOTES_MAX]}" for m in critics if m["status"] == "done" and m["report"])
     names = json.loads(p["crash"])["stopped"]

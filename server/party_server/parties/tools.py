@@ -9,7 +9,7 @@ import time
 from typing import Optional
 
 from .. import models as party_models
-from . import memory, pictures, pools, questions, store, waits, workspace
+from . import memory, monitor, pictures, pools, questions, store, waits, workspace
 from .engine import AGENTS_MAX, Engine, Refused
 from .store import COORDINATOR
 
@@ -171,6 +171,9 @@ def message_agent(eng: Engine, tx, p, me, args) -> str:
     if m["chat_id"] and m["workdir"] and not os.path.isdir(m["workdir"]):
         raise Refused(f"{m['name']}'s worktree was removed after its branch was merged: create a new engineer")
     tx.conn.execute("UPDATE party_members SET rounds = 0 WHERE id = ?", (m["id"],))
+    if monitor.gave_up(tx.conn, m["chat_id"]):
+        raise Refused(f"{m['name']} filled {monitor.FRESH_MAX} new sessions in a row without progress: "
+                      "split the task and give it to a new agent")
     working = m["status"] == "working"
     eng._tell(tx, m, f"The Coordinator writes:\n\n{_str(args, 'message')}", interrupt=bool(args.get("interrupt")))
     return f"Told {m['name']}." + (" It reads it when its current turn ends." if working and not args.get("interrupt") else "")
@@ -213,7 +216,7 @@ def merge_agent(eng: Engine, p, args) -> str:
 def finish(eng: Engine, tx, p, me, args) -> str:
     summary = _str(args, "summary")
     team = store.members(tx.conn, p["id"])
-    busy = [m["name"] for m in team if m["status"] in store.ACTIVE or waits.pending(m)]
+    busy = [m["name"] for m in team if m["status"] in store.ACTIVE or m["status"] == "stuck" or waits.pending(m)]
     if busy:
         raise Refused(f"still at work: {', '.join(busy)}. Let them finish, or stop_agent them first")
     folder = tx.conn.execute("SELECT path FROM projects WHERE id = ?", (p["project_id"],)).fetchone()["path"]

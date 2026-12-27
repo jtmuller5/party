@@ -260,10 +260,11 @@ engineers share the folder and work one at a time.
   ended stays so until you resume it. The old chat is kept until the party is deleted, and takes no more messages.
 - **Party `status`**: `running`, `stalled` (it stopped making progress; `note` says why), `done`
   (`summary` has the result) or `stopped`. `questions` counts those waiting for you.
-- **Agent `status`**: `idle` (one of your own, with no task yet), `queued`, `starting`, `working`, `checking`, `waiting`, `done`, `failed` or
-  `stopped`. A `waiting` agent holds none of the `max_agents` places. `waiting_for` says what for when that is a job or a time and not an answer:
+- **Agent `status`**: `idle` (one of your own, with no task yet), `queued`, `starting`, `working`, `checking`, `waiting`, `done`, `failed`, `stuck` or
+  `stopped`. A `waiting` or `stuck` agent holds none of the `max_agents` places. `waiting_for` says what for when that is a job or a time and not an answer:
   its tool `wait_for` takes a process or a number of minutes, and the server wakes it then. `check_state` is the checker's last word: `ok`, `flag`, `unclear`, or empty before
-  the first check.
+  the first check. `failure_reason` is the plain reason for a `failed` or `stuck` turn, and is empty otherwise. A `stuck` agent needs the coordinator to message, retry or stop it;
+  it cannot be finished silently.
 - **An update's `kind`** is `""` for the coordinator's own words. `crash`, `review` (the critics are
   done), `fire` and `model` (the coordinator runs on another one) are Party's, and the app shows them
   as a card of their own. While critics work, `critics` on the party is `{of, done}`.
@@ -285,6 +286,15 @@ engineers share the folder and work one at a time.
 - **Keeping busy.** Whatever wakes the coordinator ends with how many places are free. When half of them or more stay
   empty for 20 minutes with nothing new, it is asked once what else can run. When nobody works and a question to you is
   open, it is asked once what does not depend on the answer.
+- **Watching for stuck work** (`parties/monitor.py`, one row per chat in `party_watch`, the only new table). The rule behind all of it: missing a loop costs time, stopping healthy work costs trust, so when in doubt Party does nothing or only tells. The limits are the server settings `repeat_at` (5) and `silence_after` (2700 s).
+  - Party acts only on a turn it started itself, of an agent that is `working` (or of the coordinator), in a `running` party. The user's own turns are never touched.
+  - A *step* is every tool call of one model message with its results (parallel calls are one step). `repeat_at` identical steps in a row in one turn, input and answer to the letter, interrupt the agent once and tell the coordinator. A subagent's calls are counted apart.
+  - `stuck` is only for the *same* loop going on after the interruption. The interruption is forgiven by a changed file, a commit or a post, any message from the coordinator or the user, the end of the next turn, three different new steps, `wait_for`, or an hour. What is written to an agent or coordinator is never dropped, and comes before a `stuck` or a stall.
+  - A slow loop (for all of `silence_after` nothing but the same four calls or fewer with the same answers, clock times aside, without a long pause) interrupts once and then only tells.
+  - No output, file change, commit or post for `silence_after` in a running turn: the coordinator is told once, also of a silent checker; a silent coordinator only tells the user. Nothing is stopped. Time between turns, the CLI starting and retry notices do not count. One tool call running that long is named in the notice.
+  - A turn the model request ended (the CLI's final result, never a retry notice) fails with a plain reason. A context that is too full drops the session: the next turn is told it has no history and gets its task, thread and branch (the coordinator: the message that did not fit). After two such new sessions in a row without progress no more are started.
+  - **Not noticed:** a loop whose wording changes each time, a loop whose answer differs by a number or anything else but the time, a short burst of a two-command loop, an agent going round inside subagents slowly, and anything in a party that is `stalled`.
+  - **Going back** to a server without the watcher: first stop or message every `stuck` agent. An older app's stop button answers OK and changes nothing for one.
 - **Checks** run when an agent reports, and every 10 minutes during a long turn. A flag goes back
   to the agent up to twice; after that the coordinator decides.
 - Writing in the forum of a `done` or `stalled` party starts it again. A `stopped` one waits for

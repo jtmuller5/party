@@ -201,7 +201,7 @@ def stop_agent(party_id: str, member_id: str, app: Party = Depends(party)):
         m = store.get_member(tx.conn, member_id)
         if not m or m["party_id"] != party_id:
             raise HTTPException(404, "no such agent")
-        if m["status"] in store.ACTIVE or m["status"] == "waiting":
+        if m["status"] in store.ACTIVE or m["status"] in ("waiting", "stuck"):
             app.parties._stop_member(tx, m)
             app.parties._event(tx, party_id, f"The user stopped {m['name']} ({m['title']}).")
             tx.fill.add(party_id)

@@ -20,7 +20,7 @@ export function Post({partyId, thread: th, agent: a, by, onOpen, onComments, onA
   const who = a ?? by;
   const role = who?.role ?? th.by_role ?? th.role;
   const working = !!a && atWork(a);
-  const failed = status === 'failed';
+  const failed = status === 'failed' || status === 'stuck';
   const count = `${th.comments} ${th.comments === 1 ? 'comment' : 'comments'}`;
   return (
     <Pressable

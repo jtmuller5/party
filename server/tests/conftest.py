@@ -29,6 +29,9 @@ class Env:
         monkeypatch.setenv("FAKE_CLAUDE_LOCKS", str(tmp_path))
         monkeypatch.setenv("FAKE_CLAUDE_HOME", str(tmp_path / "claude"))
         monkeypatch.setenv("PARTY_DATA", str(tmp_path / "party-data"))   # never the real archive
+        # Tests run by a party's own agent would hand its keys on to the fake ones.
+        for k in ("PARTY_AGENT_URL", "PARTY_AGENT_ID", "PARTY_AGENT_ROLE", "PARTY_CHAT_ID", "PARTY_PROJECT_ID"):
+            monkeypatch.delenv(k, raising=False)
         self.clients = []
 
     def config(self, **kw) -> Config:

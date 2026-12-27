@@ -13,6 +13,7 @@ NOTHING HERE DISCARDS WORK. A worktree is removed only by plain `git worktree re
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import subprocess
 
@@ -80,6 +81,26 @@ def unmerged(folder: str, branch: str) -> bool:
 
 def dirty(workdir: str) -> str:
     return git(workdir, "status", "--short")[1]
+
+
+def activity(folder: str) -> str:
+    """A fingerprint of commits and working-tree changes, for the silence watcher."""
+    sha = head(folder) if folder else ""
+    if not sha:
+        return ""
+    # No optional locks: this runs beside an agent at work, whose own commit must not fail.
+    status = git(folder, "--no-optional-locks", "status", "--porcelain")[1]
+    diff = git(folder, "--no-optional-locks", "diff", "HEAD")[1]
+    _, untracked = git(folder, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z")
+    stamps = []
+    for rel in untracked.split("\0"):
+        if not rel:
+            continue
+        try:
+            stamps.append(str(os.stat(os.path.join(folder, rel)).st_mtime_ns))
+        except OSError:
+            pass
+    return hashlib.sha256("\0".join((sha, status, diff, *stamps)).encode()).hexdigest()
 
 
 def merge(folder: str, branch: str, message: str) -> tuple[bool, str]:

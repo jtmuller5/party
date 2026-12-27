@@ -61,6 +61,8 @@ def ask(conn, m, what: str, pid, minutes) -> str:
             raise Refused(f"no process {pid} is running: it has ended already, so look at what it left and go on")
     store.update(conn, "party_members", m["id"], wake_at=time.time() + 60 * (minutes or FOR_JOB), wake_pid=pid, wake_born=start,
                  wake_for=store.one_line(what, 80))
+    from . import monitor
+    monitor.reset(conn, m["chat_id"])
     return "Noted. End your turn now, with a line on where you are: you are woken then. Do not sleep or poll."
 
 

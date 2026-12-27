@@ -66,11 +66,86 @@ try:
     out('[claude-code:unrecognized_model] {"model": "fake", "session_id": "not-this-one"}')
     out({"notice": "a JSON object that is not part of the stream"})
     out({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd()})
-    out({"type": "assistant", "session_id": sid, "message": {"content": [
-        {"type": "thinking", "thinking": "Let me look around."},
-        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls -la"}}]}})
-    out({"type": "user", "session_id": sid, "message": {"content": [
-        {"type": "tool_result", "tool_use_id": "t1", "content": "README.md"}]}})
+    # `script:name` prints the events of <locks>/name.json; the turn after an interruption
+    # prints after.json instead, when there is one.
+    script = re.search(r"script:(\w+)", trigger)
+    script = script.group(1) if script else ""
+    if ("Party stopped you" in prompt or "Party stopped your turn" in prompt) and os.path.exists(
+            os.path.join(lock_dir, "after.json")):
+        script = "after"
+    special = script or any(x in trigger or x in prompt for x in
+                  ("repeat", "parallel", "changing-poll", "edit-between", "context-error", "retry-error", "api-recover", "long-output",
+                   "Party stopped"))
+    if not special:
+        out({"type": "assistant", "session_id": sid, "message": {"content": [
+            {"type": "thinking", "thinking": "Let me look around."},
+            {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls -la"}}]}})
+        out({"type": "user", "session_id": sid, "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": "README.md"}]}})
+    if script:
+        for item in json.load(open(os.path.join(lock_dir, script + ".json"))):
+            if "sleep" in item:
+                time.sleep(item["sleep"])
+            elif "gate" in item:
+                while not os.path.exists(os.path.join(lock_dir, item["gate"])):
+                    time.sleep(0.02)
+            else:
+                out(item)
+    elif "repeat" in trigger or "Party stopped you because" in prompt or "Party stopped your turn" in prompt:
+        for n in range(12):
+            out({"type": "assistant", "session_id": sid, "message": {"content": [
+                {"type": "tool_use", "id": f"repeat-{n}", "name": "Bash", "input": {"command": "printf same"}}]}})
+            out({"type": "user", "session_id": sid, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"repeat-{n}", "content": "same result"}]}})
+    if "parallel" in trigger:   # two calls in one message: two events with one message id
+        for n in range(int(re.search(r"parallel:(\d+)", trigger).group(1))):
+            for half in "ab":
+                out({"type": "assistant", "session_id": sid, "message": {"id": f"msg-{n}", "content": [
+                    {"type": "tool_use", "id": f"{half}-{n}", "name": "Read", "input": {"file_path": half}}]}})
+                out({"type": "user", "session_id": sid, "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": f"{half}-{n}", "content": half}]}})
+    if "changing-poll" in trigger:
+        for n in range(5):
+            out({"type": "assistant", "session_id": sid, "message": {"content": [
+                {"type": "tool_use", "id": f"poll-{n}", "name": "Bash", "input": {"command": "poll"}}]}})
+            out({"type": "user", "session_id": sid, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"poll-{n}", "content": f"poll result {n}"}]}})
+    if "edit-between" in trigger:
+        for n in range(3):
+            out({"type": "assistant", "session_id": sid, "message": {"content": [
+                {"type": "tool_use", "id": f"same-{n}", "name": "Bash", "input": {"command": "printf same"}}]}})
+            out({"type": "user", "session_id": sid, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"same-{n}", "content": "same result"}]}})
+            out({"type": "assistant", "session_id": sid, "message": {"content": [
+                {"type": "tool_use", "id": f"edit-{n}", "name": "Edit", "input": {"file_path": "a.txt", "old_string": "a", "new_string": "b"}}]}})
+            out({"type": "user", "session_id": sid, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"edit-{n}", "content": "edited"}]}})
+    def retrying(n):
+        out({"type": "system", "subtype": "api_retry", "attempt": n, "max_retries": 10, "retry_delay_ms": 1,
+             "error_status": 502, "error": "server_error", "session_id": sid})
+
+    if "api-recover" in trigger:   # every retry used, and the last one works
+        for n in range(1, 11):
+            retrying(n)
+    if "context-error" in trigger or "retry-error" in trigger:
+        # What claude 2.1.355 prints when its requests are refused to the end.
+        context = "context-error" in trigger
+        for n in range(1, 11):
+            retrying(n)
+        text = ("Prompt is too long \u00b7 this conversation is a single exchange" if context
+                else "API Error: 502 upstream down")
+        out({"type": "assistant", "session_id": sid, "message": {"model": "<synthetic>", "content": [
+            {"type": "text", "text": text}]}})
+        out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid,
+             "terminal_reason": "prompt_too_long" if context else "api_error"})
+        sys.exit(1)
+    if "long-output" in trigger:
+        out({"type": "assistant", "session_id": sid, "message": {"content": [
+            {"type": "tool_use", "id": "long-1", "name": "Bash", "input": {"command": "long job"}}]}})
+        for n in range(20):
+            out({"type": "assistant", "session_id": sid, "message": {"content": [
+                {"type": "text", "text": f"output {n}"}]}})
+            time.sleep(0.01)
     m = re.search(r"sleep:?\s*([\d.]+)", trigger)
     if m:
         time.sleep(float(m.group(1)))

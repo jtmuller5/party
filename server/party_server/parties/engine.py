@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Optional, Sequence
 from fastapi import HTTPException
 
 from .. import models as party_models
-from . import changes, crash, fire, learn, memory, pictures, pools, prompts, questions, roster, store, waits, workspace
+from . import changes, crash, fire, learn, memory, monitor, pictures, pools, prompts, questions, roster, store, waits, workspace
 from .store import COORDINATOR, USER
 
 if TYPE_CHECKING:
@@ -258,6 +258,8 @@ class Engine:
             task += ("\n\n(You worked in this party before. The project may have moved on: first merge its current branch into yours.)")
         store.update(tx.conn, "party_members", m["id"], title=store.one_line(title), task=task, thread_id=thread, status="queued",
                      rounds=0, check_state="", check_note="", report="", merged_at=None)
+        if m["chat_id"]:
+            monitor.reset(tx.conn, m["chat_id"])
         tx.fill.add(m["party_id"])
 
     def check_models(self, conn, given: dict) -> dict:
@@ -324,7 +326,7 @@ class Engine:
         store.update(tx.conn, "parties", p["id"], status="stopped", note=note, ended_at=time.time(), crash="")
         self._silence(tx, p["coordinator_chat"])
         for m in store.members(tx.conn, p["id"]):
-            if m["status"] in store.ACTIVE or m["status"] == "waiting":
+            if m["status"] in store.ACTIVE or m["status"] in ("waiting", "stuck"):
                 self._stop_member(tx, m)
 
     def _silence(self, tx, chat_id: str) -> None:
@@ -401,9 +403,34 @@ class Engine:
                          turn_limit=max(p["turn_limit"], p["turns"] + store.MORE_TURNS))
             tx.fill.add(party_id)
 
+    def _turn_starts(self, chat, msg) -> str:
+        """Start the watcher's clock. A message of the user's forgives what was counted and
+        brings a stuck agent back. Returns what a new session has to be told first."""
+        with self._tx() as tx:
+            p, m, checker = self._whose(tx.conn, chat["id"])
+            if not p:
+                return ""
+            if not msg["kind"]:
+                monitor.touch(tx.conn, chat["id"])
+                if m and not checker and m["status"] == "stuck":
+                    store.update(tx.conn, "party_members", m["id"], status="working")
+            monitor.begin(tx.conn, chat["id"], msg["turn"])
+            said = "" if checker else monitor.take_brief(tx.conn, chat["id"])
+            return self._afresh(tx, p, m, said) if said else ""
+
     def typed(self, chat, msg) -> str:
         """A message as its agent gets it: the user's own, in a coordinator's chat, marked as theirs."""
-        if chat["source"] != "party" or msg["kind"]:
+        if chat["source"] != "party":
+            return msg["text"]
+        brief = ""
+        try:
+            brief = self._turn_starts(chat, msg)
+        except Exception as e:  # noqa: BLE001 -- watching must not end a turn
+            print(f"party: watching {chat['id']} failed: {e!r}", file=sys.stderr, flush=True)
+        return brief + self._marked(chat, msg)
+
+    def _marked(self, chat, msg) -> str:
+        if msg["kind"]:
             return msg["text"]
         with self.app.conn() as conn:
             p, m, _ = self._whose(conn, chat["id"])
@@ -553,11 +580,45 @@ class Engine:
                 tx.fill.add(m["party_id"])
             return
         crash.clean_head(tx, m)
+        monitor.touch(tx.conn, m["chat_id"])
         news = self._news(tx, m["party_id"], m["name"], m["seen_post"], "party_members", m["id"], text)
         self._say(tx, m["chat_id"], text + news)
         store.update(tx.conn, "party_members", m["id"], status="working", checked_at=time.time())
-        if interrupt and self.app.runner.is_busy(m["chat_id"]):
+        if interrupt:
+            # Not asked first whether it is busy: this transaction holds the database, and the
+            # runner holds its lock while it writes to it. Stopping an idle chat does nothing.
             tx.stops.append(m["chat_id"])
+
+    def _afresh(self, tx, p, m, said: str) -> str:
+        """What a new session needs when the old one was too full: for an agent its task, thread
+        and branch; for the coordinator where to look. And the message that did not fit."""
+        if not m:
+            return ("[Your last session was too full to go on: this is a new one without its history. Read the forum "
+                    f"(forum_list) and list_agents first.]\n\nThe message that did not fit:\n{said}\n\nNow:\n")
+        thread = store.get_thread(tx.conn, m["party_id"], m["thread_id"])
+        where = f"forum thread {m['thread_id']}" + (f", \"{thread['title']}\" (forum_read shows it)" if thread else "")
+        state = ""
+        if m["workdir"]:
+            loose = workspace.dirty(m["workdir"])
+            state = (f"\n\nBranch {m['branch'] or '(none)'} in {m['workdir']}, at {workspace.head(m['workdir']) or 'no commit'}."
+                     f"\nUncommitted files:\n{loose[:3000] or '(none)'}\n"
+                     + workspace.changes(m["workdir"], m["base"])[:6000])
+        return ("[Your last session was too full to go on: this is a new one without its history. Work already done "
+                f"is in your folder.]\n\nYour task, in {where}:\n{m['task'][:6000]}{state}\n\nNow:\n")
+
+    def _too_full(self, tx, p, m, msg) -> str:
+        """Drop the session that no longer fits, and say what happens next."""
+        chat_id = m["chat_id"] if m else p["coordinator_chat"]
+        if not monitor.too_full(tx.conn, chat_id, msg["text"]):
+            why = (f"{monitor.CONTEXT_FULL} {monitor.FRESH_MAX} new sessions in a row filled up without progress, so "
+                   "no more are started: split the task into smaller ones" + (" for new agents." if m else "."))
+            self._notify(tx, p, "Context full again", why, ok=False)
+            return why
+        tx.conn.execute("UPDATE chats SET session_id = NULL WHERE id = ?", (chat_id,))
+        return (f"{monitor.CONTEXT_FULL} The next message to it starts a new session without its history, "
+                "told its task and branch again." if m else
+                f"{monitor.CONTEXT_FULL} Write or press Resume: the coordinator starts a new session without its "
+                "history, and the message that did not fit is sent to it again.")
 
     def _failed(self, tx, m, why: str) -> None:
         store.update(tx.conn, "party_members", m["id"], status="failed", report=why, **waits.NONE)
@@ -634,12 +695,85 @@ class Engine:
         m = conn.execute(f"{store.MEMBERS} WHERE m.chat_id = ? OR m.checker_chat = ?", (chat_id, chat_id)).fetchone()
         return (store.get_party(conn, m["party_id"]), m, m["checker_chat"] == chat_id) if m else (None, None, False)
 
+    def watch_action(self, chat_id: str, turn: int, action: dict) -> None:
+        """Act on what the watcher saw, if it still may: a turn Party started, of an agent at
+        work (or the coordinator), in a running party. Checked under the lock the stop is made in."""
+        with self._tx() as tx:
+            p, m, checker = self._whose(tx.conn, chat_id)
+            if not p or checker or p["status"] != "running" or p["crash"]:
+                return
+            if m and (m["status"] != "working" or waits.pending(m, True)):
+                return
+            if not monitor.own_turn(tx.conn, chat_id, turn):
+                return
+            summary = action["summary"]
+            name = m["name"] if m else "the coordinator"
+            what = (f"for {monitor.minutes(self.app.config.silence_after)} it made only the same few calls with the "
+                    "same answers" if action["window"]
+                    else f"the same call gave the same answer {self.app.config.repeat_at} times in a row")
+            if action["kind"] == "still":   # a slow loop only ever interrupts once
+                monitor.told_still(tx.conn, chat_id)
+                text = f"{name} is still going round after I interrupted it: {what}: {summary}. I have not stopped it."
+                if m:
+                    self._event(tx, p["id"], text)
+                else:
+                    self._notify(tx, p, "Coordinator going round", text, ok=False)
+                return
+            # Anything written to it meanwhile comes first, and is a new approach by itself.
+            waiting = tx.conn.execute("SELECT 1 FROM messages WHERE chat_id = ? AND role = 'user' AND pending = 1"
+                                      " AND turn > ?", (chat_id, turn)).fetchone()
+            # No database write before this: the runner holds its own lock while it writes.
+            if not self.app.runner.halt(chat_id, turn):
+                return   # it ended, or somebody else stopped it
+            if waiting:
+                monitor.touch(tx.conn, chat_id)
+                return
+            if action["kind"] == "interrupt":
+                way = (" If you are waiting for a job or a time, that is fine, but use Party's `wait_for` tool (`pid` "
+                       "or `minutes`) and end your turn." if m else " If you are waiting, end your turn: you are woken.")
+                text = f"Party stopped you because {what}: {summary}.{way} Otherwise try another way; do not repeat it."
+                if m:
+                    self._tell(tx, m, text, author="Party")
+                    self._event(tx, p["id"], f"I interrupted {name} because {what}: {summary}. "
+                                             "I asked it to try another way or to use wait_for.")
+                else:
+                    self._say(tx, chat_id, text)
+                monitor.struck(tx.conn, chat_id, action)
+                return
+            why = f"It went on with the same loop after I interrupted it: {summary}."
+            if not m:
+                self._stall(tx, p, f"The coordinator went on with the same loop after I interrupted it: {summary}. "
+                                   "Write or press Resume to choose the next step.")
+                return
+            store.update(tx.conn, "party_members", m["id"], status="stuck", report=why, **waits.NONE)
+            store.post(tx.conn, p["id"], m["name"], m["role"], "result", body=f"Stuck: {why}", thread=m["thread_id"])
+            self._event(tx, p["id"], f"{name} ({m['title']}) is stuck: {why} I stopped its turn. "
+                                     "message_agent gives it another way to try; stop_agent ends it.")
+            tx.fill.add(p["id"])
+
+    def observe_event(self, chat_id: str, event: dict, turn: int, kind: str) -> None:
+        """Watch a party stream without changing the runner's own error handling. Only turns
+        Party started: the user's own are theirs."""
+        if self._closing.is_set() or not kind:
+            return
+        action = None
+        with self._tx() as tx:
+            p, m, checker = self._whose(tx.conn, chat_id)
+            if not p or p["status"] not in ("running", "stalled") or p["crash"]:
+                return
+            if checker:
+                monitor.beat(tx.conn, chat_id, event)
+            else:
+                action = monitor.observe(tx.conn, chat_id, event, turn, repeat_at=self.app.config.repeat_at)
+        if action:
+            self.watch_action(chat_id, turn, action)
+
     def after_turn(self, chat_id: str, msg, reply: Optional[str], error: str) -> None:
         """Called by the chat runner when a turn of one of our chats is stored. `reply` is
         None when it failed (`error`) or was stopped (no error)."""
         if self._closing.is_set():
             return   # the server is going down and took the turn with it: `recover` goes on
-        again = bool(error) and self._went_away(chat_id)
+        again = bool(error) and not monitor.context_failure(error) and self._went_away(chat_id)
         with self._tx() as tx:
             p, m, checker = self._whose(tx.conn, chat_id)
             if not p or p["status"] not in ("running", "stalled"):
@@ -667,6 +801,8 @@ class Engine:
                 self._member_turn(tx, m, msg, reply, error)
             else:
                 self._keep_update(tx, p, msg, reply)
+                if monitor.context_failure(error) and not p["crash"]:
+                    error = self._too_full(tx, p, None, msg)
                 self._coordinator_turn(tx, p, reply, error)
 
     @staticmethod
@@ -682,9 +818,12 @@ class Engine:
             return   # (a crash stopped its turn)
         if reply is None:
             return self._stall(tx, p, f"The coordinator's turn failed: {error}" if error else "You stopped the coordinator's turn.")
+        monitor.finish(tx.conn, p["coordinator_chat"])
         if self._wake(tx, p["id"]):
             return
-        if any(m["status"] in store.ACTIVE or waits.pending(m) for m in store.members(tx.conn, p["id"])):
+        # A stuck agent does nothing by itself, so it does not count: the nudge below names it.
+        if any(m["status"] in store.ACTIVE or waits.pending(m)
+               for m in store.members(tx.conn, p["id"])):
             return   # somebody's result will wake it
         holding = [q for q in store.open_questions(tx.conn, p["id"], to_user=True) if q["blocking"]]
         if holding:
@@ -703,11 +842,16 @@ class Engine:
                  if q["author"] != COORDINATOR]
         self._say(tx, p["coordinator_chat"], "Nobody is working, and the party is not finished, so nothing will wake you. "
                   "Hand out the next task, ask the user in the forum, or call finish."
+                  + "".join(f"\n{m['name']} is stuck: message_agent or stop_agent." for m in store.members(tx.conn, p["id"])
+                            if m["status"] == "stuck")
                   + (f"\nUnanswered questions: {'; '.join(asked)}" if asked else ""))
 
     def _member_turn(self, tx, m, msg, reply: Optional[str], error: str) -> None:
-        if m["status"] == "stopped":
+        if m["status"] in ("stopped", "stuck"):
             return
+        monitor.finish(tx.conn, m["chat_id"], ok=not error and reply is not None)
+        if monitor.context_failure(error):
+            error = self._too_full(tx, store.get_party(tx.conn, m["party_id"]), m, msg)
         if error:
             return self._failed(tx, m, error)
         if reply is None:   # its Stop button, in its own chat
@@ -962,6 +1106,10 @@ class Engine:
                 questions.remind(self, time.time(), time.localtime().tm_hour)
             except Exception as e:  # noqa: BLE001 -- the next tick tries again
                 print(f"party: checking in failed: {e!r}", file=sys.stderr, flush=True)
+            try:   # on its own, so a fault in watching never holds up a wait or a wake
+                monitor.tick(self, time.time())
+            except Exception as e:  # noqa: BLE001
+                print(f"party: watching failed: {e!r}", file=sys.stderr, flush=True)
 
     def shutdown(self) -> None:
         self._closing.set()
