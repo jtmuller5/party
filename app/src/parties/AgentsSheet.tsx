@@ -10,6 +10,7 @@ import {openLoopChat} from '../loops/openChat';
 import {Button} from '../loops/loop/form';
 import {useNav} from '../nav';
 import {useTheme} from '../theme';
+import {FaceButton, OpenAgent} from './AgentPage';
 import {checkColor, CheckTag, leadRunsOn, lookOf, RoleFace, runsOn, useModelName} from './pieces';
 import {RosterRow} from './RosterRow';
 import {useAgentSearch} from './FindAgent';
@@ -17,7 +18,7 @@ import {useAgentSearch} from './FindAgent';
 const ENDED = new Set<PartyAgent['status']>(['idle', 'done', 'failed', 'stopped']);
 
 /** WHO IS IN THE PARTY: a tap on one shows its task, its checker's word, and its transcripts. */
-export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: boolean; onClose: () => void; party: Party; agents: PartyAgent[]; onChanged: () => void}) {
+export function AgentsSheet({open, onClose, party, agents, onChanged, onAgent}: {onAgent: OpenAgent; open: boolean; onClose: () => void; party: Party; agents: PartyAgent[]; onChanged: () => void}) {
   const t = useTheme();
   const nav = useNav();
   const nameOf = useModelName();
@@ -47,6 +48,10 @@ export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: bo
   const read = (chatId: string, title: string) => {
     onClose();
     openLoopChat(nav, chatId, title);
+  };
+  const page = (a: PartyAgent) => {
+    onClose();
+    onAgent(a);
   };
   const stop = async (a: PartyAgent) => {
     setStopping(a.id);
@@ -87,7 +92,12 @@ export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: bo
               accessibilityState={{expanded: on}}
               onPress={() => setShown(on ? null : a.id)}
               style={{flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 10}}>
-              <RoleFace role={a.role} look={lookOf(a)} model={runsOn(a)} />
+              {/* The coordinator's own have no page but the one under this sheet. */}
+              <View>
+                <FaceButton name={a.name} onPress={a.roster_id ? () => page(a) : undefined}>
+                  <RoleFace role={a.role} look={lookOf(a)} model={runsOn(a)} />
+                </FaceButton>
+              </View>
               <View style={{flex: 1, marginLeft: 12}}>
                 <View style={{flexDirection: 'row', alignItems: 'center'}}>
                   <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 16, fontWeight: '600'}}>

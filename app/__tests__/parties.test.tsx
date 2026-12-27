@@ -14,7 +14,8 @@ import {facesOf} from '../src/parties/AgentRow';
 import {formation} from '../src/parties/Formation';
 import {drawnLook, lookFrom, shade} from '../src/parties/look';
 import {mentioned} from '../src/parties/Mentions';
-import {RoleFace, runsOn} from '../src/parties/pieces';
+import PartyRoomScreen from '../src/parties/PartyRoomScreen';
+import {keepSame, RoleFace, runsOn} from '../src/parties/pieces';
 import {noteParts, stepWords, trailOf} from '../src/screens/ChatTrail';
 import {layout, press, settle, startApp, texts, type, unboundedRowTexts, R} from './helpers';
 
@@ -243,7 +244,8 @@ test('an agent\'s session reads: what it said, its waits, its tools and what oth
   const r = await startApp();
   await press(r, 'Parties');
   await press(r, /^Party Make/);
-  await press(r, "Engineer 1's session, working");
+  await press(r, "Engineer 1's page, working");
+  await press(r, 'Transcript');
   const all = texts(r);
   for (const x of ['Building it to ', 'Waited 10 minutes', 'Commented in the forum', 'Verifier 1 commented', 'ten starts are enough, five before and five after']) expect(all).toContain(x);
   for (const x of ['sleep 595', 'mcp__', 'thread 3', 'thought']) expect(all).not.toContain(x);
@@ -271,16 +273,25 @@ test('steps and party messages in words', () => {
   expect(cut([x('text', 'Hm'), x('tool')])).toEqual(['said', 1]);
 });
 
-test('the faces: whoever works is on the left, and a face opens its session', async () => {
+test('the faces: whoever works is on the left, and a face opens its page', async () => {
   const r = await startApp();
   await press(r, 'Parties');
   await press(r, /^Party Make/);
   await narrow(r, 'faces');
-  await press(r, "Engineer 1's session, working");
+  await press(r, "Engineer 1's page, working");   // the coordinator's: chosen among the party's agents
+  expect(texts(r)).toContain('1 of 4 working');
+  expect(texts(r)).toContain('Add to my agents');
+  await press(r, 'Transcript');
   expect(texts(r)).toContain('I am timing ten cold starts to be sure.');
   await press(r, 'Back');
-  await press(r, "Max's session, nothing to do yet");   // none yet: the agents' own page
-  expect(texts(r)).toContain('1 of 4 working');
+  await press(r, 'Back');
+  await press(r, "Max's page, nothing to do yet");   // one of yours
+  expect(texts(r)).toContain('NOTES TO ITSELF');
+  await narrow(r, 'its page from a party');
+  await press(r, 'Back');
+  await press(r, /^\d+ comments? on Load the icons/);
+  await press(r, "Engineer 1's page");   // in a thread too
+  expect(texts(r)).toContain('Add to my agents');
   await done(r);
   const agent = (id: string, status: string, created_at: number) => ({id, name: id, role: 'engineer', status, created_at, chat_id: null}) as any;
   const order = (busy: boolean, ...agents: any[]) => facesOf({models: {}, coordinator_busy: busy, coordinator_chat: 'c'} as any, agents).map(f => f.id);
@@ -336,7 +347,8 @@ test('the coordinator has a chat of its own, with what the party told it in shor
   const r = await startApp();
   await press(r, 'Parties');
   await press(r, /^Party Make/);
-  await press(r, /^Coordinator's session/);
+  await press(r, /^Coordinator's page, /);
+  await press(r, 'Open chat');
   expect(texts(r)).toContain('Engineer 1 finished "Load the icons after the first screen".');
   expect(texts(r)).toContain('Its checker: FLAGGED');   // the first lines of it, not only who
   await narrow(r, 'coordinator chat');
@@ -406,6 +418,28 @@ test('a project page lists its parties, and what opens one from a notification',
   expect(partyOfNote('party:p_1:pt_2')).toBe('pt_2');
   expect(partyOfNote('competition:p_1:x:1')).toBeNull();
   expect([canCheck('swarm:agents'), canCheck('codex:x'), canCheck('gemini:y')]).toEqual([true, false, false]);
+});
+
+test('"Fill in the rest" fills only what you left empty', async () => {
+  const add = jest.spyOn(rosterApi, 'add');
+  const draft = jest.spyOn(rosterApi, 'draft');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Your agents');
+  await press(r, 'New agent');
+  await type(r, 'Name', 'Zed');
+  await type(r, 'Add a tag', 'Kotlin,');
+  await press(r, 'Verifier');
+  await type(r, 'Describe the agent', 'Fast with small fixes');
+  await press(r, 'Fill in the rest');
+  expect(draft).toHaveBeenCalledWith('Fast with small fixes\n\nIts role is verifier.');
+  await type(r, 'Name', '');   // emptied, so it is filled the next time
+  await press(r, 'Fill in the rest');
+  await type(r, 'Prompt', 'My own words');
+  await press(r, 'Fill in the rest');
+  await press(r, 'Save');
+  expect(add.mock.calls.at(-1)![0]).toMatchObject({name: 'Rae', role: 'verifier', tags: ['Kotlin'], prompt: 'My own words'});
+  await done(r);
 });
 
 test('your agents: one described in words, changed, saved, and retired', async () => {
@@ -609,6 +643,49 @@ test('a long list of agents to pick from can be searched, and the ticked stay', 
   expect(texts(r)).toContain('Bot H');
   expect(texts(r)).toContain('Bot A');
   expect(texts(r)).not.toContain('Bot B');
+  await done(r);
+});
+
+test('what a refresh did not change stays the very same, so it is not drawn again', () => {
+  const was = {party: {n: 1}, threads: [{id: 1, last: {text: 'a'}}, {id: 2, last: null}], tags: ['x']};
+  const copy = () => JSON.parse(JSON.stringify(was));
+  expect(keepSame(was, copy())).toBe(was);
+  const now = copy();
+  now.threads.unshift({id: 3, last: null});   // the others move along
+  now.threads[1].last.text = 'b';
+  const got = keepSame(was, now);
+  expect(got).toEqual(now);
+  expect(got.party).toBe(was.party);
+  expect(got.threads[2]).toBe(was.threads[1]);
+  expect(got.threads[1]).not.toBe(was.threads[0]);
+  expect(keepSame(was, {...copy(), tags: []}).tags).toEqual([]);
+  expect(keepSame({a: 1, b: undefined}, {a: 1})).toEqual({a: 1});
+  expect(keepSame(null, was)).toBe(was);
+});
+
+test('a party of hundreds of posts draws those near the screen, and a refresh with no news draws nothing', async () => {
+  const thread = (id: number) => ({id, author: 'Coordinator', role: 'coordinator', kind: 'progress', title: `T${id}`, body: `Post ${id}.`, to: '', created_at: id, updated_at: id, comments: 0, open: false, images: []});
+  const d = {party: {id: 'x', project_id: 'p', project_name: 'P', title: 'Long', goal: '', status: 'running', note: '', summary: '', models: {}, max_agents: 4, coordinator_chat: 'c', coordinator_busy: false, turns: 1, created_at: 1, updated_at: 1, ended_at: null, agents: 0, agents_working: 0, flags: 0, threads: 200, questions: 0},
+    agents: [], updates: [], questions: [], threads: Array.from({length: 200}, (_, i) => thread(i + 1))};
+  const raw = JSON.stringify(d);
+  const get = jest.spyOn(partiesApi, 'get').mockImplementation(async () => JSON.parse(raw));
+  let drawn = 0;
+  let r!: R;
+  await ReactTestRenderer.act(async () => {
+    r = ReactTestRenderer.create(
+      <React.Profiler id="party" onRender={() => drawn++}>
+        <PartyRoomScreen id="x" />
+      </React.Profiler>,
+    );
+  });
+  expect(texts(r)).toContain('Post 200.');
+  expect(texts(r)).not.toContain('Post 1.');
+  await ReactTestRenderer.act(async () => void (await jest.advanceTimersByTimeAsync(6000)));
+  const before = drawn;
+  const reads = get.mock.calls.length;
+  await ReactTestRenderer.act(async () => void (await jest.advanceTimersByTimeAsync(15000)));
+  expect(get.mock.calls.length).toBeGreaterThan(reads + 1);
+  expect(drawn).toBe(before);
   await done(r);
 });
 

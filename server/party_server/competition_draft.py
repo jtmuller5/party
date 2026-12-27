@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 from typing import Optional
@@ -28,6 +29,8 @@ router = APIRouter()
 # Tried in order: a plan model first (it writes the best brief), then the local smart role.
 MODELS = ("claude:sonnet", "role:smart")
 TIMEOUT = 240
+# How long a request waits for a gateway that refuses connections: it is restarting (38 s on 2026-12-27).
+RESTART_WAIT = 60
 # The create route keeps 500 characters of `judge_by` and 160 of `build` as the card's goal.
 JUDGE_MAX = 500
 BUILD_MAX = 6000
@@ -146,8 +149,19 @@ def ask(gateway: str, model: str, messages: list[dict], app: str = "party-compet
         headers={"Content-Type": "application/json", "X-App": app},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-        data = json.loads(r.read())
+    until = time.monotonic() + RESTART_WAIT
+    while True:
+        try:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+                data = json.loads(r.read())
+            break
+        except urllib.error.URLError as e:
+            if not isinstance(e.reason, ConnectionRefusedError):
+                raise
+            if time.monotonic() >= until:
+                # Not for the next model to try: every model is behind the same gateway.
+                raise HTTPException(503, "The LLM gateway is not running, so no model can write this. Try again in a minute.") from e
+            time.sleep(1)
     return data["choices"][0]["message"]["content"] or ""
 
 

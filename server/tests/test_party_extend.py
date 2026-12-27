@@ -10,6 +10,7 @@ def test_more_to_do_joins_the_goal(room):
     assert room.c.post("/parties/pt_no/extend", json={"text": "x"}).status_code == 404
     # While it runs, the coordinator hears of it after its turn.
     goal = room.c.post(url, json={"text": "And what does it cost?"}).json()["goal"]
+    assert room.db("SELECT turn_limit n FROM parties")[0]["n"] == 1300   # more to do, more turns
     assert goal == "Make the thing work\n\nAdded later:\nAnd what does it cost?"
     room.say("coordinator")
     assert "added this to the goal" in room.heard("Coordinator", "And what does it cost?")

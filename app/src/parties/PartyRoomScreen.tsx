@@ -1,8 +1,8 @@
-import React, {useCallback, useState} from 'react';
-import {Alert, Pressable, RefreshControl, ScrollView, Text, View} from 'react-native';
+import React, {memo, useCallback, useMemo, useRef, useState} from 'react';
+import {Alert, FlatList, RefreshControl, Text, View} from 'react-native';
 import {MessageCircle, Settings2, Users} from 'lucide-react-native';
 
-import {newsOf, partiesApi, Party, PartyQuestion, PartyThread, roomLine} from '../api/parties';
+import {newsOf, partiesApi, Party, PartyAgent, PartyQuestion, PartyThread, PartyUpdate, roomLine} from '../api/parties';
 import {errorText} from '../api/client';
 import {Sheet} from '../components/Sheet';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
@@ -12,15 +12,26 @@ import {useNav} from '../nav';
 import ProjectScreen from '../screens/ProjectScreen';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
+import {ago} from '../units/stats';
+import {OpenAgent, useOpenAgent} from './AgentPage';
 import {AgentRow} from './AgentRow';
 import CrewScreen from './CrewScreen';
 import {FireSheet} from './FireSheet';
 import {PartySettingsSheet} from './PartySettingsSheet';
-import {Fab, leadRunsOn, usePolled} from './pieces';
+import {Fab, leadRunsOn, useMinutes, usePolled} from './pieces';
 import {Post, UpdatePost} from './Post';
 import {QuestionCard} from './Questions';
 import {ModelHistorySheet, SpecialPost} from './Special';
 import ThreadScreen from './ThreadScreen';
+
+type Open = (th: PartyThread, session?: string) => void;
+/** A post is drawn again only when it, its agent or its time (`when`) changed: a long party has hundreds. */
+const ThreadItem = memo(function ThreadItem({partyId, thread, agent, by, session, open, onAgent}: {onAgent: OpenAgent; partyId: string; thread: PartyThread; agent?: PartyAgent; by?: PartyAgent; session?: string; when: string; open: Open}) {
+  return <Post partyId={partyId} thread={thread} agent={agent} by={by} onOpen={() => open(thread, session)} onComments={() => open(thread)} onAgent={onAgent} />;
+});
+const UpdateItem = memo(function UpdateItem({update, model, onAgent}: {onAgent: OpenAgent; update: PartyUpdate; model: string; when: string}) {
+  return <UpdatePost update={update} model={model} onAgent={onAgent} />;
+});
 
 /**
  * A PARTY'S PAGE, as a feed: the faces of who is in it, those at work first and glowing;
@@ -50,11 +61,19 @@ export default function PartyRoomScreen({
   const {data, error, load} = usePolled(get, 5000);
   const [sheet, setSheet] = useState<'settings' | 'add' | 'crash' | 'fire' | 'models' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const changed = () => {
+  const minutes = useMinutes();
+  const news = useMemo(() => data && newsOf(data), [data]);
+  // One function for as long as the page is there, or every post would be drawn again for it.
+  const opens = useRef<Open>(() => {});
+  const open = useCallback<Open>((th, session) => opens.current(th, session), []);
+  const told = useRef(onChanged);
+  told.current = onChanged;
+  const changed = useCallback(() => {
     load();
-    onChanged?.();
-  };
-  if (!data) {
+    told.current?.();
+  }, [load]);
+  const openAgent = useOpenAgent(id, changed);
+  if (!data || !news) {
     return (
       <View style={{flex: 1, backgroundColor: t.bg}}>
         <Header title={title || 'Party'} />
@@ -70,7 +89,9 @@ export default function PartyRoomScreen({
     const th = threads.find(x => x.id === q.id);
     if (th) openThread(th);
   };
-  const {special, pinned, posts} = newsOf(data);
+  const {special, pinned, posts} = news;
+  opens.current = (th, session) => (session ? openLoopChat(nav, session, th.title) : openThread(th));
+  const lead = leadRunsOn(party);
   const openModels = () => setSheet('models');
   const happened = special.map(u => <SpecialPost key={`u${u.id}`} update={u} party={party} onModels={openModels} />);
   const needsYou = !!error || party.status === 'stalled' || questions.length > 0;
@@ -89,7 +110,14 @@ export default function PartyRoomScreen({
           </>
         }
       />
-      <ScrollView
+      {/* Only what is near the screen is drawn. */}
+      <FlatList
+        data={posts}
+        extraData={minutes}
+        keyExtractor={x => ('thread' in x ? `t${x.thread.id}` : `u${x.id}`)}
+        initialNumToRender={8}
+        maxToRenderPerBatch={6}
+        windowSize={7}
         contentContainerStyle={{paddingBottom: 96 + insets.bottom}}
         refreshControl={
           <RefreshControl
@@ -100,34 +128,41 @@ export default function PartyRoomScreen({
               setRefreshing(false);
             }}
           />
-        }>
-        <AgentRow party={party} agents={agents} onOpen={f => (f.chat ? openLoopChat(nav, f.chat, f.name) : openCrew())} />
-        {/* Everything waits for the critics, a question too. */}
-        {party.crashing && happened}
-        {needsYou && <View style={{paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line}}>
-          {!!error && <Text style={{color: t.error, paddingBottom: 8}}>{error}</Text>}
-          {party.status === 'stalled' && (
-            <Text style={{color: t.warn, backgroundColor: t.warnSoft, borderRadius: 12, padding: 12, marginBottom: 12, fontSize: 14}}>
-              {`${party.note || 'It stopped making progress.'} Write to the coordinator to get it going again.`}
-            </Text>
-          )}
-          {questions.map(q => (
-            <QuestionCard key={q.id} question={q} onOpen={() => openQuestion(q)} onAnswered={changed} />
-          ))}
-        </View>}
-        {!party.crashing && happened}
-        {pinned ? (
-          <UpdatePost key={`u${pinned.id}`} update={pinned} pinned busy={party.coordinator_busy} model={leadRunsOn(party)} />
-        ) : (
-          <Text style={{color: t.muted, fontSize: 15, lineHeight: 22, padding: 16}}>The coordinator is making a plan. Its first update shows up here.</Text>
-        )}
-        {posts.map(x => {
-          if (!('thread' in x) && x.kind) return <SpecialPost key={`u${x.id}`} update={x} party={party} onModels={openModels} />;
-          if (!('thread' in x)) return <UpdatePost key={`u${x.id}`} update={x} model={leadRunsOn(party)} />;
-          const {thread, agent, by, session} = x;
-          return <Post key={thread.id} partyId={id} thread={thread} agent={agent} by={by} onOpen={() => (session ? openLoopChat(nav, session, thread.title) : openThread(thread))} onComments={() => openThread(thread)} />;
-        })}
-      </ScrollView>
+        }
+        ListHeaderComponent={
+          <>
+            <AgentRow party={party} agents={agents} onOpen={f => openAgent(agents.find(a => a.id === f.id) ?? null)} />
+            {/* Everything waits for the critics, a question too. */}
+            {party.crashing && happened}
+            {needsYou && <View style={{paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line}}>
+              {!!error && <Text style={{color: t.error, paddingBottom: 8}}>{error}</Text>}
+              {party.status === 'stalled' && (
+                <Text style={{color: t.warn, backgroundColor: t.warnSoft, borderRadius: 12, padding: 12, marginBottom: 12, fontSize: 14}}>
+                  {`${party.note || 'It stopped making progress.'} Write to the coordinator to get it going again.`}
+                </Text>
+              )}
+              {questions.map(q => (
+                <QuestionCard key={q.id} question={q} onOpen={() => openQuestion(q)} onAnswered={changed} />
+              ))}
+            </View>}
+            {!party.crashing && happened}
+            {pinned ? (
+              <UpdatePost key={`u${pinned.id}`} update={pinned} pinned busy={party.coordinator_busy} model={leadRunsOn(party)} onAgent={openAgent} />
+            ) : (
+              <Text style={{color: t.muted, fontSize: 15, lineHeight: 22, padding: 16}}>The coordinator is making a plan. Its first update shows up here.</Text>
+            )}
+          </>
+        }
+        renderItem={({item: x}) =>
+          'thread' in x ? (
+            <ThreadItem partyId={id} thread={x.thread} agent={x.agent} by={x.by} session={x.session} when={ago(x.thread.updated_at)} open={open} onAgent={openAgent} />
+          ) : x.kind ? (
+            <SpecialPost update={x} party={party} onModels={openModels} />
+          ) : (
+            <UpdateItem update={x} model={lead} when={ago(x.created_at)} onAgent={openAgent} />
+          )
+        }
+      />
       <Fab icon={MessageCircle} label="Message coordinator" onPress={() => openLoopChat(nav, party.coordinator_chat, 'Coordinator')} bottom={16 + insets.bottom} />
       <AddSheet open={sheet === 'add'} onClose={() => setSheet(null)} party={party} onAdded={changed} />
       <CrashSheet open={sheet === 'crash'} onClose={() => setSheet(null)} party={party} onCrashed={changed} />

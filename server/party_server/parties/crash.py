@@ -67,7 +67,7 @@ def begin(eng: "Engine", tx, p, words: str) -> None:
     earlier = json.loads(p["crash"])["stopped"] if p["crash"] else []
     names = list(dict.fromkeys(earlier + [m["name"] for m in stopped]))
     store.update(tx.conn, "parties", p["id"], status="running", note="", ended_at=None, nudges=0, review="",
-                 turn_limit=max(p["turn_limit"], p["turns"] + 100), crash=json.dumps({"stopped": names, "at": time.time()}))
+                 turn_limit=max(p["turn_limit"], p["turns"] + store.MORE_TURNS), crash=json.dumps({"stopped": names, "at": time.time()}))
     tx.conn.execute("UPDATE party_members SET fresh = 1 WHERE party_id = ? AND critic = 0 AND chat_id != ''", (p["id"],))
     # Not Engine._event: with no critics made yet, that would find them all finished.
     _note(tx, p["id"], "The user crashed the party: everybody was stopped, you too, and critics went over the work."

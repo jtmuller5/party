@@ -15,6 +15,11 @@ from typing import Optional
 from .. import xp
 from . import pools
 
+# The brake on a party that runs wild: it stops after so many turns of all its agents.
+TURNS = 1000
+MORE_TURNS = 300   # what Resume gives one that reached its limit, and each addition to the goal
+TURNS_LEFT = 50    # the user hears of the limit this many turns before it
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS parties (
     id               TEXT PRIMARY KEY,
@@ -31,7 +36,7 @@ CREATE TABLE IF NOT EXISTS parties (
     agent_key        TEXT NOT NULL,                    -- the coordinator's, for its tools
     seen_post        INTEGER NOT NULL DEFAULT 0,       -- the last post the coordinator was told of
     turns            INTEGER NOT NULL DEFAULT 0,
-    turn_limit       INTEGER NOT NULL DEFAULT 300,
+    turn_limit       INTEGER NOT NULL DEFAULT 1000,    -- TURNS and what it was given since
     nudges           INTEGER NOT NULL DEFAULT 0,
     notify           TEXT NOT NULL DEFAULT 'steps',    -- tells the phone of finished steps | only of the end (questions: `ask`)
     ask              TEXT NOT NULL DEFAULT 'remind',   -- tells the phone of questions: remind | once | off (questions.py)
@@ -179,7 +184,17 @@ CREATE TABLE IF NOT EXISTS party_watch (
 FROM_PARTY = "party"
 
 
+AT_LIMIT = "Stopped after"   # how the note of a party begins that its turn limit stopped
+
+
+def at_limit(p) -> bool:
+    """Did the turn limit stop it, and not the user?"""
+    return p["status"] == "stopped" and p["note"].startswith(AT_LIMIT)
+
+
 def migrate(conn) -> None:
+    # 2026-12-27: the limit was 300 turns until now.
+    conn.execute("UPDATE parties SET turn_limit = ? WHERE turn_limit < ?", (TURNS, TURNS))
     # 2026-12-26: until now these were kept as if the coordinator had said them.
     for kind, start in (("crash", "You crashed the party, and critics"), ("fire", "You fired the coordinator, and a new one")):
         conn.execute("UPDATE party_updates SET kind = ? WHERE kind = '' AND headline LIKE ?", (kind, start + "%"))

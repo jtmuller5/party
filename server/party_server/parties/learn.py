@@ -278,7 +278,7 @@ def _ask(gateway: str, models: tuple[str, ...], system: str, text: str) -> dict:
             if not isinstance(out, dict):
                 raise ValueError("no JSON object in the answer")
             return out
-        except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+        except (HTTPException, OSError, ValueError, KeyError, IndexError, TypeError) as e:
             errors.append(f"{model}: {e}")
     raise RuntimeError("; ".join(errors))
 

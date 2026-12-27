@@ -304,10 +304,10 @@ class Engine:
             self.check_models(tx.conn, chosen)
             max_agents = max_agents or self.last_max(tx.conn)
             self._keep_max(tx.conn, max_agents)
-            tx.conn.execute("INSERT INTO parties (id, project_id, title, goal, models, max_agents, pools, ask, agent_key, created_at, updated_at)"
-                            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            tx.conn.execute("INSERT INTO parties (id, project_id, title, goal, models, max_agents, pools, ask, agent_key, turn_limit, created_at, updated_at)"
+                            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                             (party_id, project_id, store.one_line(title or goal, 80), goal, json.dumps(chosen), max_agents, json.dumps(allowed), questions.last_ask(tx.conn),
-                             secrets.token_urlsafe(24), now, now))
+                             secrets.token_urlsafe(24), store.TURNS, now, now))
             self._keep_models(tx.conn, chosen, allowed)
             chat = self._new_chat(tx, project_id, f"{COORDINATOR} · {store.one_line(title or goal, 60)}", chosen["coordinator"], None)
             store.update(tx.conn, "parties", party_id, coordinator_chat=chat)
@@ -359,7 +359,8 @@ class Engine:
             goal = f"{p['goal']}\n\nAdded later:\n{words}"
             if len(goal) > goal_max:
                 raise HTTPException(400, f"With this the goal would be over {goal_max} characters. Throw a new party for it.")
-            store.update(tx.conn, "parties", party_id, goal=goal)
+            # More to do needs more turns, also while it runs.
+            store.update(tx.conn, "parties", party_id, goal=goal, turn_limit=max(p["turn_limit"], p["turns"]) + store.MORE_TURNS)
             text = ("The user added this to the goal; the goal you are given has it now:\n\n" + words +
                     "\n\nPlan it in beside what is under way, post the new plan, and hand out the work. Everything asked before still counts.")
             if p["status"] == "running":
@@ -399,7 +400,7 @@ class Engine:
         p = store.get_party(tx.conn, party_id)
         if p["status"] in ("done", "stalled"):
             store.update(tx.conn, "parties", party_id, status="running", note="", ended_at=None, nudges=0,
-                         turn_limit=max(p["turn_limit"], p["turns"] + 100))
+                         turn_limit=max(p["turn_limit"], p["turns"] + store.MORE_TURNS))
             tx.fill.add(party_id)
 
     def _turn_starts(self, chat, msg) -> str:
@@ -442,11 +443,12 @@ class Engine:
 
     def _resume(self, tx, party_id: str, words: str = "", quiet: bool = False) -> None:
         p = store.get_party(tx.conn, party_id)
-        limit = p["turn_limit"] if p["turns"] < p["turn_limit"] else p["turns"] + 100
+        limit = max(p["turn_limit"], p["turns"] + store.MORE_TURNS)
         store.update(tx.conn, "parties", party_id, status="running", note="", ended_at=None, nudges=0, turn_limit=limit)
         stopped = [m["name"] for m in store.members(tx.conn, party_id) if m["status"] == "stopped"]
         text = {"done": "The user reopened the party after you finished it.",
-                "stalled": "The user asks you to carry on."}.get(p["status"], "The party was stopped and the user started it again.")
+                "stalled": "The user asks you to carry on."}.get(p["status"], "The party had reached its turn limit, and the user started it again." if store.at_limit(p)
+                                               else "The party was stopped and the user started it again.")
         if stopped and p["status"] == "stopped":
             text += f" Stopped agents: {', '.join(stopped)}. message_agent starts one again where it was."
         self._event(tx, party_id, text + (f"\nThey say: {words}" if words else ""), quiet)
@@ -787,9 +789,12 @@ class Engine:
             if not waited:
                 store.update(tx.conn, "parties", p["id"], turns=p["turns"] + 1)
             if not waited and p["turns"] + 1 >= p["turn_limit"]:
-                note = f"Stopped after {p['turns'] + 1} turns, the limit. Resume gives it 100 more."
+                note = f"{store.AT_LIMIT} {p['turns'] + 1} turns, the limit. Resume gives it {store.MORE_TURNS} more."
                 self._stop(tx, p, note)
                 return self._notify(tx, p, "Party stopped", note, ok=False)
+            if not waited and p["turn_limit"] - p["turns"] - 1 == store.TURNS_LEFT:
+                self._notify(tx, p, "Party near its limit", f"{store.TURNS_LEFT} turns are left before it stops. Adding to its goal gives it "
+                             f"{store.MORE_TURNS} more now, and Resume does once it has stopped.")
             if self._queued(tx.conn, chat_id):
                 return   # there is more for it to read: it is not finished
             if m:

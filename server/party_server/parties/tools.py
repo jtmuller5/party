@@ -324,7 +324,8 @@ def run(eng: Engine, key: str, name: str, args: dict) -> str:
         with eng.app.conn() as conn:
             asked = eng.spoken_to(conn, p["coordinator_chat"])
     if p["status"] == "stopped":
-        raise Refused("the user stopped this party. Only they start it again, with Resume in its settings: end your turn")
+        why = "this party reached its turn limit" if store.at_limit(p) else "the user stopped this party"
+        raise Refused(f"{why}. Only the user starts it again, with Resume in its settings: end your turn")
     if p["status"] == "done" and not asked:
         raise Refused("this party is over: end your turn")
     if not me and name == "merge_agent":

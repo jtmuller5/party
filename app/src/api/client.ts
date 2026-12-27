@@ -98,14 +98,18 @@ export function errorText(e: unknown): string {
 }
 
 const TIMEOUT_MS = 15000;
+/** A model writes the answer to these, and the server may first wait for its gateway to restart. */
+const WRITTEN = /\/draft$/;
+const WRITTEN_TIMEOUT_MS = 180000;
 
 /** One JSON request to the server, with the token: what every call here (and api/loops.ts) goes through. */
 export async function call<T>(method: string, path: string, body?: unknown, over?: Connection): Promise<T> {
   const c = over ?? conn;
   if (!c) throw new ApiError('No server set up', 0);
-  if (c.demo) return mockFetch(method, path, body) as Promise<T>;
+  // A copy, as from a server: a page compares what it gets with what it had.
+  if (c.demo) return mockFetch(method, path, body).then(x => (x === undefined ? x : JSON.parse(JSON.stringify(x)))) as Promise<T>;
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = ctrl ? setTimeout(() => ctrl.abort(), TIMEOUT_MS) : null;
+  const timer = ctrl ? setTimeout(() => ctrl.abort(), WRITTEN.test(path) ? WRITTEN_TIMEOUT_MS : TIMEOUT_MS) : null;
   try {
     const r = await fetch(`${c.url}${path}`, {
       method,

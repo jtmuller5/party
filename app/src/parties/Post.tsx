@@ -6,6 +6,7 @@ import {agentStatus, atWork, overview, PartyAgent, PartyThread, PartyUpdate, upd
 import {Md} from '../components/ui';
 import {useTheme} from '../theme';
 import {ago} from '../units/stats';
+import {FaceButton, OpenAgent} from './AgentPage';
 import {Pictures} from './Pictures';
 import {CheckTag, lookOf, RoleFace, runsOn} from './pieces';
 
@@ -13,10 +14,11 @@ import {CheckTag, lookOf, RoleFace, runsOn} from './pieces';
  * ONE THREAD AS A TWEET (2026-12-25): whoever is on it says how it goes, in a few whole
  * sentences that stand without a title. The post opens the agent's whole session, the bubble under it what was said in the thread.
  */
-export function Post({partyId, thread: th, agent: a, by, onOpen, onComments}: {partyId: string; thread: PartyThread; agent?: PartyAgent; /** Who says it, once the agent has moved on too. */ by?: PartyAgent; onOpen: () => void; onComments: () => void}) {
+export function Post({partyId, thread: th, agent: a, by, onOpen, onComments, onAgent}: {onAgent: OpenAgent; partyId: string; thread: PartyThread; agent?: PartyAgent; /** Who says it, once the agent has moved on too. */ by?: PartyAgent; onOpen: () => void; onComments: () => void}) {
   const t = useTheme();
   const status = a?.status ?? th.agent_status;
   const who = a ?? by;
+  const role = who?.role ?? th.by_role ?? th.role;
   const working = !!a && atWork(a);
   const failed = status === 'failed' || status === 'stuck';
   const count = `${th.comments} ${th.comments === 1 ? 'comment' : 'comments'}`;
@@ -26,7 +28,9 @@ export function Post({partyId, thread: th, agent: a, by, onOpen, onComments}: {p
       accessibilityLabel={`Post ${th.title}${status ? `, ${agentStatus(status).toLowerCase()}` : ''}`}
       onPress={onOpen}
       style={({pressed}) => ({flexDirection: 'row', paddingHorizontal: 16, paddingTop: 14, paddingBottom: 6, borderBottomWidth: 1, borderBottomColor: t.line, backgroundColor: pressed ? t.surfaceHigh : 'transparent'})}>
-      <RoleFace role={who?.role ?? th.by_role ?? th.role} look={lookOf(who)} size={42} model={runsOn(who)} />
+      <FaceButton name={who?.name ?? 'Coordinator'} onPress={who || role === 'coordinator' ? () => onAgent(who ?? null) : undefined}>
+        <RoleFace role={role} look={lookOf(who)} size={42} model={runsOn(who)} />
+      </FaceButton>
       <View style={{flex: 1, marginLeft: 12}}>
         <View style={{flexDirection: 'row', alignItems: 'center'}}>
           <Text numberOfLines={1} style={{flexShrink: 1, color: t.text, fontSize: 15, fontWeight: '700'}}>
@@ -57,7 +61,7 @@ export function Post({partyId, thread: th, agent: a, by, onOpen, onComments}: {p
  * THE COORDINATOR'S UPDATE as a post like the others: its headline and first sentences, and a
  * tap opens the rest in place. The newest is pinned above the feed.
  */
-export function UpdatePost({update: u, pinned, busy, model}: {update: PartyUpdate; /** What the coordinator runs on. */ model?: string; pinned?: boolean; /** The coordinator is at the next step. */ busy?: boolean}) {
+export function UpdatePost({update: u, pinned, busy, model, onAgent}: {onAgent: OpenAgent; update: PartyUpdate; /** What the coordinator runs on. */ model?: string; pinned?: boolean; /** The coordinator is at the next step. */ busy?: boolean}) {
   const t = useTheme();
   const [open, setOpen] = useState(false);
   const {text, more} = updatePreview(u);
@@ -66,10 +70,11 @@ export function UpdatePost({update: u, pinned, busy, model}: {update: PartyUpdat
       accessibilityRole="button"
       accessibilityLabel={`${pinned ? 'Pinned update' : 'Update'} ${u.headline}`}
       accessibilityState={more ? {expanded: open} : undefined}
-      disabled={!more}
-      onPress={() => setOpen(o => !o)}
+      onPress={more ? () => setOpen(o => !o) : undefined}
       style={({pressed}) => ({flexDirection: 'row', paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line, backgroundColor: pressed ? t.surfaceHigh : pinned ? t.surface : 'transparent'})}>
-      <RoleFace role="coordinator" size={42} model={model} />
+      <FaceButton name="Coordinator" onPress={() => onAgent(null)}>
+        <RoleFace role="coordinator" size={42} model={model} />
+      </FaceButton>
       <View style={{flex: 1, marginLeft: 12}}>
         <View style={{flexDirection: 'row', alignItems: 'center'}}>
           <Text numberOfLines={1} style={{flexShrink: 1, color: t.text, fontSize: 15, fontWeight: '700'}}>

@@ -1,12 +1,14 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useRef, useState} from 'react';
 import {Alert, ScrollView, Text, View} from 'react-native';
+import {ScrollText} from 'lucide-react-native';
 
 import {errorText} from '../api/client';
-import {AgentFields, roleLabel, ROLES, RosterAgent, rosterApi, withTags} from '../api/roster';
-import {Header, HeaderAction} from '../components/ui';
+import {AgentDraft, AgentFields, roleLabel, ROLES, RosterAgent, rosterApi, withTags} from '../api/roster';
+import {Header, HeaderAction, IconAction} from '../components/ui';
 import {Button, Chips, Field, Heading, Note, Select, SelectMany} from '../loops/loop/form';
 import {modelOptions, useModels} from '../loops/loop/store';
 import {useTooSmall} from './pieces';
+import {openLoopChat} from '../loops/openChat';
 import {useNav} from '../nav';
 import {usePartyData} from '../store';
 import {useSafeAreaInsets} from '../safeArea';
@@ -23,10 +25,10 @@ type Fields = AgentFields & {look: Look; tags: string[]; pins: string[]};
 
 /**
  * ONE OF YOUR AGENTS, or a new one. A new one can be described in a sentence: the server
- * writes the name, the role and the prompt, which stay yours to change before you save. With
+ * writes the name, the role, the prompt and the tags, but none that you filled in yourself. With
  * [from] it is one a party's coordinator made, to keep: written from what it did there.
  */
-export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: RosterAgent; from?: {partyId: string; member: PartyAgent}; onSaved: (a: RosterAgent) => void; onRetired?: () => void}) {
+export default function AgentScreen({agent, from, session, onSaved, onRetired}: {agent?: RosterAgent; /** Its chat in the party this was opened from. */ session?: string; from?: {partyId: string; member: PartyAgent}; onSaved: (a: RosterAgent) => void; onRetired?: () => void}) {
   const t = useTheme();
   const nav = useNav();
   const insets = useSafeAreaInsets();
@@ -43,11 +45,31 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
   const learned = useLearned(agent?.id);
   const set = (c: Partial<Fields>) => setF(v => ({...v, ...c}));
 
+  // What the user filled in, which "Fill in the rest" leaves alone. Emptied again, it may be filled.
+  // By reference, so what is typed while it is being written counts too.
+  const mine = useRef(new Set<keyof AgentDraft>()).current;
+  const setMine = (c: Partial<AgentDraft>) => {
+    for (const k of Object.keys(c) as (keyof AgentDraft)[]) {
+      if (c[k]?.length) mine.add(k);
+      else mine.delete(k);
+    }
+    set(c);
+  };
+  const tagTyped = useRef('');
+  tagTyped.current = typed;
+
   const write = async () => {
     setWriting(true);
     try {
-      const got = await (from ? rosterApi.draftFrom(from.partyId, from.member.id) : rosterApi.draft(about.trim()));
-      set({...got, tags: got.tags ?? []});
+      const role = mine.has('role') ? `\n\nIts role is ${f.role}.` : '';
+      const got = await (from ? rosterApi.draftFrom(from.partyId, from.member.id) : rosterApi.draft(about.trim() + role));
+      setF(v => ({
+        ...v,
+        name: mine.has('name') ? v.name : got.name,
+        role: mine.has('role') ? v.role : got.role,
+        prompt: mine.has('prompt') ? v.prompt : got.prompt,
+        tags: mine.has('tags') || tagTyped.current.trim() ? v.tags : got.tags ?? [],
+      }));
     } catch (e) {
       Alert.alert('Could not write it', errorText(e));
     }
@@ -87,7 +109,12 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
 
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
-      <Header title={agent ? agent.name : from ? `Add ${from.member.name}` : 'New agent'} subtitle={writing && from ? 'Writing it from what it did…' : undefined} actions={<HeaderAction label={saving ? 'Saving…' : 'Save'} disabled={saving || writing || !f.name.trim()} onPress={save} />} />
+      <Header title={agent ? agent.name : from ? `Add ${from.member.name}` : 'New agent'} subtitle={writing && from ? 'Writing it from what it did…' : undefined} actions={
+          <>
+            {agent && !!session && <IconAction icon={ScrollText} label="Its session in this party" onPress={() => openLoopChat(nav, session, agent.name)} />}
+            <HeaderAction label={saving ? 'Saving…' : 'Save'} disabled={saving || writing || !f.name.trim()} onPress={save} />
+          </>
+        } />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{padding: 16, paddingBottom: insets.bottom + 48}}>
         {!!from && <Text style={{color: t.muted, fontSize: 14, lineHeight: 20, marginBottom: 18}}>It joins your agents with the experience it has so far, and goes on with its work in this party under its new name.</Text>}
         {!agent && !from && (
@@ -117,13 +144,13 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
             <Button kind="outline" label="Change its look" onPress={() => setDressing(true)} />
           </View>
         </View>
-        <Field label="Name" value={f.name} onChangeText={name => set({name})} maxLength={24} autoCapitalize="words" placeholder="Max" />
+        <Field label="Name" value={f.name} onChangeText={name => setMine({name})} maxLength={24} autoCapitalize="words" placeholder="Max" />
         <Note text={`Tag it in a party as @${f.name.trim() || 'Max'}.`} />
         <Heading text="Role" />
-        <Chips options={ROLES} value={f.role} onChange={role => set({role})} />
+        <Chips options={ROLES} value={f.role} onChange={role => setMine({role})} />
         <Note text={ROLES.find(r => r.value === f.role)!.detail} />
         <Heading text="Tags" />
-        <TagsField tags={f.tags} onChange={tags => set({tags})} typed={typed} onType={setTyped} />
+        <TagsField tags={f.tags} onChange={tags => setMine({tags})} typed={typed} onType={setTyped} />
         <Heading text="Pinned to" />
         <SelectMany
           title="Pinned to"
@@ -134,7 +161,7 @@ export default function AgentScreen({agent, from, onSaved, onRetired}: {agent?: 
         />
         <Note text="It is ticked by itself when you throw a party there. You can still take it anywhere." />
         <Heading text="How it works" />
-        <Field accessibilityLabel="Prompt" value={f.prompt} onChangeText={prompt => set({prompt})} multiline autoCapitalize="sentences" placeholder="You test on a small phone first. You report what you saw, with the steps to see it again." />
+        <Field accessibilityLabel="Prompt" value={f.prompt} onChangeText={prompt => setMine({prompt})} multiline autoCapitalize="sentences" placeholder="You test on a small phone first. You report what you saw, with the steps to see it again." />
         <Note text="It reads this on every turn, in every party." />
         {agent && learned.data?.prompt && <PromptProposal agent={agent} proposal={learned.data.prompt} onAnswered={learned.load} onUsed={prompt => set({prompt})} />}
         <Heading text="Model" />
