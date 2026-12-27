@@ -12,6 +12,8 @@
 | name                | PARTY_NAME                | this machine's hostname (display)    |
 | machine             | PARTY_MACHINE             | this machine's short hostname: new projects' `machine`, matched against `party-hook`'s |
 | turn_timeout        | PARTY_TURN_TIMEOUT        | 21600 (6 h; a stuck-process backstop, not a deadline) |
+| repeat_at           | PARTY_REPEAT_AT           | 5 repeated steps before a watcher interruption |
+| silence_after       | PARTY_SILENCE_AFTER       | 2700 (45 minutes without activity or a low-diversity loop) |
 | roots               | PARTY_ROOTS (`:`-separated) | none: folders to watch, added once on start |
 | allowed_paths       | PARTY_ALLOWED_PATHS (`:`-separated) | none: browsable besides your home |
 | scan_interval       | PARTY_SCAN_INTERVAL       | 300 (seconds between root rescans; 0 = never) |
@@ -41,6 +43,11 @@ from pathlib import Path
 
 PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
 
+# The two watcher limits live here, and nowhere else. server.toml and the matching
+# PARTY_* environment variables can change them without a code edit.
+REPEAT_AT = 5
+SILENCE_AFTER = 45 * 60
+
 
 @dataclass
 class Config:
@@ -54,6 +61,8 @@ class Config:
     name: str = ""
     machine: str = ""
     turn_timeout: float = 21600.0
+    repeat_at: int = REPEAT_AT
+    silence_after: float = SILENCE_AFTER
     roots: list = field(default_factory=list)
     allowed_paths: list = field(default_factory=list)
     scan_interval: float = 300.0
@@ -149,6 +158,8 @@ def load(generate_token: bool = True, announce=_stderr) -> Config:
         name=pick("name", str, "") or hostname(),
         machine=pick("machine", str, "") or hostname(),
         turn_timeout=pick("turn_timeout", float, 21600.0),
+        repeat_at=pick("repeat_at", int, REPEAT_AT),
+        silence_after=pick("silence_after", float, SILENCE_AFTER),
         roots=_paths(env.get("PARTY_ROOTS"), data.get("roots")),
         allowed_paths=_paths(env.get("PARTY_ALLOWED_PATHS"), data.get("allowed_paths")),
         scan_interval=pick("scan_interval", float, 300.0),
@@ -169,6 +180,8 @@ def load(generate_token: bool = True, announce=_stderr) -> Config:
     )
     if cfg.permission_mode not in PERMISSION_MODES:
         raise SystemExit(f"permission_mode must be one of {', '.join(PERMISSION_MODES)}")
+    if cfg.repeat_at < 1 or cfg.silence_after <= 0:
+        raise SystemExit("repeat_at must be at least 1 and silence_after must be positive")
     if not cfg.token:
         tp = Path(cfg.token_path)
         if tp.exists():
