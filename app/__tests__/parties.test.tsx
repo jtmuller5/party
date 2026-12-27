@@ -244,8 +244,7 @@ test('an agent\'s session reads: what it said, its waits, its tools and what oth
   const r = await startApp();
   await press(r, 'Parties');
   await press(r, /^Party Make/);
-  await press(r, "Engineer 1's page, working");
-  await press(r, 'Transcript');
+  await press(r, "Engineer 1's session, working");
   const all = texts(r);
   for (const x of ['Building it to ', 'Waited 10 minutes', 'Commented in the forum', 'Verifier 1 commented', 'ten starts are enough, five before and five after']) expect(all).toContain(x);
   for (const x of ['sleep 595', 'mcp__', 'thread 3', 'thought']) expect(all).not.toContain(x);
@@ -273,21 +272,20 @@ test('steps and party messages in words', () => {
   expect(cut([x('text', 'Hm'), x('tool')])).toEqual(['said', 1]);
 });
 
-test('the faces: whoever works is on the left, and a face opens its page', async () => {
+test('the faces: whoever works is on the left, and a face opens its session; on a post, its page', async () => {
   const r = await startApp();
   await press(r, 'Parties');
   await press(r, /^Party Make/);
   await narrow(r, 'faces');
-  await press(r, "Engineer 1's page, working");   // the coordinator's: chosen among the party's agents
-  expect(texts(r)).toContain('1 of 4 working');
-  expect(texts(r)).toContain('Add to my agents');
-  await press(r, 'Transcript');
+  await press(r, "Engineer 1's session, working");
   expect(texts(r)).toContain('I am timing ten cold starts to be sure.');
   await press(r, 'Back');
-  await press(r, 'Back');
-  await press(r, "Max's page, nothing to do yet");   // one of yours
+  await press(r, "Max's session, nothing to do yet");   // none yet: chosen among the party's agents
+  expect(texts(r)).toContain('1 of 4 working');
+  await press(r, 'Its page');   // one of yours
   expect(texts(r)).toContain('NOTES TO ITSELF');
   await narrow(r, 'its page from a party');
+  await press(r, 'Back');
   await press(r, 'Back');
   await press(r, /^\d+ comments? on Load the icons/);
   await press(r, "Engineer 1's page");   // in a thread too
@@ -347,8 +345,7 @@ test('the coordinator has a chat of its own, with what the party told it in shor
   const r = await startApp();
   await press(r, 'Parties');
   await press(r, /^Party Make/);
-  await press(r, /^Coordinator's page, /);
-  await press(r, 'Open chat');
+  await press(r, /^Coordinator's session, /);
   expect(texts(r)).toContain('Engineer 1 finished "Load the icons after the first screen".');
   expect(texts(r)).toContain('Its checker: FLAGGED');   // the first lines of it, not only who
   await narrow(r, 'coordinator chat');

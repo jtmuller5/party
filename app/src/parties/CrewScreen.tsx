@@ -138,7 +138,7 @@ export default function CrewScreen({id, first = '', onChanged}: {id: string; /**
           </View>
         </View>
       </View>
-      <AgentsSheet onAgent={openAgent} open={listing} onClose={() => setListing(false)} party={party} agents={agents} onChanged={changed} />
+      <AgentsSheet open={listing} onClose={() => setListing(false)} party={party} agents={agents} onChanged={changed} />
     </View>
   );
 }

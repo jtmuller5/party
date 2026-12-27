@@ -95,7 +95,7 @@ export default function PartyRoomScreen({
   const openModels = () => setSheet('models');
   const happened = special.map(u => <SpecialPost key={`u${u.id}`} update={u} party={party} onModels={openModels} />);
   const needsYou = !!error || party.status === 'stalled' || questions.length > 0;
-  const openCrew = () => nav.push(`crew-${id}`, () => <CrewScreen id={id} onChanged={changed} />);
+  const openCrew = (first?: string) => nav.push(`crew-${id}`, () => <CrewScreen id={id} first={first} onChanged={changed} />);
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header
@@ -105,7 +105,7 @@ export default function PartyRoomScreen({
         onTitle={() => (onOpenProject ? onOpenProject(party.project_id) : nav.push(`project-${party.project_id}`, () => <ProjectScreen projectId={party.project_id} />))}
         actions={
           <>
-            <IconAction icon={Users} label="Agents" onPress={openCrew} />
+            <IconAction icon={Users} label="Agents" onPress={() => openCrew()} />
             <IconAction icon={Settings2} label="Party settings" onPress={() => setSheet('settings')} />
           </>
         }
@@ -131,7 +131,8 @@ export default function PartyRoomScreen({
         }
         ListHeaderComponent={
           <>
-            <AgentRow party={party} agents={agents} onOpen={f => openAgent(agents.find(a => a.id === f.id) ?? null)} />
+            {/* Up here a face is its running session; on a post it is the agent's page. */}
+            <AgentRow party={party} agents={agents} onOpen={f => (f.chat ? openLoopChat(nav, f.chat, f.name) : openCrew(agents.find(a => a.id === f.id)?.roster_id || f.id))} />
             {/* Everything waits for the critics, a question too. */}
             {party.crashing && happened}
             {needsYou && <View style={{paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line}}>
