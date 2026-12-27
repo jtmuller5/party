@@ -196,6 +196,13 @@ def merge_agent(eng: Engine, p, args) -> str:
         raise Refused(f"{m['name']} has no branch: its work is in the project's folder already")
     if m["status"] in ("starting", "working"):
         raise Refused(f"{m['name']} is still working")
+    if m["status"] == "waiting":
+        raise Refused(f"{m['name']} has not finished: it waits for something and goes on after that. To take what is there now, stop_agent it first")
+    if m["status"] == "checking":
+        raise Refused(f"{m['name']}'s checker is still reading the work. End your turn if there is nothing else to do: you are woken when it is through")
+    if m["check_state"] == "flag" and args.get("overrule") is not True:
+        raise Refused(f"{m['name']}'s checker flagged this work: {m['check_note']}\nIf that is right, message_agent sends it back. If it is wrong, "
+                      "call merge_agent again with `overrule` true, and say why in its thread")
     left = workspace.dirty(m["workdir"]) if os.path.isdir(m["workdir"]) else ""
     if left:
         raise Refused(f"{m['name']} left changes it did not commit; have it commit them or throw them away first:\n{left[:1500]}")

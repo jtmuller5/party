@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from conftest import wait_for
-from party_server.parties import engine, prompts, store, workspace
+from party_server.parties import checks, engine, prompts, store, workspace
 
 
 @pytest.fixture(autouse=True)
@@ -98,7 +98,9 @@ def test_an_agent_works_is_checked_and_the_coordinator_hears(room):
     room.until("Researcher 1", "checking")
     room.say("checker", "OK: read the steps")
     told = room.heard("Coordinator", "Researcher 1 finished")
-    assert "Its checker: OK. read the steps" in told and "It is the cable." in told and "branch" not in told
+    assert "It is the cable." in told and "branch" not in told
+    room.say("coordinator")
+    assert "read the steps" in room.heard("Coordinator", "checker passed")
     a = room.until("Researcher 1", "done")
     assert (a["check_state"], a["check_note"]) == ("ok", "read the steps")
     t = room.thread(1)
@@ -129,7 +131,7 @@ def test_what_each_of_them_runs_with(env, client, project):
 def test_a_flag_goes_back_twice_then_to_the_coordinator(room):
     room.call("create_agent", role="verifier", title="Test it", task="Run the tests")
     room.say("coordinator")
-    for n in range(engine.ROUNDS):
+    for n in range(checks.ROUNDS):
         room.say("member", f"All pass {n}")
         room.say("checker", "**FLAG: no test was run**\n\nThe steps show only ls.")
         wait_for(lambda n=n: sum(c["kind"] == "flag" for c in room.thread(1)["comments"]) == n + 1)
@@ -137,11 +139,13 @@ def test_a_flag_goes_back_twice_then_to_the_coordinator(room):
     assert room.get()["party"]["flags"] == 1
     room.say("member", "I did run them")
     room.say("checker", "FLAG: still no test")
-    assert "STILL FLAGGED after 2 tries: still no test" in room.heard("Coordinator", "Verifier 1 finished")
+    for _ in range(3):
+        room.say("coordinator")
+    assert "after 2 tries: still no test" in room.heard("Coordinator", "STILL FLAGS")
     # Each check is a new session, with what was said before in it.
-    checks = room.runs("You check the work")
-    assert len(checks) == 3 and not any("--resume" in r["argv"] for r in checks)
-    assert "The steps show only ls." in checks[2]["prompt"] and "The steps show only ls." not in checks[0]["prompt"]
+    made = room.runs("You check the work")
+    assert len(made) == 3 and not any("--resume" in r["argv"] for r in made)
+    assert "The steps show only ls." in made[2]["prompt"] and "The steps show only ls." not in made[0]["prompt"]
 
 
 @pytest.mark.parametrize("reply", ["I think it is probably fine", "FAKE"])
@@ -150,7 +154,8 @@ def test_a_check_without_an_answer_is_not_an_ok(room, reply):
     room.say("coordinator")
     room.say("member", "fine")
     room.say("checker", reply)
-    assert "Its checker: NOT CHECKED" in room.heard("Coordinator", "Verifier 1 finished")
+    room.say("coordinator")
+    room.heard("Coordinator", "NOT CHECKED")
     assert room.agent("Verifier 1")["check_state"] == "unclear"
 
 
@@ -439,20 +444,6 @@ def test_an_interrupt_stops_the_turn_and_is_read_next(room):
     room.call("message_agent", agent="Researcher 1", message="wrong way", interrupt=True)
     wait_for(lambda: any("wrong way" in r["prompt"] for r in room.runs("You are Researcher 1")))
     assert room.agent("Researcher 1")["status"] == "working"
-
-
-def test_a_long_turn_is_looked_at_while_it_goes(room, monkeypatch):
-    monkeypatch.setattr(engine, "CHECK_EVERY", 0)
-    monkeypatch.setattr(engine, "CHECK_STEPS", 1)
-    room.call("create_agent", role="researcher", title="A", task="a")
-    room.say("coordinator")
-    room.until("Researcher 1", "working")
-    wait_for(lambda: room.db("SELECT 1 FROM steps s JOIN party_members m ON m.chat_id = s.chat_id"))
-    room.c.app.state.party.parties.look_in()
-    room.say("checker", "FLAG: it is reading the wrong file")
-    assert "while it is still going" in room.heard("Coordinator", "wrong file")
-    assert room.agent("Researcher 1")["status"] == "working"
-    assert [c["kind"] for c in room.thread(1)["comments"]] == ["flag"]
 
 
 def test_a_restart_carries_on(env, client, project):

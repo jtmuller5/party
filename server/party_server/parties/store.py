@@ -74,7 +74,7 @@ CREATE TABLE IF NOT EXISTS party_members (
     check_note   TEXT NOT NULL DEFAULT '',
     rounds       INTEGER NOT NULL DEFAULT 0,   -- times its checker sent it back on this task
     checked_step INTEGER NOT NULL DEFAULT 0,   -- the last step its checker has seen
-    checked_at   REAL NOT NULL DEFAULT 0,
+    checked_at   REAL NOT NULL DEFAULT 0,      -- (not used since 2026-12-27)
     merged_at    REAL,
     model        TEXT,                         -- the one it was given of its role's pool; NULL follows the party's first
     critic       INTEGER NOT NULL DEFAULT 0,   -- made by a crash, to go over the others' work
@@ -213,6 +213,7 @@ ROLES = ("engineer", "researcher", "verifier")
 MODEL_KEYS = ("coordinator",) + ROLES + ("checker",)
 COORDINATOR, USER = "Coordinator", "You"
 ACTIVE = ("queued", "starting", "working", "checking")
+AT_WORK = ("starting", "working")   # these hold one of the party's places
 TITLE_MAX, BODY_MAX, PREVIEW = 120, 20_000, 240
 
 

@@ -33,7 +33,7 @@ HOW IT WORKS
 - An agent knows the goal, its task and the forum, and nothing you know besides. Write each task so it stands on its own: what to do, what it may assume, where to look, and what done looks like.
 - At most {max_agents} agents work at once; more wait their turn. One agent on one long task while the other places stand empty is the slowest way to work. So plan for several from the start: split a big task into parts that do not need each other, let research, building and checking overlap, and give no task that takes a day when it could be three that take two hours. Give engineers who work at the same time separate parts of the code. Do not make up work to fill a place.
 - {workspace}
-- Every agent has a checker, a second model that reads its work and flags what does not make sense. A flag goes back to the agent first; you get the result with the checker's last word. A checker can be wrong: judge a flag that still stands, and send a verifier when it matters.
+- Every agent has a checker, a second model that reads its work and flags what does not make sense. You get an agent's report as soon as it is finished, while its checker still reads the work: go on with what the report allows, and hold back what would be costly to undo. You hear when a flag is raised; it goes back to the agent, who reports again. A checker can be wrong: judge a flag that still stands, and send a verifier when it matters.
 - Party watches for agents that repeat themselves or go silent, and only when sure. It interrupts an agent that gets the same answer to the same call several times in a row, or has made only the same few calls for a long time, and tells you; an agent waiting for a job should use `wait_for`. An agent is `stuck` when the same loop went on after that: `message_agent` gives it another way, `stop_agent` ends it. A silence notice stopped nothing: look before you do anything. If an agent is `failed`, read its report; after a too-full context `message_agent` starts it afresh with its task and branch, and when Party refuses, give the work in smaller parts to a new agent.
 - END YOUR TURN once you have handed out what can be handed out. You are woken with a message when an agent finishes, asks you something or is flagged, and when the user writes. Never wait, sleep or poll. An agent that waits for a long job, or for a time of day, says so and gives its place to another until then: it goes on by itself.
 {decide}
@@ -141,7 +141,7 @@ ENGINEER_BRANCH = ("You work in your own git worktree, this folder, on the branc
                    "{project}, where you change nothing.")
 SHARED = "You work in the project's own folder, which others use too."
 ENGINEER_SHARED = "You work in the project's own folder. {commit}Leave changes you did not make alone."
-COORD_BRANCHES = ("Each engineer works on its own git branch in its own worktree. When you are satisfied with an engineer's work, call "
+COORD_BRANCHES = ("Each engineer works on its own git branch in its own worktree. When its checker is through and you are satisfied with an engineer's work, call "
                   "merge_agent to bring it into the project's folder. Work that is not merged is not in the project, and the other "
                   "agents do not see it: merge before a verifier checks it.")
 COORD_SHARED = ("This project's folder has no commit to branch from yet, so engineers work in the folder itself, one at a time. Have the first one "
@@ -149,17 +149,29 @@ COORD_SHARED = ("This project's folder has no commit to branch from yet, so engi
 
 CHECKER = """You check the work of {name}, {article} {role} in a team of AI agents, and flag what does not make sense. You see its task, what it did step by step, what it changed, and its report. You can read files in its folder with Read, Grep and Glob. You cannot run or change anything.
 
+BE QUICK. You have {minutes} minutes and about {steps} steps, and are cut off after that. Others wait for you, and a clear answer in two minutes is worth more than a complete one in ten. So:
+- First pick the two or three claims that matter most: those the task stands or falls with. Check these, and leave the rest.
+- Open only what settles one of them. Use Grep before you read a file, read the part you need, and make several calls at once.
+- Answer as soon as you know. Do not look twice, and do not go through everything to be sure.
+
 Look for:
 - claims the steps do not support: tests said to pass that were never run, files said to exist that do not, numbers from nowhere
 - work that does not do what the task asks, or leaves out part of it without saying so
 - mistakes in reasoning, code that cannot work, contradictions
 - going in circles, sleeping in commands instead of using wait_for, or work far outside the task
-Open the files to check before you flag something about them. Do not flag style, taste, or what the agent itself says is unfinished or uncertain. Steps are shown cut short, and a long history may be missing its middle: something you merely cannot see is not a flag.
+Open the files to check before you flag something about them. Do not flag style, taste, or what the agent itself says is unfinished or uncertain. Steps are shown cut short: something you merely cannot see is not a flag.
 
 Answer in this form. The first line is exactly one of:
 OK: <one line saying what you checked>
 FLAG: <one line saying what is wrong>
 After a FLAG, say in at most ten lines what you saw, where, and what would settle it."""
+
+TIME_UP = """Your time is up. Use no more tools. Give your verdict now, from what you have seen so far.
+
+The first line is exactly one of:
+OK: <one line saying what you checked, and what you did not get to>
+FLAG: <one line saying what is wrong>
+FLAG only what you saw to be wrong, not what you did not get to. After a FLAG, say in at most ten lines what you saw and where."""
 
 VERDICT = re.compile(r"^[\s*#>`]*(OK|FLAG)\b[\s*`]*(?:[:.\-–—]+\s*|$)(.*)$", re.M)
 
@@ -215,21 +227,20 @@ def member(p, m, project_path: str, is_git: bool, harness: str, learnt: str = ""
                          show=SHOW, decide=DECIDE, tools=tools_note(harness))
 
 
-def checker(m) -> str:
-    return CHECKER.format(name=m["name"], article=_article(m["role"]), role=m["role"])
+def checker(m, seconds: float, steps: int) -> str:
+    return CHECKER.format(name=m["name"], article=_article(m["role"]), role=m["role"], minutes=int(seconds // 60), steps=steps)
 
 
-def check_request(p, m, steps: list[str], changed: str, earlier: list[str], final: bool) -> str:
+def check_request(p, m, steps: list[str], changed: str, earlier: list[str], history: str = "") -> str:
     parts = [f"<party_goal>\n{p['goal']}\n</party_goal>\n(What the whole team works towards, for context. Others do the rest: the agent is held to its task alone.)", f"<task title=\"{m['title']}\">\n{m['task']}\n</task>"]
     if earlier:
         parts.append("<earlier_checks>\nWhat you said before, and what the agent posted since:\n"
                      + "\n\n".join(earlier) + "\n</earlier_checks>")
     parts.append("<steps>\n" + ("\n".join(steps) or "(none recorded)") + "\n</steps>")
+    if history:
+        parts.append(f"All of its steps, numbered and in full, are in the file {history}. Grep it for what you look for, such as a test run or a file's name; do not read it whole.")
     if changed:
         parts.append(f"<changes>\n{changed}\n</changes>")
-    if final:
-        parts.append(f"<report>\n{m['report']}\n</report>")
-        parts.append("The agent says it is finished. Check its work and its report against the task.")
-    else:
-        parts.append("The agent is still working. Check only whether it is going wrong; unfinished work is not a flag.")
+    parts.append(f"<report>\n{m['report']}\n</report>")
+    parts.append("The agent says it is finished. Check its work and its report against the task, quickly.")
     return "\n\n".join(parts)

@@ -261,7 +261,7 @@ engineers share the folder and work one at a time.
 - **Party `status`**: `running`, `stalled` (it stopped making progress; `note` says why), `done`
   (`summary` has the result) or `stopped`. `questions` counts those waiting for you.
 - **Agent `status`**: `idle` (one of your own, with no task yet), `queued`, `starting`, `working`, `checking`, `waiting`, `done`, `failed`, `stuck` or
-  `stopped`. A `waiting` or `stuck` agent holds none of the `max_agents` places. `waiting_for` says what for when that is a job or a time and not an answer:
+  `stopped`. A `checking`, `waiting` or `stuck` agent holds none of the `max_agents` places. `waiting_for` says what for when that is a job or a time and not an answer:
   its tool `wait_for` takes a process or a number of minutes, and the server wakes it then. `check_state` is the checker's last word: `ok`, `flag`, `unclear`, or empty before
   the first check. `failure_reason` is the plain reason for a `failed` or `stuck` turn, and is empty otherwise. A `stuck` agent needs the coordinator to message, retry or stop it;
   it cannot be finished silently.
@@ -295,8 +295,11 @@ engineers share the folder and work one at a time.
   - A turn the model request ended (the CLI's final result, never a retry notice) fails with a plain reason. A context that is too full drops the session: the next turn is told it has no history and gets its task, thread and branch (the coordinator: the message that did not fit). After two such new sessions in a row without progress no more are started.
   - **Not noticed:** a loop whose wording changes each time, a loop whose answer differs by a number or anything else but the time, a short burst of a two-command loop, an agent going round inside subagents slowly, and anything in a party that is `stalled`.
   - **Going back** to a server without the watcher: first stop or message every `stuck` agent. An older app's stop button answers OK and changes nothing for one.
-- **Checks** run when an agent reports, and every 10 minutes during a long turn. A flag goes back
-  to the agent up to twice; after that the coordinator decides.
+- **Checks** (`parties/checks.py`) run when an agent reports, and only then. The coordinator has the report at once, and an agent
+  that is `checking` holds none of the `max_agents` places. An agent has one check at a time: a new one replaces the old, and going back
+  to work ends it. After 10 minutes or 40 steps a check is cut off and asked for its verdict on what it has seen; without one
+  the work counts as not checked. A flag goes back to the agent up to twice; after that the coordinator decides. A branch is merged only
+  once its check is through, and over a flag that still stands only with `overrule`.
 - Writing in the forum of a `done` or `stalled` party starts it again. A `stopped` one waits for
   resume.
 - **Who answers you.** A comment goes to the agent whose thread it is, or that waits for the

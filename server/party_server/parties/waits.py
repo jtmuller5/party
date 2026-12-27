@@ -93,7 +93,7 @@ USE = ("Hand out now whatever can run without waiting for the others: the next s
 
 
 def _at_work(team) -> list:
-    return [m for m in team if m["status"] in store.ACTIVE]
+    return [m for m in team if m["status"] in ("queued", *store.AT_WORK)]
 
 
 def places(p, team) -> str:

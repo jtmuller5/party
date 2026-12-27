@@ -73,11 +73,11 @@ def test_tagging_one_with_nothing_to_do_gives_it_that(env, client, project, ada)
     room.until("Ada", "working")
     assert "capital of Peru" in room.heard("Ada", "Your report answers the user, in thread 1")
     assert [t["agent"] for t in room.get()["threads"]] == ["Ada"]   # the user's own thread, and no other
+    chat = room.get()["party"]["coordinator_chat"]
+    assert not room.db("SELECT id FROM messages WHERE chat_id = ? AND text LIKE '%Peru%'", chat)
     room.say("member", "Lima.")
     room.until("Ada", "checking")
     assert [c["body"] for c in room.thread(1)["comments"]] == ["Lima."]
-    chat = room.get()["party"]["coordinator_chat"]
-    assert not room.db("SELECT id FROM messages WHERE chat_id = ? AND text LIKE '%Peru%'", chat)
 
 
 def test_a_longer_name_is_not_also_the_shorter(env, client, project, ada):

@@ -6,9 +6,10 @@ module says what a turn's end means (`after_turn`) and queues the next one. Nobo
 inside a turn: an agent that needs something ends its turn and is woken by a message.
 
     coordinator turn ends   -> what happened meanwhile is delivered, else it sleeps
-    agent turn ends         -> its report is posted, its checker reads the work
-    checker says OK         -> the coordinator is told, the next queued agent starts
-    checker flags           -> the agent gets the flag back, at most ROUNDS times
+    agent turn ends         -> the coordinator has its report, the next queued agent starts,
+                               and its checker reads the work (checks.py)
+    checker says OK         -> its branch may be merged
+    checker flags           -> the agent gets the flag back, at most checks.ROUNDS times
 
 One lock covers every change of state. A change is made in `_tx`: rows are committed
 first, then the chats it queued are kicked and the turns it interrupts are stopped.
@@ -29,20 +30,16 @@ from typing import TYPE_CHECKING, Optional, Sequence
 from fastapi import HTTPException
 
 from .. import models as party_models
-from . import changes, crash, fire, learn, memory, monitor, pictures, pools, prompts, questions, roster, store, waits, workspace
+from . import changes, checks, crash, fire, learn, memory, monitor, pictures, pools, prompts, questions, roster, store, waits, workspace
 from .store import COORDINATOR, USER
 
 if TYPE_CHECKING:
     from ..state import Party
 
-ROUNDS = 2                 # how often a checker sends one task back before the coordinator decides
 DOWN_FOR = 600.0           # a model that failed a turn is left alone this long
-CHECK_EVERY = 600.0        # a running turn is looked at this often...
-CHECK_STEPS = 10           # ...once this much more has happened in it
 TICK = 30.0
 NUDGES = 2
 AGENTS_MAX = 60            # in one party, ever: a coordinator that keeps making more is lost
-STEPS_SHOWN, STEP_CHARS = 120, 300
 REPORT_MAX = 6000
 # Claude Code's own ways to start agents, wait and ask: a party has its own for each.
 NOT_FOR_AGENTS = ["Agent", "Task", "Workflow", "AskUserQuestion", "ScheduleWakeup", "CronCreate"]
@@ -73,6 +70,7 @@ class Engine:
         self.lock = threading.RLock()
         self._closing = threading.Event()
         self._down: dict[str, tuple[float, str]] = {}   # models that failed a turn: when, and why (stand_in)
+        self.checks_since: dict[str, tuple[int, float]] = {}   # checks that run: turn, since when
         self.looking_back = threading.Lock()   # one retro at a time (learn.py)
         self.merging = threading.Lock()   # one merge at a time (tools.py)
 
@@ -415,6 +413,8 @@ class Engine:
                 if m and not checker and m["status"] == "stuck":
                     store.update(tx.conn, "party_members", m["id"], status="working")
             monitor.begin(tx.conn, chat["id"], msg["turn"])
+            if checker:
+                self.checks_since[chat["id"]] = (msg["turn"], time.time())
             said = "" if checker else monitor.take_brief(tx.conn, chat["id"])
             return self._afresh(tx, p, m, said) if said else ""
 
@@ -470,6 +470,8 @@ class Engine:
                 tx.conn.execute(f"DELETE FROM {table} WHERE party_id = ?", (party_id,))
             tx.conn.execute("DELETE FROM parties WHERE id = ?", (party_id,))
             pictures.drop(self.app, party_id)
+            for m in team:
+                checks.forget(self, m["id"])
             tx.conn.execute("DELETE FROM loop_notifications WHERE loop_id = ?", (f"party:{p['project_id']}:{party_id}",))
         return kept
 
@@ -513,7 +515,7 @@ class Engine:
         if not p or p["status"] not in ("running", "stalled"):
             return []
         team = store.members(tx.conn, party_id)
-        busy = [m for m in team if m["status"] in ("starting", "working", "checking")]
+        busy = [m for m in team if m["status"] in store.AT_WORK]
         room, started = p["max_agents"] - len(busy), []
         project = tx.conn.execute("SELECT path FROM projects WHERE id = ?", (p["project_id"],)).fetchone()
         waiting = [m for m in team if m["status"] == "queued"]
@@ -521,7 +523,7 @@ class Engine:
             return []
         # One engineer at a time in a shared folder (workspace.py).
         branches = bool(project) and workspace.can_branch(project["path"])
-        shared = any(m["role"] == "engineer" and not m["branch"] for m in busy + [m for m in team if waits.pending(m)])
+        shared = any(m["role"] == "engineer" and not m["branch"] for m in busy + [m for m in team if m["status"] == "checking" or waits.pending(m)])
         for m in waiting:
             if room <= 0:
                 break
@@ -556,7 +558,7 @@ class Engine:
                                                   m["own_model"] or (pools.of(store.get_party(tx.conn, p["id"]), m["role"])[0] if m["model"] is None else m["model"]), workdir)
             store.update(tx.conn, "party_members", member_id, chat_id=chat, workdir=workdir, branch=branch, base=base)
             if m["status"] == "starting":   # not stopped meanwhile
-                store.update(tx.conn, "party_members", member_id, status="working", checked_at=time.time())
+                store.update(tx.conn, "party_members", member_id, status="working")
                 self._say(tx, chat, f"Your task: {m['title']}\n\n{m['task']}")
 
     def _tell(self, tx, m, text: str, interrupt: bool = False, author: str = COORDINATOR) -> None:
@@ -583,7 +585,8 @@ class Engine:
         monitor.touch(tx.conn, m["chat_id"])
         news = self._news(tx, m["party_id"], m["name"], m["seen_post"], "party_members", m["id"], text)
         self._say(tx, m["chat_id"], text + news)
-        store.update(tx.conn, "party_members", m["id"], status="working", checked_at=time.time())
+        store.update(tx.conn, "party_members", m["id"], status="working")
+        checks.drop(tx, m["checker_chat"])   # of work that changes now
         if interrupt:
             # Not asked first whether it is busy: this transaction holds the database, and the
             # runner holds its lock while it writes to it. Stopping an idle chat does nothing.
@@ -627,14 +630,14 @@ class Engine:
         self._event(tx, m["party_id"], f"{m['name']} ({m['title']}) failed: {why}\nmessage_agent has it try again.")
         tx.fill.add(m["party_id"])
 
-    def _done(self, tx, m, checked: str) -> None:
-        store.update(tx.conn, "party_members", m["id"], status="done")
+    def _reported(self, tx, m) -> None:
+        """An agent says it is finished. The coordinator goes on with that while the work is checked."""
         report = m["report"]
         if len(report) > REPORT_MAX:
             report = report[:REPORT_MAX] + f"\n[cut: all of it is in thread {m['thread_id']}]"
-        branch = f"\nIts work is on its branch: merge_agent \"{m['name']}\" brings it in." if m["branch"] else ""
+        branch = " Its branch can be merged after that." if m["branch"] else ""
         self._event(tx, m["party_id"], f"{m['name']} finished \"{m['title']}\" (thread {m['thread_id']}).\n"
-                                       f"Its checker: {checked}{branch}\n<report>\n{report}\n</report>")
+                                       f"Its checker is reading the work now, and you hear what it finds.{branch}\n<report>\n{report}\n</report>")
         tx.fill.add(m["party_id"])
 
     # --- the coordinator ----------------------------------------------------------------
@@ -756,17 +759,20 @@ class Engine:
         Party started: the user's own are theirs."""
         if self._closing.is_set() or not kind:
             return
-        action = None
+        action, slow = None, False
         with self._tx() as tx:
             p, m, checker = self._whose(tx.conn, chat_id)
-            if not p or p["status"] not in ("running", "stalled") or p["crash"]:
+            if not p or p["status"] not in ("running", "stalled") or (p["crash"] and not checker):
                 return
             if checker:
                 monitor.beat(tx.conn, chat_id, event)
+                slow = checks.too_many(tx.conn, chat_id, turn, event)
             else:
                 action = monitor.observe(tx.conn, chat_id, event, turn, repeat_at=self.app.config.repeat_at)
         if action:
             self.watch_action(chat_id, turn, action)
+        if slow:
+            checks.hurry(self, chat_id, turn)
 
     def after_turn(self, chat_id: str, msg, reply: Optional[str], error: str) -> None:
         """Called by the chat runner when a turn of one of our chats is stored. `reply` is
@@ -778,12 +784,14 @@ class Engine:
             p, m, checker = self._whose(tx.conn, chat_id)
             if not p or p["status"] not in ("running", "stalled"):
                 return
+            if checker and not checks.counts(tx.conn, chat_id, msg["turn"]):
+                return
             if again and not self._queued(tx.conn, chat_id) and not (m and m["status"] == "stopped"):
                 return self._say(tx, chat_id, msg["text"] if checker else
                                  "The model you ran on went away in the middle of your turn, and you are on another now. "
                                  f"Look at where you were and carry on. The message you were on:\n\n{msg['text']}", kind=msg["kind"])
             if checker:
-                return self._checked(tx, p, m, msg["kind"], reply, error)
+                return checks.ended(self, tx, m, msg["turn"], reply, error)
             # A turn that ends in a wait is half a turn: the limit is there for a party that runs wild.
             waited = bool(m) and waits.pending(m, m["status"] == "working") and reply is not None
             if not waited:
@@ -795,12 +803,13 @@ class Engine:
             if not waited and p["turn_limit"] - p["turns"] - 1 == store.TURNS_LEFT:
                 self._notify(tx, p, "Party near its limit", f"{store.TURNS_LEFT} turns are left before it stops. Adding to its goal gives it "
                              f"{store.MORE_TURNS} more now, and Resume does once it has stopped.")
+            if not m:   # before the next line: news may have come in just as it ended
+                self._keep_update(tx, p, msg, reply)
             if self._queued(tx.conn, chat_id):
                 return   # there is more for it to read: it is not finished
             if m:
                 self._member_turn(tx, m, msg, reply, error)
             else:
-                self._keep_update(tx, p, msg, reply)
                 if monitor.context_failure(error) and not p["crash"]:
                     error = self._too_full(tx, p, None, msg)
                 self._coordinator_turn(tx, p, reply, error)
@@ -872,85 +881,9 @@ class Engine:
             return
         store.post(tx.conn, m["party_id"], m["name"], m["role"], "result", body=reply or "(It ended its turn without a report.)",
                    thread=m["thread_id"])
-        store.update(tx.conn, "party_members", m["id"], status="checking")
-        tx.after.append((self.start_check, m["id"], True))
-
-    # --- checking -------------------------------------------------------------------------
-
-    def start_check(self, member_id: str, final: bool) -> None:
-        """Put an agent's work before its checker."""
-        with self.app.conn() as conn:
-            m = store.get_member(conn, member_id)
-            if not m:
-                return
-            p = store.get_party(conn, m["party_id"])
-            rows = conn.execute("SELECT id, kind, name, summary FROM steps WHERE chat_id = ? AND id > ? ORDER BY id",
-                                (m["chat_id"], m["checked_step"])).fetchall()
-            earlier = [f"{c['author']}: {c['body']}" for c in store.comments(conn, m["thread_id"]) if c["kind"] in ("flag", "check", "result")]
-        steps = [f"[{r['kind']}{' ' + r['name'] if r['name'] else ''}] {store.one_line(r['summary'], STEP_CHARS)}" for r in rows]
-        if len(steps) > STEPS_SHOWN:
-            half = STEPS_SHOWN // 2
-            steps = steps[:half] + [f"... {len(steps) - STEPS_SHOWN} steps left out ..."] + steps[-half:]
-        # A shared folder's changes are only this agent's if it is the one engineer in it.
-        changed = workspace.changes(m["workdir"], m["base"]) if m["role"] == "engineer" else ""
-        # The report itself is given apart: what is left of the thread is the history.
-        text = prompts.check_request(p, m, steps, changed, earlier[:-1] if final else earlier, final)
-        with self._tx() as tx:
-            now = store.get_member(tx.conn, member_id)
-            if not now or now["status"] != ("checking" if final else "working"):
-                return   # it was sent back to work, or stopped, meanwhile
-            chat = now["checker_chat"]
-            if not chat:
-                model = json.loads(store.get_party(tx.conn, p["id"])["models"])["checker"]
-                chat = self._new_chat(tx, p["project_id"], f"Checker of {m['name']}", model, m["workdir"])
-            store.update(tx.conn, "party_members", member_id, checker_chat=chat, checked_at=time.time(),
-                         checked_step=rows[-1]["id"] if rows else m["checked_step"])
-            self._say(tx, chat, text, kind="check" if final else "midcheck")
-
-    def _checked(self, tx, p, m, kind: Optional[str], reply: Optional[str], error: str) -> None:
-        if kind not in ("check", "midcheck"):
-            return   # the user wrote to the checker: an answer, not a check
-        if reply is None:
-            state, line, more = "unclear", f"The check did not run: {error or 'it was stopped'}", ""
-        else:
-            state, line, more = prompts.verdict(reply)
-        final = kind == "check" and m["status"] == "checking"
-        said = "\n\n".join(x for x in (line, more) if x)
-        store.update(tx.conn, "party_members", m["id"], check_state=state, check_note=line)
-        if state == "flag":
-            memory.issue(tx.conn, p["id"], m, "flag", f"{m['name']}'s checker flagged \"{m['title']}\": {line}")
-        if state == "flag" or final:
-            store.post(tx.conn, p["id"], f"{m['name']}'s checker", "checker", "flag" if state == "flag" else "check",
-                       body=said, thread=m["thread_id"])
-        if not final:
-            # Seen while it works: the coordinator can step in; the agent hears when its turn ends.
-            if state == "flag" and m["status"] == "working":
-                self._event(tx, p["id"], f"{m['name']}'s checker flagged its work while it is still going: {said}\n"
-                            f"If that is right, message_agent with interrupt stops and corrects it. If not, leave it.")
-            return
-        if state == "flag" and m["rounds"] < ROUNDS:
-            store.update(tx.conn, "party_members", m["id"], rounds=m["rounds"] + 1)
-            m = store.get_member(tx.conn, m["id"])
-            return self._tell(tx, m, f"Your checker flagged your work:\n\n{said}\n\nFix it if it is right. If it is wrong, say why "
-                                     "with evidence. Then end your turn with your full report again.")
-        if state == "ok" and m["roster_id"]:
-            roster.task_done(tx.conn, m["roster_id"])
-        self._done(tx, m, {"ok": f"OK. {line}", "flag": f"STILL FLAGGED after {m['rounds']} tries: {said}",
-                           "unclear": f"NOT CHECKED. {line}"}[state])
-
-    def look_in(self) -> None:
-        """Check on agents deep in a long turn (`CHECK_EVERY`)."""
-        due = []
-        with self.app.conn() as conn:
-            for m in conn.execute("SELECT m.* FROM party_members m JOIN parties p ON p.id = m.party_id"
-                                  " WHERE m.status = 'working' AND p.status IN ('running', 'stalled') AND m.checked_at < ?",
-                                  (time.time() - CHECK_EVERY,)).fetchall():
-                n = conn.execute("SELECT COUNT(*) FROM steps WHERE chat_id = ? AND id > ?",
-                                 (m["chat_id"], m["checked_step"])).fetchone()[0]
-                if n >= CHECK_STEPS and not self._queued(conn, m["checker_chat"]):
-                    due.append(m["id"])
-        for member_id in due:
-            self.start_check(member_id, False)
+        store.update(tx.conn, "party_members", m["id"], status="checking", check_state="", check_note="")
+        self._reported(tx, store.get_member(tx.conn, m["id"]))
+        tx.after.append((checks.start, self, m["id"]))
 
     # --- the forum --------------------------------------------------------------------------
 
@@ -1099,7 +1032,7 @@ class Engine:
     def _ticker(self) -> None:
         while not self._closing.wait(TICK):
             try:
-                self.look_in()
+                checks.tick(self, time.time())
                 waits.wake(self, time.time())
                 waits.spare(self, time.time())
                 learn.tick(self)
@@ -1124,8 +1057,7 @@ class Engine:
                         store.update(tx.conn, "party_members", m["id"], status="queued")
                     elif m["status"] == "working" and not self._queued(tx.conn, m["chat_id"]):
                         self._say(tx, m["chat_id"], "The server restarted while you were working. Look at where you were and carry on.")
-                    elif m["status"] == "checking" and not self._queued(tx.conn, m["checker_chat"]):
-                        tx.after.append((self.start_check, m["id"], True))
+                    checks.recover(self, tx, m)
                 if p["status"] == "running" and not self._queued(tx.conn, p["coordinator_chat"]) and not self._wake(tx, p["id"]):
                     if tx.conn.execute("SELECT error FROM chats WHERE id = ?", (p["coordinator_chat"],)).fetchone()["error"]:
                         self._say(tx, p["coordinator_chat"], "The server restarted during your turn. Look at where you were and carry on.")
@@ -1153,8 +1085,11 @@ class Engine:
             if checker:
                 # Reading only, none of the user's own settings, and a new session each time:
                 # everything a check needs is in its message.
-                return ["--tools", "Read,Grep,Glob", "--strict-mcp-config", "--setting-sources", "",
-                        "--system-prompt", prompts.checker(m)], False
+                # Only the question for its verdict goes on with the session it was cut off in.
+                kept = checks.folder(self, m["id"])
+                return [*(["--add-dir", str(kept)] if kept.is_dir() else []),
+                        "--tools", "Read,Grep,Glob", "--strict-mcp-config", "--setting-sources", "",
+                        "--system-prompt", prompts.checker(m, checks.SECONDS, checks.STEPS)], checks.is_last(conn, chat["id"])
             skills, learnt = None, ""
             if m and m["roster_id"]:
                 skills, plugin = learn.folder(self.app, conn, m["roster_id"])

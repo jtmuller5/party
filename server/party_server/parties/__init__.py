@@ -7,6 +7,7 @@ threads with one layer of comments, which you read and write in the app.
 
   store.py      the tables, the forum, the rows the API returns
   engine.py     what happens when: turns, checks, wake-ups, restarts
+  checks.py     the check of finished work: one at a time, short, and only of what is there now
   tools.py      the agents' tools; forum_mcp.py is the end that runs beside an agent
   roster.py     the user's own agents: made once, picked for a party, levelling up
   groups.py     named sets of those agents, to pick together

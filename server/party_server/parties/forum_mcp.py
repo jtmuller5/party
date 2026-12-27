@@ -71,7 +71,8 @@ TEAM = [
          interrupt={"type": "boolean", "description": "Stop what it is doing now and have it read this first."}),
     tool("stop_agent", "Stop an agent for good. What it changed stays.", ["agent"], agent=AGENT),
     tool("merge_agent", "Merge an engineer's branch into the project's folder. On a conflict nothing is merged and you are "
-         "told the files.", ["agent"], agent=AGENT),
+         "told the files. Only checked work can be merged.", ["agent"], agent=AGENT,
+         overrule={"type": "boolean", "description": "True to merge although its checker still flags the work, because you looked and the flag is wrong."}),
     tool("forum_keep", "Say that a question the user has not answered still needs it. They see the reason with the question.", ["thread", "why"],
          thread=THREAD, why=text("One plain sentence for the user: what still waits on their answer.")),
     tool("update_user", "Tell the user where things stand. It is the first thing on the party's page, and replaces your last update there.",
