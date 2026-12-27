@@ -13,7 +13,7 @@ import {useDeepLinks} from '../deepLinks';
 import {NewProjectSheet} from '../components/NewProjectSheet';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {useNav} from '../nav';
-import {usePref} from '../prefs';
+import {usePref, useSession} from '../prefs';
 import {adoptProjects, useSeen} from '../seen';
 import {partyData, refresh, usePartyData} from '../store';
 import {useTheme} from '../theme';
@@ -37,20 +37,19 @@ import SettingsScreen from './SettingsScreen';
 type HomeTab = 'grid' | 'parties' | 'competitions' | 'chats';
 
 /**
- * THE PHONE'S HOME, four tabs in a bottom bar (2026-12-06): the projects as a grid,
- * every project's parties (2026-12-23),
+ * THE PHONE'S HOME, four tabs in a bottom bar (2026-12-06): every project's parties
+ * (2026-12-23), first and where the app opens, the projects as a grid,
  * the competitions still going across projects, and every project's chats (2026-12-13, in
  * place of For you, which its bell now opens: open todos and what the loops reported).
- * The tab and the grid's filter are remembered on the device.
+ * The grid's filter is remembered on the device.
  */
 export default function PartyScreen() {
   const t = useTheme();
   const nav = useNav();
   const d = usePartyData();
   const seen = useSeen();
-  const [storedTab, setTab] = usePref<HomeTab>('party.tab', 'grid');
-  // A phone that last showed For you, when it was a tab, opens on the grid.
-  const tab: HomeTab = storedTab === 'parties' || storedTab === 'competitions' || storedTab === 'chats' ? storedTab : 'grid';
+  // The app always opens on the parties (2026-12-27); until then it opened on the last tab shown.
+  const [tab, setTab] = useSession<HomeTab>('home.tab', 'parties');
   const competitions = useActiveCompetitions();
   const parties = useParties();
   const chats = useChats(tab === 'chats');
@@ -210,8 +209,8 @@ export default function PartyScreen() {
         active={tab}
         onPick={setTab}
         tabs={[
-          {key: 'grid', label: 'Projects', icon: LayoutGrid, badge: needsYou},
           {key: 'parties', label: 'Parties', icon: PartyPopper, badge: (parties.parties ?? []).filter(waitsForYou).length},
+          {key: 'grid', label: 'Projects', icon: LayoutGrid, badge: needsYou},
           {key: 'competitions', label: 'Competitions', icon: Trophy, badge: competitions.list?.length ?? 0},
           {key: 'chats', label: 'Chats', icon: MessagesSquare},
         ]}

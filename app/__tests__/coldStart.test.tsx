@@ -9,7 +9,7 @@ import ReactTestRenderer from 'react-test-renderer';
 import App from '../App';
 import {currentConnection} from '../src/api/client';
 import {partyData} from '../src/store';
-import {settle, texts} from './helpers';
+import {press, settle, texts} from './helpers';
 
 beforeEach(() => jest.useFakeTimers());
 afterEach(() => {
@@ -17,7 +17,7 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-test('a cold start goes from loading to the grid with no error in between', async () => {
+test('a cold start goes from loading to the app with no error in between', async () => {
   await AsyncStorage.setItem('party.connection', JSON.stringify({url: '', token: '', demo: true}));
   expect(currentConnection()).toBeNull();
   let r!: ReactTestRenderer.ReactTestRenderer;
@@ -28,6 +28,7 @@ test('a cold start goes from loading to the grid with no error in between', asyn
   expect(texts(r)).not.toContain('No server set up');
   await settle();
   expect(partyData().loaded).toBe(true);
+  await press(r, 'Projects');
   expect(texts(r)).toContain('Ledger API');
   await ReactTestRenderer.act(async () => r.unmount());
 });

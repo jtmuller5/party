@@ -5,6 +5,8 @@
  */
 import ReactTestRenderer from 'react-test-renderer';
 
+import App from '../App';
+
 import {mockDb} from '../src/api/mock';
 import {layout, press, settle, startApp, texts, type} from './helpers';
 import {deferDays} from '../src/requests/Sections';
@@ -20,14 +22,33 @@ test('first run asks for a server, and Try the demo opens the party', async () =
   expect(texts(r)).toContain('Connect to your server');
   await press(r, 'Try the demo');
   await settle();
+  // It opens on the parties, the first tab.
+  const tabs = r.root.findAll(n => n.props.accessibilityRole === 'tab' && typeof n.type === 'string');
+  expect(tabs.map(n => n.props.accessibilityLabel)).toEqual(['Parties', 'Projects', 'Competitions', 'Chats']);
+  expect(tabs.map(n => n.props.accessibilityState?.selected)).toEqual([true, false, false, false]);
+  await press(r, 'Projects');
   const s = texts(r);
   expect(s).toContain('Party');
   expect(s).toContain('Lv|31'); // the level badge
   expect(s).not.toContain('Lv.31 Ledger'); // not in the name's slot
   expect(s).toContain('Ledger API');
   expect(s).toContain('2 requests for you');
-  // Three tabs in the bottom bar (2026-12-06): Projects, Competitions, Chats (in place of For you since 2026-12-13).
-  expect(r.root.findAll(n => n.props.accessibilityRole === 'tab' && typeof n.type === 'string').map(n => n.props.accessibilityLabel)).toEqual(['Projects', 'Parties', 'Competitions', 'Chats']);
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test('the tab survives the layout being swapped (a fold), not a fresh start', async () => {
+  const selected = (x: ReactTestRenderer.ReactTestRenderer) =>
+    x.root.find(n => n.props.accessibilityRole === 'tab' && typeof n.type === 'string' && n.props.accessibilityState?.selected).props.accessibilityLabel;
+  let r = await startApp(true, 'Chats');
+  await ReactTestRenderer.act(async () => r.unmount());
+  await ReactTestRenderer.act(async () => {
+    r = ReactTestRenderer.create(<App />);
+  });
+  await settle();
+  expect(selected(r)).toBe('Chats');
+  await ReactTestRenderer.act(async () => r.unmount());
+  r = await startApp(true, null);
+  expect(selected(r)).toBe('Parties');
   await ReactTestRenderer.act(async () => r.unmount());
 });
 

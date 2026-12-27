@@ -5,6 +5,7 @@ import ReactTestRenderer from 'react-test-renderer';
 import App from '../App';
 import {saveConnection} from '../src/api/client';
 import {resetMock} from '../src/api/mock';
+import {resetSession} from '../src/prefs';
 import {resetData} from '../src/store';
 
 export type R = ReactTestRenderer.ReactTestRenderer;
@@ -21,17 +22,20 @@ export async function settle(rounds = 6) {
   }
 }
 
-export async function startApp(demo = true): Promise<R> {
+/** The app, opened. It opens on the parties; most tests are about the projects, so go there. */
+export async function startApp(demo = true, tab: string | null = 'Projects'): Promise<R> {
   let r!: R;
   await ReactTestRenderer.act(async () => {
     resetMock();
     resetData();
+    resetSession();
     await saveConnection(demo ? {url: '', token: '', demo: true} : null);
   });
   await ReactTestRenderer.act(async () => {
     r = ReactTestRenderer.create(<App />);
   });
   await settle();
+  if (demo && tab) await press(r, tab);
   return r;
 }
 

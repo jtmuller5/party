@@ -34,3 +34,20 @@ export function usePref<T>(key: string, initial: T): [T, (v: T) => void, boolean
   };
   return [value, set, ready];
 }
+
+const session = new Map<string, unknown>();
+/** Forget every [useSession] value, as a fresh start of the app does. For the tests. */
+export const resetSession = () => session.clear();
+
+/**
+ * A choice kept while the app runs and forgotten when it closes: folding the phone swaps the
+ * whole layout, and the place you were in must not go with it.
+ */
+export function useSession<T>(key: string, initial: T): [T, (v: T) => void] {
+  const [value, setValue] = useState<T>(() => (session.has(key) ? (session.get(key) as T) : initial));
+  const set = (v: T) => {
+    session.set(key, v);
+    setValue(v);
+  };
+  return [value, set];
+}

@@ -15,7 +15,7 @@ import {Chats, chatsLine, useChats} from '../chats/Chats';
 import {useForYou} from '../foryou/ForYou';
 import ForYouScreen from '../foryou/ForYouScreen';
 import {Navigator, useNav} from '../nav';
-import {usePref} from '../prefs';
+import {usePref, useSession} from '../prefs';
 import {useSeen} from '../seen';
 import {partyData, refresh, usePartyData} from '../store';
 import {useTheme} from '../theme';
@@ -58,7 +58,7 @@ export const listWidthFor = (window: number) => Math.round(Math.max(240, Math.mi
 /**
  * THE WIDE LAYOUT (the Fold open, a tablet). 2026-12-04: a list of projects beside a
  * grid of the same projects said everything twice. So: a rail of destinations on the left
- * (a + for a new chat, Projects, Competitions, Chats, Settings), and under Projects
+ * (a + for a new chat, Parties, Projects, Competitions, Chats, Settings), and under Projects
  *
  *   - nothing chosen: the projects as a grid, the whole width;
  *   - a project chosen: its page as the list (what waits on you, its sessions and chats,
@@ -75,9 +75,8 @@ export default function WideShell() {
   const d = usePartyData();
   const insets = useSafeAreaInsets();
   const win = useWindowDimensions();
-  const [stored, setDest] = usePref<Dest>('wide.dest', 'projects');
-  // A place since removed (Projects & folders, For you) opens the grid.
-  const dest: Dest = (['projects', 'parties', 'competitions', 'chats', 'settings'] as Dest[]).includes(stored) ? stored : 'projects';
+  // Opens on the parties, as the phone's one-page layout does.
+  const [dest, setDest] = useSession<Dest>('wide.dest', 'parties');
   const [listOpen, setListOpen] = usePref<boolean>('wide.listOpen', true);
   const chats = useChats(dest === 'chats');
   const forYou = useForYou();
@@ -262,8 +261,8 @@ export default function WideShell() {
           style={({pressed}) => ({width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: pressed ? t.accentSoft : t.surfaceHigh, marginBottom: 18})}>
           <Plus color={t.text} size={24} strokeWidth={2.25} />
         </Pressable>
-        <RailItem icon={LayoutGrid} label="Projects" active={dest === 'projects'} badge={d.projects.filter(needsYou).length} onPress={() => go('projects')} />
         <RailItem icon={PartyPopper} label="Parties" active={dest === 'parties'} badge={(parties.parties ?? []).filter(waitsForYou).length} onPress={() => go('parties')} />
+        <RailItem icon={LayoutGrid} label="Projects" active={dest === 'projects'} badge={d.projects.filter(needsYou).length} onPress={() => go('projects')} />
         <RailItem icon={Trophy} label="Competitions" active={dest === 'competitions'} badge={competitions.list?.length ?? 0} onPress={() => go('competitions')} />
         <RailItem icon={MessagesSquare} label="Chats" active={dest === 'chats'} onPress={() => go('chats')} />
         <View style={{flex: 1}} />
