@@ -32,7 +32,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from . import xp
-from .projects import all_projects, project_of
+from .projects import all_projects, locator, project_of
 from .state import Party, party
 
 router = APIRouter()
@@ -112,8 +112,9 @@ def _interactive(r) -> bool:
     return bool(r["attended"] or not ep or not ep.startswith("sdk"))
 
 
-def agent_row(r, projects: list[dict]) -> dict:
-    p = project_of(r["cwd"], r["machine"], projects)
+def agent_row(r, projects: list[dict], where=None) -> dict:
+    """`where`: a `locator` of the projects, for a caller with many rows."""
+    p = (where or locator(projects))(r["cwd"], r["machine"])
     return {"session_id": r["session_id"], "machine": r["machine"], "cwd": r["cwd"],
             "project_id": p["id"] if p else None, "branch": r["branch"],
             "title": r["title"] or r["name"] or _folder(r["cwd"]) or r["session_id"][:8],
@@ -269,8 +270,9 @@ def list_agents_for(app: Party, project_id: Optional[str] = None, include_all: b
         for c in conn.execute("SELECT * FROM cards WHERE status = 'open' ORDER BY id"):
             cards.setdefault(c["session_id"], []).append(card_row(c))
     out = []
+    where = locator(projects)
     for r in rows:
-        a = agent_row(r, projects)
+        a = agent_row(r, projects, where)
         a["cards"] = cards.get(r["session_id"], [])
         live = (r["status"] != "ended" and now - r["seen_at"] < STALE_AFTER and _interactive(r)
                 and r["session_id"] not in chat_sessions)

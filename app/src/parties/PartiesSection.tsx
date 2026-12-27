@@ -18,7 +18,7 @@ export function useParties(projectId = '') {
     const got = await partiesApi.list(projectId);
     return Array.isArray(got) ? got : [];
   }, [projectId]);
-  const {data, error, load} = usePolled(get, 10000);
+  const {data, error, load} = usePolled(get, 10000, `parties-${projectId}`);
   return {parties: data, error, load};
 }
 

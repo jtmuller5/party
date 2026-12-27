@@ -56,6 +56,7 @@ export async function loadConnection(): Promise<Connection | null> {
 
 export async function saveConnection(c: Connection | null) {
   conn = c;
+  answers.clear();
   if (c) await AsyncStorage.setItem(KEY, JSON.stringify(c));
   else await AsyncStorage.removeItem(KEY);
   widgetConnection(c);
@@ -100,6 +101,11 @@ export function errorText(e: unknown): string {
   return String(e);
 }
 
+/** The last answer to each GET, by address: sent back as "still this?", an unchanged page is
+ * an empty 304 instead of its whole 300 KB again (server/party_server/slim.py). */
+const answers = new Map<string, {tag: string; text: string}>();
+const ANSWERS_KEPT = 24;
+
 const TIMEOUT_MS = 15000;
 /** A model writes the answer to these, and the server may first wait for its gateway to restart. */
 const WRITTEN = /\/draft$/;
@@ -114,16 +120,26 @@ export async function call<T>(method: string, path: string, body?: unknown, over
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), WRITTEN.test(path) ? WRITTEN_TIMEOUT_MS : TIMEOUT_MS) : null;
   try {
-    const r = await fetch(`${c.url}${path}`, {
+    const url = `${c.url}${path}`;
+    const had = method === 'GET' ? answers.get(url) : undefined;
+    const r = await fetch(url, {
       method,
       headers: {
         Authorization: `Bearer ${c.token}`,
+        ...(had ? {'If-None-Match': had.tag} : {}),
         ...(body !== undefined ? {'Content-Type': 'application/json'} : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: ctrl?.signal,
     });
+    if (had && r.status === 304) return JSON.parse(had.text) as T;
     const text = await r.text();
+    const tag = method === 'GET' && r.ok ? r.headers?.get?.('etag') : null;
+    if (tag) {
+      answers.delete(url); // to the end of the line: the oldest goes first
+      answers.set(url, {tag, text});
+      if (answers.size > ANSWERS_KEPT) answers.delete(answers.keys().next().value!);
+    }
     if (!r.ok) {
       let why = `Failed (${r.status})`;
       try {

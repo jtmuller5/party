@@ -26,7 +26,7 @@ export default function ThreadScreen({partyId, threadId, title, agents, lead, on
   const insets = useSafeAreaInsets();
   const conn = useConnection();
   const get = useCallback(() => partiesApi.thread(partyId, threadId), [partyId, threadId]);
-  const {data, error, load, put} = usePolled(get, 5000);
+  const {data, error, load, put} = usePolled(get, 5000, `thread-${partyId}-${threadId}`);
   const openAgent = useOpenAgent(partyId, onChanged);
   const send = async ({text}: {text: string}) => {
     try {

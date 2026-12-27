@@ -60,7 +60,7 @@ export default function CrewScreen({id, first = '', onChanged}: {id: string; /**
   const nav = useNav();
   const insets = useSafeAreaInsets();
   const get = useCallback(() => partiesApi.get(id), [id]);
-  const {data, error, load} = usePolled(get, 5000);
+  const {data, error, load} = usePolled(get, 5000, `party-${id}`);
   const [chosen, setChosen] = useState(first);
   const [listing, setListing] = useState(false);
   const changed = () => {

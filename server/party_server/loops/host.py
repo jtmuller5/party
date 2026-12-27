@@ -341,6 +341,9 @@ def memory_max_for(conn, project_id: Optional[str]) -> Optional[str]:
     return None if val.lower() in _NO_CAP else val
 
 
+CPU_WEIGHT = 20   # of systemd's usual 100
+
+
 def scope_name(chat_id: str) -> str:
     return "party-run-%s" % "".join(ch for ch in str(chat_id) if ch.isalnum() or ch in "-_")
 
@@ -352,6 +355,8 @@ def capped(cmd: list[str], cap: Optional[str], chat_id: str) -> list[str]:
     unit = scope_name(chat_id)
     subprocess.run(["systemctl", "--user", "stop", unit + ".scope"], capture_output=True)
     return ["systemd-run", "--user", "--scope", "--quiet", "--unit=" + unit,
+            # Its tests and builds give way to this server and to whoever is at the machine.
+            "--property=CPUWeight=%d" % CPU_WEIGHT,
             "--property=MemoryMax=%s" % cap, "--property=MemorySwapMax=0", "--"] + cmd
 
 

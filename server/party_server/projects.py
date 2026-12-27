@@ -42,31 +42,60 @@ def _same_machine(a: str, b: str) -> bool:
     return a.startswith(b) or b.startswith(a)
 
 
+_real: dict[str, tuple[float, str]] = {}   # path -> (when, where its links lead)
+REAL_FOR = 60
+
+
 def _paths(p: dict) -> list[str]:
+    """A project's path, and where it really is when that is another place. The disk is asked
+    once a minute: this runs for every session of every project (2026-12-27: 2 s a read)."""
     path = p["path"].rstrip("/") or "/"
-    out = [path]
-    try:
-        real = os.path.realpath(path)
-        if real != path:
-            out.append(real)
-    except OSError:
-        pass
-    return out
+    now = time.monotonic()
+    hit = _real.get(path)
+    if hit is None or now - hit[0] > REAL_FOR:
+        try:
+            real = os.path.realpath(path)
+        except OSError:
+            real = path
+        if len(_real) > 5000:
+            _real.clear()
+        hit = _real[path] = (now, real)
+    return [path] if hit[1] == path else [path, hit[1]]
+
+
+def locator(projects: list[dict]):
+    """`project_of` for many sessions at once: each folder is looked up once, by walking up
+    from it, instead of being held against every project."""
+    at: dict[str, list[dict]] = {}
+    for p in projects:
+        if p.get("path"):
+            for path in _paths(p):
+                at.setdefault(path, []).append(p)
+    known: dict[tuple[str, str], Optional[dict]] = {}
+
+    def find(cwd: str, machine: str) -> Optional[dict]:
+        key = (cwd or "", machine or "")
+        if key not in known:
+            known[key] = _climb(*key)
+        return known[key]
+
+    def _climb(cwd: str, machine: str) -> Optional[dict]:
+        here = cwd.rstrip("/") or ("/" if cwd else "")
+        while here:
+            for p in at.get(here, ()):
+                if _same_machine(machine, p.get("machine", "")):
+                    return p
+            if here == "/" or "/" not in here:
+                return None
+            here = here.rsplit("/", 1)[0] or "/"
+        return None
+
+    return find
 
 
 def project_of(cwd: str, machine: str, projects: list[dict]) -> Optional[dict]:
     """The deepest project whose path contains `cwd`, on the same machine, or None."""
-    cwd = (cwd or "").rstrip("/") or ("/" if cwd else "")
-    if not cwd:
-        return None
-    best, best_len = None, -1
-    for p in projects:
-        if not p.get("path") or not _same_machine(machine, p.get("machine", "")):
-            continue
-        for path in _paths(p):
-            if (cwd == path or cwd.startswith(path.rstrip("/") + "/")) and len(path) > best_len:
-                best, best_len = p, len(path)
-    return best
+    return locator(projects)(cwd, machine) if cwd else None
 
 
 # --- Rows ----------------------------------------------------------------------------
@@ -139,8 +168,9 @@ def decorate(app: Party, conn, projects: list[dict]) -> list[dict]:
         "SELECT c.project_id, MAX(m.created_at) t FROM messages m JOIN chats c ON c.id = m.chat_id"
         " GROUP BY c.project_id")}
     last_agent: dict[str, float] = {}
-    for a in conn.execute("SELECT cwd, machine, seen_at FROM agents"):
-        p = project_of(a["cwd"], a["machine"], every)
+    where = locator(every)
+    for a in conn.execute("SELECT cwd, machine, MAX(seen_at) seen_at FROM agents GROUP BY cwd, machine"):
+        p = where(a["cwd"], a["machine"])
         if p:
             last_agent[p["id"]] = max(last_agent.get(p["id"], 0), a["seen_at"])
     requests_open = app.requests.open_counts()
@@ -148,7 +178,7 @@ def decorate(app: Party, conn, projects: list[dict]) -> list[dict]:
     request_change = app.requests.last_change()
     drops_waiting = app.drops.waiting_counts()
     drop_change = app.drops.last_change()
-    agents_needing = {p["id"] for p in (project_of(a["cwd"], a["machine"], every) for a in conn.execute(
+    agents_needing = {p["id"] for p in (where(a["cwd"], a["machine"]) for a in conn.execute(
         "SELECT cwd, machine FROM agents WHERE status = 'needs_you'")) if p}
     from .parties import store as party_store
     parties_waiting = party_store.projects_waiting(conn)
@@ -163,7 +193,7 @@ def decorate(app: Party, conn, projects: list[dict]) -> list[dict]:
     sessions_working: dict[str, int] = {}
     fresh = time.time() - STALE_AFTER
     for a in conn.execute("SELECT * FROM agents WHERE status = 'working' AND seen_at > ?", (fresh,)):
-        p = project_of(a["cwd"], a["machine"], every) if _interactive(a) else None
+        p = where(a["cwd"], a["machine"]) if _interactive(a) else None
         if p:
             sessions_working[p["id"]] = sessions_working.get(p["id"], 0) + 1
     failed = {r["project_id"]: r["n"] for r in conn.execute(

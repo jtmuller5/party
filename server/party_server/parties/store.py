@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS party_posts (
     updated_at REAL NOT NULL                   -- a thread's last activity
 );
 CREATE INDEX IF NOT EXISTS party_posts_party ON party_posts(party_id, parent_id);
+CREATE INDEX IF NOT EXISTS party_posts_thread ON party_posts(parent_id, kind);
 
 -- The user's own agents (roster.py).
 CREATE TABLE IF NOT EXISTS party_roster (

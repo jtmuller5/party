@@ -58,7 +58,7 @@ export default function PartyRoomScreen({
   const nav = useNav();
   const insets = useSafeAreaInsets();
   const get = useCallback(() => partiesApi.get(id), [id]);
-  const {data, error, load} = usePolled(get, 5000);
+  const {data, error, load} = usePolled(get, 5000, `party-${id}`);
   const [sheet, setSheet] = useState<'settings' | 'add' | 'crash' | 'fire' | 'models' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const minutes = useMinutes();

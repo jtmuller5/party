@@ -4,7 +4,7 @@ import {ModelLogo, modelMaker} from 'chatkit';
 import {PartyPopper, Bot, Code, Cpu, Crown, LucideIcon, Search, ShieldCheck, TestTubeDiagonal, User} from 'lucide-react-native';
 
 import {AuthorRole, CheckState, checkText, ModelKey, MODEL_KEYS, canCheck, Party, tooSmall, PartyAgent, PartyModels, PartyPools} from '../api/parties';
-import {errorText} from '../api/client';
+import {Connection, currentConnection, errorText} from '../api/client';
 import {Heading, Note, Select, SelectMany} from '../loops/loop/form';
 import {modelOptions, useModels} from '../loops/loop/store';
 import {usePartyData} from '../store';
@@ -54,32 +54,54 @@ export function useMinutes(): number {
   return n;
 }
 
-/** Reads [get] now and every [ms] while mounted. What was read stays when a read fails. */
-export function usePolled<T>(get: () => Promise<T>, ms: number) {
-  const [data, setData] = useState<T | null>(null);
+/** What each page last showed, by its key, while the app runs: it is there again at once. */
+const shownBefore = new Map<string, {of: Connection | null; data: unknown}>();
+export const forgetShown = () => shownBefore.clear();
+
+/**
+ * Reads [get] now and every [ms] while mounted. What was read stays when a read fails. With a
+ * [key], a page opened again starts from what it last showed.
+ *
+ * On a slow line an answer can take longer than [ms]. So a tick waits for the read before it,
+ * and an answer is dropped only for one asked for LATER that is already here: until 2026-12-27
+ * each tick threw away the read under way, and a party never loaded.
+ */
+export function usePolled<T>(get: () => Promise<T>, ms: number, key?: string) {
+  const [data, setData] = useState<T | null>(() => {
+    const had = key ? shownBefore.get(key) : undefined;
+    return had && had.of === currentConnection() ? (had.data as T) : null;
+  });
   const [error, setError] = useState('');
   const live = useRef(true);
-  // Only the newest answer counts: a slow read must not undo what a later one brought.
   const asked = useRef(0);
+  const answered = useRef(0);
+  const under = useRef(0);
   const load = useCallback(async () => {
     const mine = ++asked.current;
+    under.current++;
     try {
       const got = await get();
-      if (!live.current || mine !== asked.current) return;
+      if (!live.current || mine < answered.current) return;
+      answered.current = mine;
       setData(was => keepSame(was, got));
       setError('');
     } catch (e) {
       if (live.current && mine === asked.current) setError(errorText(e));
+    } finally {
+      under.current--;
     }
   }, [get]);
   const put = useCallback((v: T) => {
-    asked.current++;
+    answered.current = ++asked.current;
     setData(v);
   }, []);
   useEffect(() => {
+    if (key && data !== null) shownBefore.set(key, {of: currentConnection(), data});
+  }, [key, data]);
+  useEffect(() => {
     live.current = true;
     load();
-    const timer = setInterval(load, ms);
+    const timer = setInterval(() => under.current || load(), ms);
     return () => {
       live.current = false;
       clearInterval(timer);

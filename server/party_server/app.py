@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from . import __version__, agents, branch, competition_board, competition_control, competition_models, competition_traces, competition_feedback, competition_human, competition_bracket, competition_draft, competitions, loops, chats, drops, fsapi, handoff, icons, models, new_app, parties, projects, releases, reports, requests_files, roots, todos, uploads, xp
 from .auth import require_token
 from .config import Config
+from .slim import Slim
 from .state import Party
 
 
@@ -43,6 +44,7 @@ def create_app(config: Config) -> FastAPI:
 
     app = FastAPI(title="Party", version=__version__, lifespan=lifespan,
                   dependencies=[Depends(require_token)])
+    app.add_middleware(Slim)
     app.state.party = app_state
     app.state.config = config
 
