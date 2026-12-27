@@ -165,7 +165,6 @@ CREATE TABLE IF NOT EXISTS party_watch (
     recent           TEXT NOT NULL DEFAULT '[]',
     window           TEXT NOT NULL DEFAULT '[]',
     repeat_told      INTEGER NOT NULL DEFAULT 0,
-    repeat_signature TEXT NOT NULL DEFAULT '',
     change_key       TEXT NOT NULL DEFAULT '',
     last_activity    REAL NOT NULL DEFAULT 0,
     last_change      REAL NOT NULL DEFAULT 0,

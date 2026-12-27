@@ -41,6 +41,12 @@ def eng(room):
     return room.c.app.state.party.parties
 
 
+def settled(room, chat_id):
+    """The fake has said all it will before it holds: nothing more moves its clock."""
+    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ? AND pending LIKE '%README.md%'", chat_id)
+             and room.db("SELECT 1 FROM steps WHERE chat_id = ? AND name = 'Bash'", chat_id))
+
+
 def age(room, chat_id, seconds):
     with room.c.app.state.party.conn() as conn:
         conn.execute("UPDATE party_watch SET last_activity = ?, silence_told = 0 WHERE chat_id = ?",
@@ -108,7 +114,7 @@ def test_an_edit_between_identical_commands_is_not_repetition(room):
 def test_silence_wakes_the_coordinator_once_without_interrupting(room):
     start(room, "ordinary work")
     chat = room.agent("Researcher 1")["chat_id"]
-    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    settled(room, chat)
     age(room, chat, monitor.SILENCE_AFTER + 1)
     monitor.tick(eng(room), time.time())
     room.say("coordinator")
@@ -150,7 +156,7 @@ def test_an_agent_queued_for_a_place_is_exempt(env, client, project):
 def test_a_long_command_with_output_is_not_silent(room):
     start(room, "FAKE:long-output")
     chat = room.agent("Researcher 1")["chat_id"]
-    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    wait_for(lambda: room.db("SELECT 1 FROM steps WHERE chat_id = ? AND summary = 'output 19'", chat))
     age(room, chat, monitor.SILENCE_AFTER - 1)
     monitor.tick(eng(room), time.time())
     assert not silent_notices(room)
@@ -172,7 +178,7 @@ def test_reading_and_thinking_progress_is_not_silence(room, role, name):
     room.until(name, "working")
     room.say("coordinator")
     chat = room.agent(name)["chat_id"]
-    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    settled(room, chat)
     age(room, chat, monitor.SILENCE_AFTER - 1)
     monitor.tick(eng(room), time.time())
     assert not silent_notices(room)
@@ -182,7 +188,7 @@ def test_reading_and_thinking_progress_is_not_silence(room, role, name):
 def test_restart_recovers_without_a_silence_notice(room):
     start(room, "ordinary work")
     chat = room.agent("Researcher 1")["chat_id"]
-    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    settled(room, chat)
     age(room, chat, monitor.SILENCE_AFTER + 1)
     eng(room).recover()
     monitor.tick(eng(room), time.time())
@@ -194,7 +200,7 @@ def test_restart_recovers_without_a_silence_notice(room):
 def test_user_stop_is_not_overridden(room):
     start(room, "ordinary work")
     chat = room.agent("Researcher 1")["chat_id"]
-    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    settled(room, chat)
     age(room, chat, monitor.SILENCE_AFTER + 1)
     room.call("stop_agent", agent="Researcher 1")
     monitor.tick(eng(room), time.time())
@@ -206,7 +212,7 @@ def test_user_stop_is_not_overridden(room):
 def test_coordinator_silence_only_tells_the_user_once(room):
     chat = room.get()["party"]["coordinator_chat"]
     wait_for(lambda: room.get()["party"]["coordinator_busy"])
-    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    settled(room, chat)
     age(room, chat, monitor.SILENCE_AFTER + 1)
     monitor.tick(eng(room), time.time())
     monitor.tick(eng(room), time.time())
@@ -295,7 +301,7 @@ def test_file_edit_and_commit_reset_silence(env, client, project):
     room.until("Engineer 1", "working")
     room.say("coordinator")
     chat = room.agent("Engineer 1")["chat_id"]
-    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    settled(room, chat)
     workdir = room.db("SELECT workdir FROM party_members WHERE party_id = ? AND name = 'Engineer 1'", room.id)[0]["workdir"]
     monitor.tick(eng(room), time.time())   # what the folder looks like to begin with
     age(room, chat, monitor.SILENCE_AFTER + 1)
@@ -312,6 +318,7 @@ def test_file_edit_and_commit_reset_silence(env, client, project):
 def test_a_forum_post_resets_silence(room):
     start(room, "ordinary work")
     agent = room.agent("Researcher 1")
+    settled(room, agent["chat_id"])
     age(room, agent["chat_id"], monitor.SILENCE_AFTER + 1)
     room.call("forum_comment", who="Researcher 1", thread=agent["thread_id"], body="A new finding")
     monitor.tick(eng(room), time.time())
@@ -327,4 +334,67 @@ def test_coordinator_repetition_interrupts_once_and_then_stalls(room):
     wait_for(lambda: room.get()["party"]["status"] == "stalled")
     assert "again after I interrupted" in room.get()["party"]["note"]
     assert len(interruptions(room)) == 1
+    cleanup(room)
+
+
+def test_the_tick_interrupts_a_loop_that_is_not_exact_once(room):
+    start(room, "ordinary work")
+    chat = room.agent("Researcher 1")["chat_id"]
+    settled(room, chat)
+    now = time.time()
+    history = [{"sig": f"s{i % 2}", "call": f"c{i % 2}", "result": "r", "summary": "git status", "change": False,
+                "at": now - monitor.SILENCE_AFTER - 100 + i * 100} for i in range(28)]
+    with room.c.app.state.party.conn() as conn:
+        conn.execute("UPDATE party_watch SET window = ? WHERE chat_id = ?", (json.dumps(history), chat))
+        conn.commit()
+    monitor.tick(eng(room), now)
+    monitor.tick(eng(room), now)
+    said = room.heard("Researcher 1", "Party stopped you")
+    assert "kept coming back for 45 minutes" in said and "git status" in said
+    assert len(interruptions(room)) == 1
+    cleanup(room)
+
+
+def test_a_stopped_party_and_a_crash_review_are_left_alone(room):
+    start(room, "ordinary work")
+    chat = room.agent("Researcher 1")["chat_id"]
+    settled(room, chat)
+    age(room, chat, monitor.SILENCE_AFTER + 1)
+    with room.c.app.state.party.conn() as conn:
+        conn.execute("UPDATE parties SET crash = 'review' WHERE id = ?", (room.id,))
+        conn.commit()
+    monitor.tick(eng(room), time.time())
+    assert not silent_notices(room)
+    with room.c.app.state.party.conn() as conn:
+        conn.execute("UPDATE parties SET crash = '' WHERE id = ?", (room.id,))
+        conn.commit()
+    room.c.post(f"/parties/{room.id}/stop")
+    monitor.tick(eng(room), time.time())
+    assert not silent_notices(room)
+    assert room.agent("Researcher 1")["status"] == "stopped"
+    cleanup(room)
+
+
+def test_a_stuck_agent_does_not_leave_the_party_waiting_for_nothing(room):
+    start(room, "FAKE:repeat")
+    room.until("Researcher 1", "stuck")
+    room.say("coordinator", "Noted.")
+    room.say("coordinator", "Noted.")
+    assert "Researcher 1 is stuck" in room.heard("Coordinator", "Nobody is working")
+    cleanup(room)
+
+
+def test_the_user_writing_to_a_too_full_agent_reaches_a_briefed_new_session(room):
+    start(room, "Look into the geese.")
+    chat = room.agent("Researcher 1")["chat_id"]
+    room.say("member", "FAKE: fine")
+    room.until("Researcher 1", "checking")
+    room.say("checker", "OK")
+    room.until("Researcher 1", "done")
+    room.say("coordinator")
+    room.call("message_agent", agent="Researcher 1", message="FAKE:context-error")
+    room.until("Researcher 1", "failed")
+    assert room.c.post(f"/chats/{chat}/messages", json={"text": "What happened?"}).status_code == 202
+    run = wait_for(lambda: [r for r in room.env.runs() if r.get("event") == "start" and "What happened?" in r["prompt"]])[-1]
+    assert "too full" in run["prompt"] and "Look into the geese." in run["prompt"] and "--resume" not in run["argv"]
     cleanup(room)

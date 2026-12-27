@@ -102,10 +102,10 @@ def _json(value) -> str:
 
 def _save(conn, chat_id: str, w: dict) -> None:
     conn.execute("UPDATE party_watch SET turn = ?, pending = ?, recent = ?, window = ?, repeat_told = ?, "
-                 "repeat_signature = ?, change_key = ?, last_activity = ?, last_change = ?, post_seen = ?, silence_told = ? "
+                 "change_key = ?, last_activity = ?, last_change = ?, post_seen = ?, silence_told = ? "
                  "WHERE chat_id = ?",
                  (w["turn"], _json(w["pending"]), _json(w["recent"]), _json(w["window"]),
-                  w["repeat_told"], w["repeat_signature"], w["change_key"], w["last_activity"],
+                  w["repeat_told"], w["change_key"], w["last_activity"],
                   w["last_change"], w["post_seen"], w["silence_told"], chat_id))
 
 
@@ -329,6 +329,8 @@ def tick(eng, now: float) -> None:
             if r["workdir"]:
                 changes[r["id"]] = workspace.activity(r["workdir"])
     repeat_at, silence_after = eng.app.config.repeat_at, eng.app.config.silence_after
+    # Asked before the transaction: the runner writes to the database under its own lock.
+    busy = set(eng.app.runner.busy_chats())
     with eng._tx() as tx:
         for p in tx.conn.execute("SELECT * FROM parties WHERE status IN ('running', 'stalled')").fetchall():
             if p["crash"]:
@@ -336,7 +338,7 @@ def tick(eng, now: float) -> None:
             for m in store.members(tx.conn, p["id"]):
                 if m["status"] != "working" or not m["chat_id"] or p["status"] != "running":
                     continue
-                if not eng.app.runner.is_busy(m["chat_id"]):
+                if m["chat_id"] not in busy:
                     continue
                 refresh_activity(tx.conn, m, now, changes.get(m["id"], ""))
                 action = _window_action(tx.conn, m["chat_id"], now, repeat_at, silence_after)
@@ -351,7 +353,7 @@ def tick(eng, now: float) -> None:
                         + last_steps(tx.conn, m["chat_id"]))
                 eng._event(tx, p["id"], text)
             chat_id = p["coordinator_chat"]
-            if p["status"] != "running" or not chat_id or not eng.app.runner.is_busy(chat_id):
+            if p["status"] != "running" or chat_id not in busy:
                 continue
             coordinator = {"chat_id": chat_id, "party_id": p["id"], "name": store.COORDINATOR}
             refresh_activity(tx.conn, coordinator, now)

@@ -560,7 +560,9 @@ class Engine:
         news = self._news(tx, m["party_id"], m["name"], m["seen_post"], "party_members", m["id"], text)
         self._say(tx, m["chat_id"], text + news)
         store.update(tx.conn, "party_members", m["id"], status="working", checked_at=time.time())
-        if interrupt and self.app.runner.is_busy(m["chat_id"]):
+        if interrupt:
+            # Not asked first whether it is busy: this transaction holds the database, and the
+            # runner holds its lock while it writes to it. Stopping an idle chat does nothing.
             tx.stops.append(m["chat_id"])
 
     def _afresh(self, tx, m) -> str:
