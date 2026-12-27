@@ -391,6 +391,44 @@ def test_the_turn_limit_stops_it(room):
     room.say("coordinator")
     wait_for(lambda: room.get()["party"]["status"] == "stopped")
     assert "the limit" in room.get()["party"]["note"]
+    assert "300 more" in room.get()["party"]["note"]
+    # Its agents hear why, and not that the user did it.
+    refused = room.call("list_agents", code=409)
+    assert "turn limit" in refused and "the user stopped" not in refused
+    room.c.post(f"/parties/{room.id}/resume")
+    assert "reached its turn limit" in room.heard("Coordinator", "started it again")
+    assert room.db("SELECT turn_limit n FROM parties")[0]["n"] == 301
+    room.c.post(f"/parties/{room.id}/stop")
+    assert "the user stopped" in room.call("list_agents", code=409)
+
+
+def test_the_user_hears_before_the_limit(room):
+    near = "SELECT body FROM loop_notifications WHERE title = 'Party near its limit'"
+    assert room.db("SELECT turn_limit n FROM parties")[0]["n"] == 1000
+    room.call("create_agent", role="researcher", title="A", task="a")
+    with room.c.app.state.party.conn() as conn:
+        conn.execute("UPDATE parties SET turn_limit = turns + 52")
+        conn.commit()
+    room.say("coordinator")
+    wait_for(lambda: room.db("SELECT turn_limit - turns n FROM parties")[0]["n"] == 51)
+    assert not room.db(near)
+    room.say("member", "done")
+    wait_for(lambda: room.db(near))
+    assert "50 turns are left" in room.db(near)[0]["body"]
+    room.say("checker", "OK: fine")
+    room.say("coordinator")
+    wait_for(lambda: room.db("SELECT turn_limit - turns n FROM parties")[0]["n"] < 50)
+    assert len(room.db(near)) == 1 and room.get()["party"]["status"] == "running"
+
+
+def test_an_older_party_gets_todays_limit(room):
+    from party_server.parties import store
+    with room.c.app.state.party.conn() as conn:
+        for had, has in ((300, 1000), (1300, 1300)):
+            conn.execute("UPDATE parties SET turn_limit = ?", (had,))
+            store.migrate(conn)
+            assert conn.execute("SELECT turn_limit FROM parties").fetchone()[0] == has
+        conn.commit()
 
 
 def test_an_interrupt_stops_the_turn_and_is_read_next(room):

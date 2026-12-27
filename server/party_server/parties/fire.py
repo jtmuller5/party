@@ -74,7 +74,7 @@ def fire(eng: "Engine", tx, p, model: Optional[str], words: str) -> None:
     memory.issue(tx.conn, p["id"], None, "user", "The user fired the coordinator before you" + (f": {words}" if words else ""))
     if p["status"] == "stalled":
         store.update(tx.conn, "parties", p["id"], status="running", note="", ended_at=None,
-                     turn_limit=max(p["turn_limit"], p["turns"] + 100))
+                     turn_limit=max(p["turn_limit"], p["turns"] + store.MORE_TURNS))
         tx.fill.add(p["id"])
     going = p["status"] in ("running", "stalled")
     store.add_update(tx.conn, p["id"], "You fired the coordinator, and a new one is taking over" if going else "You fired the coordinator, and a new one is ready",
