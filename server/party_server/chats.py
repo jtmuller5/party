@@ -252,6 +252,17 @@ class ChatRunner:
         _kill_group(proc.pid)
         return True
 
+    def halt(self, chat_id: str, turn: int) -> bool:
+        """Stop this very turn for a party's watcher: False when it is not the one running or
+        was stopped already, so nothing is started again behind a stop."""
+        with self._lock:
+            proc = self._procs.get(chat_id)
+            if proc is None or self._turns.get(chat_id) != turn or chat_id in self._stopped:
+                return False
+            self._stopped.add(chat_id)
+        _kill_group(proc.pid)
+        return True
+
     def wait_idle(self, chat_id: str, timeout: float = 10) -> bool:
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -474,7 +485,7 @@ class ChatRunner:
                 tries = party_monitor.retries(ev) or tries
                 if chat["source"] == "party":
                     try:
-                        self.app.parties.observe_event(chat_id, ev, msg["turn"])
+                        self.app.parties.observe_event(chat_id, ev, msg["turn"], msg["kind"])
                     except Exception as e:  # noqa: BLE001 -- watching must not kill a turn
                         print(f"party: watching {chat_id} failed: {e!r}", file=sys.stderr, flush=True)
                 sid = ev.get("session_id")
@@ -527,7 +538,7 @@ class ChatRunner:
             self._finish(chat_id, msg, error=f"the turn ran past {int(timeout)} s and was stopped")
         elif result is not None and not result.get("is_error"):
             self._finish(chat_id, msg, reply=str(result.get("result") or ""), questions=asked)
-        elif party_monitor.failure(result, tries):
+        elif chat["source"] == "party" and party_monitor.failure(result, tries):
             self._finish(chat_id, msg, error=party_monitor.failure(result, tries))
         elif cap and result is None and proc.returncode in (-9, 137, -15, 143):
             self._finish(chat_id, msg, error=loophost.MEMORY_CAP_ERROR % cap

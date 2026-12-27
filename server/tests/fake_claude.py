@@ -66,7 +66,14 @@ try:
     out('[claude-code:unrecognized_model] {"model": "fake", "session_id": "not-this-one"}')
     out({"notice": "a JSON object that is not part of the stream"})
     out({"type": "system", "subtype": "init", "session_id": sid, "cwd": os.getcwd()})
-    special = any(x in trigger or x in prompt for x in
+    # `script:name` prints the events of <locks>/name.json; the turn after an interruption
+    # prints after.json instead, when there is one.
+    script = re.search(r"script:(\w+)", trigger)
+    script = script.group(1) if script else ""
+    if ("Party stopped you" in prompt or "Party stopped your turn" in prompt) and os.path.exists(
+            os.path.join(lock_dir, "after.json")):
+        script = "after"
+    special = script or any(x in trigger or x in prompt for x in
                   ("repeat", "parallel", "changing-poll", "edit-between", "context-error", "retry-error", "api-recover", "long-output",
                    "Party stopped"))
     if not special:
@@ -75,7 +82,16 @@ try:
             {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls -la"}}]}})
         out({"type": "user", "session_id": sid, "message": {"content": [
             {"type": "tool_result", "tool_use_id": "t1", "content": "README.md"}]}})
-    if "repeat" in trigger or "Party stopped you because" in prompt or "Party stopped your turn" in prompt:
+    if script:
+        for item in json.load(open(os.path.join(lock_dir, script + ".json"))):
+            if "sleep" in item:
+                time.sleep(item["sleep"])
+            elif "gate" in item:
+                while not os.path.exists(os.path.join(lock_dir, item["gate"])):
+                    time.sleep(0.02)
+            else:
+                out(item)
+    elif "repeat" in trigger or "Party stopped you because" in prompt or "Party stopped your turn" in prompt:
         for n in range(12):
             out({"type": "assistant", "session_id": sid, "message": {"content": [
                 {"type": "tool_use", "id": f"repeat-{n}", "name": "Bash", "input": {"command": "printf same"}}]}})

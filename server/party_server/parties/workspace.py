@@ -88,9 +88,10 @@ def activity(folder: str) -> str:
     sha = head(folder) if folder else ""
     if not sha:
         return ""
-    status = git(folder, "status", "--porcelain")[1]
-    diff = git(folder, "diff", "HEAD")[1]
-    _, untracked = git(folder, "ls-files", "--others", "--exclude-standard", "-z")
+    # No optional locks: this runs beside an agent at work, whose own commit must not fail.
+    status = git(folder, "--no-optional-locks", "status", "--porcelain")[1]
+    diff = git(folder, "--no-optional-locks", "diff", "HEAD")[1]
+    _, untracked = git(folder, "--no-optional-locks", "ls-files", "--others", "--exclude-standard", "-z")
     stamps = []
     for rel in untracked.split("\0"):
         if not rel:
