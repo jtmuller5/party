@@ -416,6 +416,9 @@ class ChatRunner:
         timeout = loopmod.run_timeout_for(chat["model"]) if run else self.app.config.turn_timeout
         began = time.time()
         command = loophost.capped(self._args(chat, model, runs, msg), cap, chat_id)
+        # Before there is a process: this can wait for a party's lock, and `claude` gives up on a
+        # message that is not there within 3 s (2026-12-27: 19 turns failed after a restart).
+        words = self.app.parties.typed(chat, msg) + note
         if self._closing:
             return   # the server is going down: the message stays queued for the next one
         try:
@@ -473,7 +476,7 @@ class ChatRunner:
         asked: list[dict] = []
         try:
             try:
-                proc.stdin.write(self.app.parties.typed(chat, msg) + note)
+                proc.stdin.write(words)
                 proc.stdin.close()
             except (BrokenPipeError, OSError):
                 pass
