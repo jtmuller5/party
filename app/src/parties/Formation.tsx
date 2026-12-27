@@ -6,6 +6,7 @@ import type {AgentRole} from '../api/parties';
 import {roleLabel} from '../api/roster';
 import {Figure} from './Figure';
 import {Look, lookFrom} from './look';
+import {ICONS} from './pieces';
 
 /** The floor is stone by lamplight in the light theme and the dark one. */
 export const NIGHT = '#16151b';
@@ -129,6 +130,8 @@ function Unit({spot: s, tile, on, onPress}: {spot: Spot; tile: number; on: boole
   const width = tile * 0.78;
   const height = (width * 102) / 108;
   const bob = useBob(a.working);
+  const Icon = ICONS[a.role];
+  const ink = on ? NIGHT : INK;
   // Its feet stand on the middle of the block.
   const foot = s.y - s.lift + tile * 0.14;
   return (
@@ -141,9 +144,12 @@ function Unit({spot: s, tile, on, onPress}: {spot: Spot; tile: number; on: boole
       <Animated.View style={{opacity: a.dim ? 0.55 : 1, transform: [{translateY: bob}]}}>
         <Figure look={lookFrom(a.id, a.look)} width={width} height={height} />
       </Animated.View>
-      <Text numberOfLines={1} style={{maxWidth: tile - 8, marginTop: 4, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8, overflow: 'hidden', backgroundColor: on ? GOLD : 'rgba(12,11,16,0.78)', color: on ? NIGHT : INK, fontSize: 12, fontWeight: '700'}}>
-        {[a.sign, a.name, a.level || null].filter(Boolean).join(' ')}
-      </Text>
+      <View style={{flexDirection: 'row', alignItems: 'center', maxWidth: tile - 8, marginTop: 4, paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8, backgroundColor: on ? GOLD : 'rgba(12,11,16,0.78)'}}>
+        <Icon color={ink} size={13} strokeWidth={2.5} />
+        <Text numberOfLines={1} style={{flexShrink: 1, marginLeft: 4, color: ink, fontSize: 12, fontWeight: '700'}}>
+          {[a.sign, a.name, a.level || null].filter(Boolean).join(' ')}
+        </Text>
+      </View>
     </Pressable>
   );
 }

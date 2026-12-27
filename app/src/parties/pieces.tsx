@@ -88,7 +88,7 @@ export function usePolled<T>(get: () => Promise<T>, ms: number) {
   return {data, error, load, put};
 }
 
-const ICONS: Record<AuthorRole, LucideIcon> = {
+export const ICONS: Record<AuthorRole, LucideIcon> = {
   coordinator: Crown,
   engineer: Code,
   researcher: Search,
