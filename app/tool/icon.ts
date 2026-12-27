@@ -1,11 +1,9 @@
 import {deflateSync} from 'zlib';
 
 /**
- * PARTY'S LAUNCHER ICON: a home screen in small. A grid of nine rounded app tiles in the
- * colours the app gives a project without an icon, on a dark ground, one of them wearing
- * the orange badge that says a project is waiting on you. (A pixel knight until
- * 2026-12-03, when the app's characters gave way to each project's own icon.)
- * `npm run icon` writes every density.
+ * PARTY'S LAUNCHER ICON: a party popper going off, its confetti in the colours the app
+ * gives a project without an icon, on a dark ground. (A grid of app tiles until
+ * 2026-12-27, a pixel knight before that.) `npm run icon` writes every density.
  */
 
 type RGBA = [number, number, number, number];
@@ -93,38 +91,81 @@ export function drawBackground(r: Raster, size: number) {
   }
 }
 
-/** The tiles, left to right and top to bottom: the app's letter-tile colours. */
-export const TILES = ['#3b82f6', '#22c55e', '#6366f1', '#a855f7', '#14b8a6', '#ef4444', '#ec4899', '#f59e0b', '#84cc16'];
-const BADGE = '#f08a24';
+const CONE = '#fbbf24';
+const STRIPE = '#f08a24';
+const MOUTH = '#9a4a0c';
 
 /**
- * The grid of tiles, centred in a [size] square and [span] of it wide, with the badge on
- * the top right tile's corner.
+ * The confetti, in the popper's own axes: [u] runs out of the mouth, [v] across it, both
+ * as a share of the drawing's radius. A piece with no length is a dot; [turn] is in degrees.
  */
-export function drawGrid(r: Raster, size: number, span = 0.5) {
-  const n = 3;
-  const total = size * span;
-  const gap = total * 0.1;
-  const tile = (total - gap * (n - 1)) / n;
-  const radius = tile * 0.26;
-  const x0 = (size - total) / 2;
-  const y0 = (size - total) / 2;
-  for (let row = 0; row < n; row++)
-    for (let col = 0; col < n; col++) {
-      const tx = x0 + col * (tile + gap);
-      const ty = y0 + row * (tile + gap);
-      const inside = roundRect(tile, radius);
-      r.fill((x, y) => inside(x - tx, y - ty) >= 0.5, hex(TILES[row * n + col]), {x0: tx, y0: ty, x1: tx + tile, y1: ty + tile});
-    }
-  // The badge: a dot over the top right tile's corner, ringed in the ground's colour. Set
-  // in from the corner so it stays inside a launcher's mask with the rest.
-  const cx = x0 + total - tile * 0.2;
-  const cy = y0 + tile * 0.2;
-  const rad = tile * 0.3;
-  const ring = rad + tile * 0.1;
-  const box = {x0: cx - ring, y0: cy - ring, x1: cx + ring, y1: cy + ring};
-  r.fill((x, y) => Math.hypot(x - cx, y - cy) <= ring, hex('#1c2130'), box);
-  r.fill((x, y) => Math.hypot(x - cx, y - cy) <= rad, hex(BADGE), box);
+const CONFETTI: {u: number; v: number; color: string; r: number; len?: number; turn?: number}[] = [
+  {u: 0.86, v: 0, color: '#ec4899', r: 0.09},
+  {u: 0.62, v: -0.31, color: '#3b82f6', r: 0.07, len: 0.17, turn: -65},
+  {u: 0.6, v: 0.36, color: '#22c55e', r: 0.07, len: 0.17, turn: 60},
+  {u: 0.3, v: -0.62, color: '#ef4444', r: 0.085},
+  {u: 0.3, v: 0.64, color: '#a855f7', r: 0.085},
+];
+/** The streamer out of the middle of the mouth: a wave, from [from] to [to] along u. */
+const STREAMER = {from: 0.02, to: 0.56, swing: 0.09, r: 0.06, color: '#14b8a6'};
+
+/**
+ * The popper, inside a circle [radius] of the [size] square wide (a share of the square),
+ * so a launcher's round mask never cuts it.
+ */
+export function drawPopper(r: Raster, size: number, radius = 0.3) {
+  const R = size * radius;
+  const c = size / 2;
+  // A pixel in the popper's axes: it points up and to the right.
+  const at = (f: (u: number, v: number) => boolean) => (x: number, y: number) => {
+    const dx = (x - c) / R;
+    const dy = (y - c) / R;
+    return f((dx - dy) * Math.SQRT1_2, (dx + dy) * Math.SQRT1_2);
+  };
+  // Only the pixels within [reach] of (u, v) are looked at: a big icon draws in seconds.
+  const paint = (f: (u: number, v: number) => boolean, color: string, u = -0.5, v = 0, reach = 0.62) => {
+    const x = c + (u + v) * Math.SQRT1_2 * R;
+    const y = c + (v - u) * Math.SQRT1_2 * R;
+    const d = reach * R + 1;
+    r.fill(at(f), hex(color), {x0: x - d, y0: y - d, x1: x + d, y1: y + d});
+  };
+
+  const tip = -0.9; // the middle of the cone's rounded tip
+  const tipR = 0.08;
+  const lip = -0.1; // where the mouth is
+  const half = 0.44; // half the mouth's width
+  const depth = 0.15; // how round the mouth looks
+  // The sides run from the ends of the mouth to a tangent of the round tip: no knob there,
+  // and no barbs at the mouth.
+  const lean = Math.acos(tipR / Math.hypot(half, lip - tip)) - Math.atan2(lip - tip, half);
+  const width = (u: number) => tipR / Math.cos(lean) + (u - tip) * Math.tan(lean);
+  const mouth = (k: number) => (u: number, v: number) => ((u - lip) / (depth * k)) ** 2 + (v / (half * k)) ** 2 <= 1;
+  const cone = (u: number, v: number) =>
+    Math.hypot(u - tip, v) <= tipR || (u >= tip - tipR * Math.sin(lean) && u <= lip && Math.abs(v) <= width(u)) || mouth(1)(u, v);
+  paint(cone, CONE);
+  // Two bands round the cone, bowed like its mouth.
+  for (const [from, to] of [[-0.8, -0.65], [-0.5, -0.33]]) {
+    const bow = (u: number, v: number) => u + depth * (width(u) / half) * Math.sqrt(Math.max(0, 1 - (v / width(u)) ** 2));
+    paint((u, v) => cone(u, v) && u < lip && bow(u, v) >= from + 0.05 && bow(u, v) <= to + 0.05, STRIPE);
+  }
+  paint(mouth(0.78), MOUTH);
+
+  const {from, to, swing, r: thick, color} = STREAMER;
+  const wave: [number, number][] = Array.from({length: 41}, (_, i) => {
+    const k = i / 40;
+    return [from - 0.1 + (to - from + 0.1) * k, swing * Math.sin(k * Math.PI * 2.5)];
+  });
+  paint((u, v) => Math.abs(v) <= swing + thick && wave.some(([a, b]) => Math.hypot(u - a, v - b) <= thick), color, (from + to) / 2, 0, 0.45);
+  for (const p of CONFETTI) {
+    const h = (p.len ?? 0) / 2;
+    const a = ((p.turn ?? 0) * Math.PI) / 180;
+    paint((u, v) => {
+      const du = u - p.u;
+      const dv = v - p.v;
+      const along = Math.max(-h, Math.min(h, du * Math.cos(a) + dv * Math.sin(a)));
+      return Math.hypot(du - along * Math.cos(a), dv - along * Math.sin(a)) <= p.r;
+    }, p.color, p.u, p.v, h + p.r);
+  }
 }
 
 /** Clip a raster to a shape: everything outside goes transparent. */

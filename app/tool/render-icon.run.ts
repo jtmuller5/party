@@ -7,7 +7,7 @@
 import {mkdirSync, writeFileSync} from 'fs';
 import {join} from 'path';
 
-import {drawBackground, drawGrid, mask, Raster, roundRect} from './icon';
+import {drawBackground, drawPopper, mask, Raster, roundRect} from './icon';
 
 const RES = join(__dirname, '..', 'android', 'app', 'src', 'main', 'res');
 const DENSITIES: [string, number][] = [
@@ -27,19 +27,19 @@ test('render the launcher icons', () => {
     drawBackground(bg, fg);
     writeFileSync(join(dir, 'ic_launcher_background.png'), bg.png());
     const fore = new Raster(fg, fg);
-    // A launcher may cut the 108 dp layer down to a 66 dp circle: the grid and its badge
-    // fit inside that (Joe, 2026-12-03: the badge was cut off).
-    drawGrid(fore, fg, 0.4);
+    // A launcher may cut the 108 dp layer down to a 66 dp circle: the popper
+    // and all its confetti fit inside that.
+    drawPopper(fore, fg, 0.3);
     writeFileSync(join(dir, 'ic_launcher_foreground.png'), fore.png());
     const lg = Math.round(48 * k);
     const square = new Raster(lg, lg);
     drawBackground(square, lg);
-    drawGrid(square, lg, 0.54);
+    drawPopper(square, lg, 0.39);
     mask(square, roundRect(lg, lg * 0.18));
     writeFileSync(join(dir, 'ic_launcher.png'), square.png());
     const round = new Raster(lg, lg);
     drawBackground(round, lg);
-    drawGrid(round, lg, 0.48);
+    drawPopper(round, lg, 0.37);
     mask(round, roundRect(lg, lg / 2));
     writeFileSync(join(dir, 'ic_launcher_round.png'), round.png());
   }
@@ -49,7 +49,7 @@ test('render the launcher icons', () => {
     const c = Math.round((n * 824) / 1024);
     const sq = new Raster(c, c);
     drawBackground(sq, c);
-    drawGrid(sq, c, 0.54);
+    drawPopper(sq, c, 0.39);
     mask(sq, roundRect(c, c * 0.225));
     const out = new Raster(n, n);
     const off = Math.round((n - c) / 2);
@@ -59,7 +59,7 @@ test('render the launcher icons', () => {
   // A big one for the README and the store.
   const big = new Raster(512, 512);
   drawBackground(big, 512);
-  drawGrid(big, 512, 0.54);
+  drawPopper(big, 512, 0.39);
   mask(big, roundRect(512, 92));
   writeFileSync(join(__dirname, '..', 'icon', 'party-512.png'), (mkdirSync(join(__dirname, '..', 'icon'), {recursive: true}), big.png()));
 });
