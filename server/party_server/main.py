@@ -52,7 +52,9 @@ def main() -> None:
           f" (db {cfg.db}; chats run claude with {mode};"
           " party-server --print-token shows the token)", file=sys.stderr)
     logging.getLogger("uvicorn.access").addFilter(_RedactToken())
-    uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port, log_level="info")
+    # A phone holds GET /notifications/stream open for as long as it is there: without a limit
+    # a stop waits for it until systemd kills the server (90 s, 2026-12-27).
+    uvicorn.run(create_app(cfg), host=cfg.host, port=cfg.port, log_level="info", timeout_graceful_shutdown=3)
 
 
 if __name__ == "__main__":
