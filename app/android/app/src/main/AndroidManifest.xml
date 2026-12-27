@@ -3,6 +3,13 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- Notifications with the app closed (notify/PartyWatcher.kt). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
       android:name=".MainApplication"
@@ -26,8 +33,8 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
-        <!-- party://chat/<id>, party://project/<id> and party://new/<project id>: the links back
-             from what a Party chat sends Joe in Gus's Messages, and from the widget (src/deepLinks.ts). -->
+        <!-- party://chat/<id>, party://project/<id> party://new/<project id> and party://note/<loop id>: the links back
+             from what a Party chat sends Joe in Gus's Messages, from the widget and from a notification (src/deepLinks.ts). -->
         <intent-filter>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.DEFAULT" />
@@ -80,5 +87,19 @@
         android:name=".widget.RedrawJob"
         android:exported="false"
         android:permission="android.permission.BIND_JOB_SERVICE" />
+      <service
+        android:name=".notify.PartyWatcherService"
+        android:exported="false"
+        android:foregroundServiceType="specialUse">
+        <property
+          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+          android:value="Holds one connection to the user's own server to show its notifications without a push service" />
+      </service>
+      <receiver android:name=".notify.WatchAgainReceiver" android:exported="false">
+        <intent-filter>
+          <action android:name="android.intent.action.BOOT_COMPLETED" />
+          <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+        </intent-filter>
+      </receiver>
     </application>
 </manifest>

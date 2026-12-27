@@ -1,13 +1,14 @@
 import React, {useState} from 'react';
 import {ActivityIndicator, Pressable, ScrollView, Text, TextInput, View} from 'react-native';
 import {useSafeAreaInsets} from '../safeArea';
-import {ChevronRight, Cpu, LayoutGrid, LogOut, Plus, RefreshCw, Star} from 'lucide-react-native';
+import {Bell, BatteryCharging, ChevronRight, Cpu, LayoutGrid, LogOut, Plus, RefreshCw, Star} from 'lucide-react-native';
 
 import {api, Connection, errorText, normaliseUrl, saveConnection, useConnection} from '../api/client';
 import {Sheet, SheetRow} from '../components/Sheet';
 import {toast} from '../components/Toast';
 import {Header} from '../components/ui';
 import {useNav} from '../nav';
+import {useNotifyState} from '../notifications';
 import {updater} from '../selfUpdate';
 import ModelsScreen, {useChoices} from './ModelsScreen';
 import {patchLocalSettings, refresh, resetData, usePartyData} from '../store';
@@ -106,6 +107,7 @@ export default function SettingsScreen() {
   const {label: chatLabel} = useChoices();
   const nav = useNav();
   const update = updater.useUpdate();
+  const notify = useNotifyState();
   const updateDetail = conn?.demo
     ? 'Not in demo mode'
     : update.status === 'available'
@@ -163,6 +165,24 @@ export default function SettingsScreen() {
           detail={`${d.settings.chat_model ? chatLabel(d.settings.chat_model) : 'Claude Code default'}. Every model on your plans and servers.`}
           onPress={() => nav.push('models', () => <ModelsScreen />)}
         />
+
+        {notify && !conn?.demo && (
+          <>
+            <SheetHeading text="Notifications" />
+            <SheetRow
+              icon={Bell}
+              label={notify.allowed ? 'Notifications on this phone' : 'Turn on notifications'}
+              detail={notify.allowed ? 'A party that stops, questions, finished steps. Pick which ones make a sound.' : 'Android blocks them now, so a party can stop without you hearing of it.'}
+              onPress={notify.openSettings}
+            />
+            <SheetRow
+              icon={BatteryCharging}
+              label={notify.awake ? 'Runs while the phone sleeps' : 'Let it run while the phone sleeps'}
+              detail={notify.awake ? 'They arrive at once.' : 'Without this they can arrive late.'}
+              onPress={notify.askAwake}
+            />
+          </>
+        )}
 
         {hasWidget() && (
           <>

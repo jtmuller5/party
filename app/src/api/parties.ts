@@ -396,6 +396,12 @@ export const tooSmall = (context?: number | null) =>
 /** Codex and Gemini cannot run the read-only checker (it needs Claude Code's tool list). */
 export const canCheck = (model: string) => !/^(codex|gemini)/i.test(model);
 
+/** "competition:<project>:<slug>:<round>": a round waiting for your scores (competition_human.py). */
+export function judgingOfNote(loopId: string): {projectId: string; slug: string; round: number} | null {
+  const m = /^competition:([^:]+):([^:]+):(\d+)$/.exec(loopId);
+  return m ? {projectId: m[1], slug: m[2], round: Number(m[3])} : null;
+}
+
 /** "party:<project>:<party>", the loop_id of a notification about a party. */
 export function partyOfNote(loopId: string): string | null {
   return /^party:[^:]*:([^:]+)$/.exec(loopId)?.[1] ?? null;

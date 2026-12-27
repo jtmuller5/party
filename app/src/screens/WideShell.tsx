@@ -14,7 +14,7 @@ import {useDeepLinks} from '../deepLinks';
 import {Chats, chatsLine, useChats} from '../chats/Chats';
 import {useForYou} from '../foryou/ForYou';
 import ForYouScreen from '../foryou/ForYouScreen';
-import {Navigator} from '../nav';
+import {Navigator, useNav} from '../nav';
 import {usePref} from '../prefs';
 import {useSeen} from '../seen';
 import {partyData, refresh, usePartyData} from '../store';
@@ -25,7 +25,8 @@ import {UnitsGrid} from '../units/UnitsGrid';
 import {PaneContext} from '../wide';
 import LoopScreen from '../loops/LoopScreen';
 import CompetitionScreen from '../competitions/CompetitionScreen';
-import {waitsForYou} from '../api/parties';
+import {judgingOfNote, partyOfNote, waitsForYou} from '../api/parties';
+import HumanJudgingScreen from '../competitions/HumanJudging';
 import {useParties} from '../parties/PartiesSection';
 import PartiesScreen from '../parties/PartiesScreen';
 import PartyRoomScreen from '../parties/PartyRoomScreen';
@@ -69,6 +70,7 @@ export const listWidthFor = (window: number) => Math.round(Math.max(240, Math.mi
  * header, folds the list away and back. With the phone itself folded: the one-page layout.
  */
 export default function WideShell() {
+  const nav = useNav();
   const t = useTheme();
   const d = usePartyData();
   const insets = useSafeAreaInsets();
@@ -118,7 +120,17 @@ export default function WideShell() {
 
   useDeepLinks(async target => {
     try {
-      if (target.kind !== 'chat') {
+      if (target.kind === 'note') {
+        const judge = judgingOfNote(target.id);
+        const party = partyOfNote(target.id);
+        if (judge) return nav.push(`human-${judge.slug}-${judge.round}`, () => <HumanJudgingScreen {...judge} title={target.name} />);
+        if (party) {
+          setDest('parties');
+          return setSel({kind: 'party', id: party, name: target.name});
+        }
+        if (!target.chat) return setSel({kind: 'loop', id: target.id, name: target.name});
+      }
+      if (target.kind === 'project' || target.kind === 'new') {
         const p = project(target.id) ?? (await api.project(target.id)).project;
         if (target.kind === 'new') {
           setDest('projects');
@@ -128,7 +140,7 @@ export default function WideShell() {
         } else await openProject(p);
         return;
       }
-      const {chat} = await api.chat(target.id);
+      const {chat} = await api.chat(target.kind === 'note' ? target.chat! : target.id);
       const p = project(chat.project_id) ?? (await api.project(chat.project_id)).project;
       setDest('projects');
       setProjectId(p.id);

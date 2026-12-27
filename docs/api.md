@@ -305,6 +305,9 @@ engineers share the folder and work one at a time.
 - **Talking to the coordinator**: send a message to `coordinator_chat` like to any chat. In a
   party's chats, what Party itself told the agent has `kind: "party"`; what you typed has none.
 - A notification about a party has the `loop_id` `party:<project>:<party>`.
+  The phone app shows every notification with the app closed too: a foreground service holds
+  `GET /notifications/stream` (`app/android/.../notify/PartyWatcher.kt`), and a tap opens
+  `party://note/<loop_id>`.
 
 ### The roster
 

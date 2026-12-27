@@ -11,6 +11,7 @@ import {ToastHost} from './src/components/Toast';
 import {Loading} from './src/components/ui';
 import {UpdateBar} from './src/components/UpdateBar';
 import {Navigator} from './src/nav';
+import {useWatcher} from './src/notifications';
 import {usePictureOpener} from './src/openPicture';
 import FirstRunScreen from './src/screens/FirstRunScreen';
 import PartyScreen from './src/screens/PartyScreen';
@@ -47,6 +48,7 @@ type Given = {server?: string; token?: string};
 function Root({server, token}: Given) {
   const conn = useConnection();
   const [ready, setReady] = useState(false);
+  useWatcher(conn);
   useEffect(() => {
     loadConnection()
       .then(async got => {

@@ -27,7 +27,9 @@ import LoopScreen from '../loops/LoopScreen';
 import {ActiveCompetitions, activeLine, useActiveCompetitions} from '../competitions/ActiveCompetitions';
 import CompetitionScreen from '../competitions/CompetitionScreen';
 import type {CompetitionSummary} from '../api/competitions';
-import {waitsForYou} from '../api/parties';
+import {judgingOfNote, partyOfNote, waitsForYou} from '../api/parties';
+import HumanJudgingScreen from '../competitions/HumanJudging';
+import PartyRoomScreen from '../parties/PartyRoomScreen';
 import {useParties} from '../parties/PartiesSection';
 import {Parties, partiesLine, YourAgents} from '../parties/PartiesScreen';
 import SettingsScreen from './SettingsScreen';
@@ -97,13 +99,20 @@ export default function PartyScreen() {
   // party://new/<project id>: the widget's message box, carried on here.
   useDeepLinks(async target => {
     try {
-      if (target.kind !== 'chat') {
+      if (target.kind === 'note') {
+        const judge = judgingOfNote(target.id);
+        const party = partyOfNote(target.id);
+        if (judge) return nav.push(`human-${judge.slug}-${judge.round}`, () => <HumanJudgingScreen {...judge} title={target.name} />);
+        if (party) return nav.push(`party-${party}`, () => <PartyRoomScreen id={party} title={target.name} />);
+        if (!target.chat) return nav.push('loop', () => <LoopScreen id={target.id} name={target.name} />);
+      }
+      if (target.kind === 'project' || target.kind === 'new') {
         const p = partyData().projects.find(x => x.id === target.id) ?? (await api.project(target.id)).project;
         if (target.kind === 'new') openChat(nav, p, undefined, target.text);
         else openProject(p);
         return;
       }
-      const {chat} = await api.chat(target.id);
+      const {chat} = await api.chat(target.kind === 'note' ? target.chat! : target.id);
       const p = partyData().projects.find(x => x.id === chat.project_id) ?? (await api.project(chat.project_id)).project;
       openChat(nav, p, chat);
     } catch (e) {

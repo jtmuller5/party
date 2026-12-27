@@ -28,7 +28,7 @@ import {TodoRow, TodoSheet, useTodos} from '../todos/Todos';
 import {agoText} from '../units/stats';
 import {withTick} from '../haptics';
 import {useNav} from '../nav';
-import {partyOfNote} from '../api/parties';
+import {judgingOfNote, partyOfNote} from '../api/parties';
 import PartyRoomScreen from '../parties/PartyRoomScreen';
 import {QuestionCard, useQuestions} from '../parties/Questions';
 import HumanJudgingScreen from '../competitions/HumanJudging';
@@ -102,11 +102,7 @@ export function ForYou({
   const t = useTheme();
   const nav = useNav();
   const {todos, notes, asked} = data;
-  // "competition:<project>:<slug>:<round>": a round waiting for your scores (competition_human.py).
-  const judging = (n: LoopNotification) => {
-    const m = /^competition:([^:]+):([^:]+):(\d+)$/.exec(n.loop_id);
-    return m ? {projectId: m[1], slug: m[2], round: Number(m[3])} : null;
-  };
+  const judging = (n: LoopNotification) => judgingOfNote(n.loop_id);
   const openNote = (n: LoopNotification) => {
     const j = judging(n);
     if (j) return nav.push(`human-${j.slug}-${j.round}`, () => <HumanJudgingScreen {...j} title={n.loop_name} />);
