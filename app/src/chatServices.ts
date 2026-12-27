@@ -1,7 +1,7 @@
 import {DeviceEventEmitter, findNodeHandle, NativeModules, Platform, Share} from 'react-native';
 import Clipboard from '@react-native-clipboard/clipboard';
 import type {Attachment, ChatServices} from 'chatkit';
-import {micListen} from 'chatkit-mic';
+import {micListen, pickPhotos} from 'chatkit-mic';
 
 import {toast} from './components/Toast';
 import {openPicture} from './openPicture';
@@ -57,7 +57,8 @@ export const CHAT_SERVICES: ChatServices = {
   share: text => {
     Share.share({message: text}).catch(() => {});
   },
-  pickImages: picker(true),
+  // The phone's photo picker; the file browser only where that is missing.
+  pickImages: pickPhotos ?? picker(true),
   pickFiles: picker(false),
   receiveContent,
   openImage: openPicture,
