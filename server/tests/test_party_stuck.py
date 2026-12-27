@@ -351,7 +351,8 @@ def test_the_tick_interrupts_a_slow_loop_once(room):
     chat = room.agent("Researcher 1")["chat_id"]
     settled(room, chat)
     now = time.time()
-    history = [[f"c{i % 2}", now - SILENCE_AFTER - 100 + i * 100, "git status"] for i in range(29)]
+    then = [now - SILENCE_AFTER - 100 + i * 100 for i in range(29)]
+    history = [[f"c{i % 2}", at, at, 1, "git status"] for i, at in enumerate(then)]
     with room.c.app.state.party.conn() as conn:
         conn.execute("UPDATE party_watch SET window = ? WHERE chat_id = ?", (json.dumps(history), chat))
         conn.commit()

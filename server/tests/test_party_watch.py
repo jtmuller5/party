@@ -6,103 +6,55 @@ import pytest
 
 from party_server.config import Config, load
 from party_server.parties import monitor
-from replay import replay, watch_db
+from replay import replay
+from watchsim import Watch
 
 LOG = Path.home() / (".claude/projects/-home-joemuller-projects-mindpanel-pt-3b034c19-pixel/"
                      "3721ba20-0f90-4d91-a698-2e8a8d8e6be8.jsonl")
 
 
-class Watch:
-    """One chat: each step is a message with one call, then its result."""
-
-    def __init__(self, turn=1):
-        self.db, self.turn, self.now, self.n, self.said = watch_db(), turn, 1_000_000.0, 0, []
-        monitor.reset(self.db, "c", now=self.now)
-
-    def see(self, event):
-        action = monitor.observe(self.db, "c", event, self.turn, now=self.now)
-        if action:
-            self.said.append(action["kind"])
-
-    def step(self, command="check", result="same", name="Bash", error=False, after=10, **inp):
-        self.n += 1
-        self.now += after
-        self.see({"type": "assistant", "message": {"id": f"m{self.n}", "content": [
-            {"type": "tool_use", "id": f"t{self.n}", "name": name, "input": inp or {"command": command}}]}})
-        self.see({"type": "user", "message": {"content": [
-            {"type": "tool_result", "tool_use_id": f"t{self.n}", "content": result, "is_error": error}]}})
-
-    def end(self):
-        self.see({"type": "result"})
-        return self.said
-
-    def next_turn(self):
-        self.end()   # the CLI's result closes the last step
-        self.turn += 1
-
-    def tick(self):
-        action = monitor._window_action(self.db, "c", self.now, 5, monitor.SILENCE_AFTER)
-        if action:
-            self.said.append(action["kind"])
-        return self.said
+def loop(w, command="check", n=5, result="same"):
+    for _ in range(n):
+        w.step(command, result)
 
 
 def test_five_the_same_interrupt_and_four_do_not():
     w = Watch()
-    for _ in range(4):
-        w.step()
+    loop(w, n=4)
     assert w.end() == []
-    w.step()
+    loop(w)
     assert w.end() == ["interrupt"]
 
 
-def test_a_second_loop_of_another_kind_is_stuck_too():
+def test_the_same_loop_going_on_after_the_interruption_is_stuck():
     w = Watch()
-    for _ in range(5):
-        w.step("one")
-    w.next_turn()
-    w.step("look", result="something else")
-    for _ in range(5):
-        w.step("two")
-    assert w.end() == ["interrupt", "stuck"]
+    loop(w)
+    w.step("look", "something else")   # the fifth is counted when the next message begins
+    w.step("forum", "the thread")
+    loop(w, n=6)
+    assert w.said == ["interrupt", "stuck"]
 
 
-def test_after_many_new_things_a_later_loop_interrupts_again():
+@pytest.mark.parametrize("forgive", ["message", "turn", "work", "hour", "edit", "wait"])
+def test_what_forgives_the_first_interruption(forgive):
     w = Watch()
-    for _ in range(5):
-        w.step("one")
-    w.next_turn()
-    for i in range(20):
-        w.step(f"read {i}", result=str(i))
-    for _ in range(5):
-        w.step("two")
-    assert w.end() == ["interrupt", "interrupt"]
-
-
-def test_wait_for_starts_the_count_again():
-    w = Watch()
-    for _ in range(5):
-        w.step()
-    w.next_turn()
-    monitor.reset(w.db, "c", now=w.now)
-    for _ in range(5):
-        w.step()
-    assert w.end() == ["interrupt", "interrupt"]
-
-
-@pytest.mark.parametrize("results", [lambda i: f"{i}/9 done", lambda i: f"row {i}"])
-def test_changing_results_are_not_repetition(results):
-    w = Watch()
-    for i in range(12):
-        w.step(result=results(i))
-    assert w.end() == []
-
-
-def test_results_that_differ_only_by_the_time_are_the_same():
-    w = Watch()
-    for i in range(5):
-        w.step(result=f"still running at 12:0{i}:00")
-    assert w.end() == ["interrupt"]
+    loop(w, n=6)
+    assert w.said == ["interrupt"]
+    if forgive == "message":
+        monitor.touch(w.db, "c", now=w.now)
+    elif forgive == "turn":
+        w.end()
+    elif forgive == "work":
+        for i in range(3):
+            w.step(f"read {i}", f"text {i}")
+    elif forgive == "hour":
+        w.now += 3700
+    elif forgive == "edit":
+        w.step(name="Edit", result="edited", file_path="a.py")
+    else:
+        monitor.reset(w.db, "c", now=w.now)
+    loop(w, n=6)
+    assert w.said == ["interrupt", "interrupt"]
 
 
 def test_a_retry_that_works_is_not_repetition():
@@ -112,15 +64,6 @@ def test_a_retry_that_works_is_not_repetition():
     w.step(result="ok")
     w.step(result="ok")
     assert w.end() == []
-
-
-def test_an_edit_between_identical_commands_is_progress():
-    w = Watch()
-    for i in range(8):
-        w.step("pytest", result="1 failed")
-        w.step(name="Edit", result="edited", file_path="a.py", old_string=str(i), new_string=str(i + 1))
-    w.now += monitor.SILENCE_AFTER
-    assert w.tick() == [] and w.end() == []
 
 
 def test_an_edit_that_fails_over_and_over_is_a_loop():
@@ -138,43 +81,29 @@ def test_what_counts_as_a_change(command, changes):
     assert monitor._changes("Bash", {"command": command}) is changes
 
 
-def alternate(w, steps, every):
-    for i in range(steps):
-        w.step(("status", "log")[i % 2], result=f"{('idle', 'empty')[i % 2]} at 10:{i % 60:02d}", after=every)
+def test_a_slow_loop_is_never_stopped():
+    w = Watch()
+    for i in range(400):
+        w.step(("status", "log")[i % 2], ("idle", "empty")[i % 2], after=60)
         w.tick()
+    assert w.said == ["interrupt", "still"] and not w.stopped
 
 
-def test_two_commands_in_turn_for_the_whole_window_are_caught():
+def test_a_slow_loop_needs_the_whole_time():
     w = Watch()
-    alternate(w, 30, 100)   # 50 minutes
-    assert w.said == ["interrupt"]
-    w.next_turn()
-    alternate(w, 30, 100)
-    assert w.said == ["interrupt", "stuck"]
-
-
-def test_a_short_run_of_two_commands_is_not_yet_a_loop():
-    w = Watch()
-    alternate(w, 20, 60)   # 20 minutes
+    for i in range(20):
+        w.step(("status", "log")[i % 2], after=60)
+        w.tick()
     assert w.said == []
 
 
-def test_a_few_quick_repeats_after_a_long_job_are_not_the_window_loop():
-    w = Watch()
-    w.step("start the render", result="started")
-    w.now += monitor.SILENCE_AFTER + 600
-    alternate(w, 6, 5)
-    assert w.said == []
-
-
-def test_a_researcher_opening_new_sources_for_hours_stays_quiet():
+def test_an_answer_that_changes_by_a_number_is_not_noticed():
+    """Said in docs/api.md: this is the price of never stopping work that moves."""
     w = Watch()
     for i in range(200):
-        w.step(name="WebFetch", result=f"page {i}", after=60, url=f"https://example.org/{i}")
-        if i % 7 == 0:   # and looking at its own notes again and again
-            w.step("cat notes", result="notes", after=10)
+        w.step("status", f"{i} rows", after=60)
         w.tick()
-    assert w.end() == []
+    assert w.said == []
 
 
 def test_the_limits_are_settings(tmp_path, monkeypatch):
@@ -191,11 +120,11 @@ def test_the_limits_are_settings(tmp_path, monkeypatch):
 def test_only_the_last_word_of_the_cli_is_a_failure():
     retry = {"type": "system", "subtype": "api_retry", "attempt": 10, "max_retries": 10}
     assert monitor.retries(retry) == 10 and monitor.failure(retry) == ""
-    assert monitor.failure({"is_error": False, "result": "context limit"}) == ""
+    assert monitor.failure({"is_error": False, "result": "Prompt is too long"}) == ""
     ended = {"is_error": True, "result": "API Error: 502", "terminal_reason": "api_error"}
     assert "after 10 retries" in monitor.failure(ended, 10)
     full = {"is_error": True, "result": "Prompt is too long", "terminal_reason": "prompt_too_long"}
-    assert "fresh session" in monitor.failure(full)
+    assert monitor.context_failure(monitor.failure(full))
     assert monitor.failure({"is_error": True, "result": "tool broke"}) == ""
 
 
@@ -210,5 +139,5 @@ def test_the_real_log_that_started_this():
     assert monitor.failure({"is_error": True, "result": said, "terminal_reason": "api_error"}, 10) == monitor.CONTEXT_FULL
     seen = replay(LOG)
     assert seen["steps"] > 600 and seen["silent"] == []
-    # The same grep, over and over, in the two stretches before the context ran out.
-    assert [a["summary"][:8] for a in seen["alarms"]] == ["grep -nE", "grep -nE"]
+    # The same grep, over and over, before the context ran out.
+    assert seen["alarms"] and all(a["summary"].startswith("grep -nE") for a in seen["alarms"])

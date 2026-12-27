@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import time
+from collections import Counter
 
 from .. import steps as stepmod
 from ..config import REPEAT_AT
@@ -19,6 +20,7 @@ from . import store, workspace
 STRIKE_FOR = 3600          # a first interruption counts against the agent this long
 MOVED_ON = 3               # or until it has made this many different steps with new answers
 WINDOW_MAX = 512
+BUCKET = 60                # the same pair again within this is one entry of the window
 FEW = 4                    # a slow loop: at most this many different call-and-answer pairs
 MANY = 8                   # in at least this many steps
 FRESH_MAX = 2              # new sessions in a row after a full context, without progress
@@ -172,7 +174,8 @@ def take_brief(conn, chat_id: str) -> str:
 
 def struck(conn, chat_id: str, action: dict, now: float | None = None) -> None:
     """The engine did interrupt: the same loop again counts as the second time."""
-    _update(conn, chat_id, strike={"sig": action["sig"], "at": time.time() if now is None else now, "new": []},
+    _update(conn, chat_id, strike={"sig": action["sig"], "at": time.time() if now is None else now, "new": [],
+                                   "known": action["pairs"]},
             recent={}, window=[])
 
 
@@ -200,6 +203,16 @@ def _complete(step: dict, now: float) -> dict:
     }
 
 
+def _keep(window: list, entry: dict) -> None:
+    """Add a step to the slow rule's window: [pair, first seen, last seen, times, summary]."""
+    for kept in window[-FEW:]:
+        if kept[0] == entry["pair"] and entry["at"] - kept[1] < BUCKET:
+            kept[2], kept[3] = entry["at"], kept[3] + 1
+            return
+    window.append([entry["pair"], entry["at"], entry["at"], 1, entry["summary"]])
+    del window[:-WINDOW_MAX]
+
+
 def _step(w: dict, parent: str, entry: dict, repeat_at: int) -> dict | None:
     run = w["recent"].get(parent, [])
     if entry["change"] and entry["sig"] not in run:   # an edit or post not seen just before: progress
@@ -207,11 +220,11 @@ def _step(w: dict, parent: str, entry: dict, repeat_at: int) -> dict | None:
         run = []
     w["recent"][parent] = run = (run + [entry["sig"]])[-repeat_at:]
     if not parent:   # the slow rule reads the agent's own steps only
-        w["window"] = (w["window"] + [[entry["pair"], entry["at"], entry["summary"]]])[-WINDOW_MAX:]
+        _keep(w["window"], entry)
     strike = w["strike"]
-    if strike and entry["at"] - strike["at"] > STRIKE_FOR:
+    if strike and strike["sig"] != "slow" and entry["at"] - strike["at"] > STRIKE_FOR:
         w["strike"] = strike = {}
-    if strike and entry["sig"] != strike["sig"] and entry["pair"] not in strike["new"]:
+    if strike and entry["pair"] not in strike["known"] + strike["new"]:   # not part of the loop
         strike["new"].append(entry["pair"])
         if len(strike["new"]) >= MOVED_ON:
             w["strike"] = strike = {}
@@ -220,7 +233,7 @@ def _step(w: dict, parent: str, entry: dict, repeat_at: int) -> dict | None:
     w["recent"] = {}
     again = bool(strike) and strike["sig"] == entry["sig"]
     return {"kind": "stuck" if again else "interrupt", "sig": entry["sig"], "summary": entry["summary"],
-            "window": False}
+            "window": False, "pairs": [entry["pair"]]}
 
 
 def _flush(w: dict, now: float, repeat_at: int, parent: str | None = None, keep: str = "") -> dict | None:
@@ -293,21 +306,31 @@ def slow_loop(conn, chat_id: str, now: float, silence_after: float) -> dict | No
     """For all of `silence_after`, nothing but the same few calls with the same answers. This
     interrupts once; if it goes on it only tells."""
     w = _row(conn, chat_id)
-    pairs, run = set(), []
-    for pair, at, summary in reversed(w["window"]):
-        if len(pairs | {pair}) > FEW:
+    run, pairs, newer = [], set(), now
+    for kept in reversed(w["window"]):
+        pair, first, last = kept[:3]
+        # A pause breaks it: it has to have gone on all that time.
+        if newer - last > silence_after / 3 or len(pairs | {pair}) > FEW:
             break
+        run.append(kept)
         pairs.add(pair)
-        run.append((at, summary))
-    if len(run) < MANY or run[0][0] - run[-1][0] < silence_after or now - run[0][0] > silence_after / 3:
+        newer = min(newer, first)
+    count = Counter()
+    for kept in run:
+        count[kept[0]] += kept[3]
+    while run and count[run[-1][0]] == 1:   # what led up to it is not part of it
+        del count[run.pop()[0]]
+    if (sum(count.values()) < MANY or 1 in count.values()
+            or max(k[2] for k in run) - min(k[1] for k in run) < silence_after):
         return None
     strike = w["strike"]
-    again = bool(strike) and now - strike["at"] <= max(STRIKE_FOR, 2 * silence_after)
+    again = bool(strike)
     w["window"] = []
     _save(conn, chat_id, w)
     if again and strike.get("told"):
         return None
-    return {"kind": "still" if again else "interrupt", "sig": "slow", "summary": run[0][1], "window": True}
+    return {"kind": "still" if again else "interrupt", "sig": "slow", "summary": run[0][4], "window": True,
+            "pairs": list(count)}
 
 
 def told_still(conn, chat_id: str) -> None:

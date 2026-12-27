@@ -7,8 +7,6 @@ from datetime import datetime
 from party_server.config import REPEAT_AT, SILENCE_AFTER
 from party_server.parties import monitor, store
 
-POSTS = ("mcp__party__forum_post", "mcp__party__forum_comment")
-
 
 def watch_db() -> sqlite3.Connection:
     conn = sqlite3.connect(":memory:")
@@ -37,12 +35,11 @@ def replay(path, repeat_at: int = REPEAT_AT, silence_after: float = SILENCE_AFTE
 
     def alarm(action, now, line_no):
         out["alarms"].append({**action, "line": line_no, "at": now, "turn": turn})
-        # Party would end the turn here. To count everything in the log, go on watching.
+        # Party would interrupt here. To count everything in the log, go on as if the same
+        # turn went on, with nothing held against it.
         w = monitor._row(conn, chat)
-        pending = json.loads(w["pending"] or "{}")
-        pending.pop("acted", None)
-        conn.execute("UPDATE party_watch SET pending = ?, repeat_told = 0 WHERE chat_id = ?",
-                     (json.dumps(pending), chat))
+        w["pending"].pop("acted", None)
+        monitor._save(conn, chat, w)
 
     with open(path, encoding="utf-8", errors="replace") as f:
         for line_no, raw in enumerate(f, 1):
@@ -61,14 +58,15 @@ def replay(path, repeat_at: int = REPEAT_AT, silence_after: float = SILENCE_AFTE
                     turn += 1
                     monitor.finish(conn, chat)
                 monitor.touch(conn, chat, now=now)
+                monitor.begin(conn, chat, turn, now=now)
                 last, told = now, False
                 continue
             if last is None:
-                monitor.reset(conn, chat, now=now)
+                monitor.begin(conn, chat, turn, now=now)
             elif now - last >= silence_after and not told:
                 out["silent"].append({"line": line_no, "minutes": int((now - last) // 60), "turn": turn})
             # The tick: the window is looked at before the next thing happens.
-            action = monitor._window_action(conn, chat, now, repeat_at, silence_after)
+            action = monitor.slow_loop(conn, chat, now, silence_after)
             if action:
                 alarm(action, now, line_no)
             action = monitor.observe(conn, chat, line, turn, now=now, repeat_at=repeat_at)
@@ -76,12 +74,7 @@ def replay(path, repeat_at: int = REPEAT_AT, silence_after: float = SILENCE_AFTE
                 alarm(action, now, line_no)
             content = (line.get("message") or {}).get("content")
             if line.get("type") == "assistant" and isinstance(content, list):
-                for b in content:
-                    if isinstance(b, dict) and b.get("type") == "tool_use":
-                        out["steps"] += 1
-                        if b.get("name") in POSTS:   # the tick sees the post and starts afresh
-                            conn.execute("UPDATE party_watch SET last_change = ?, recent = '[]', window = '[]', "
-                                         "repeat_told = 0 WHERE chat_id = ?", (now, chat))
+                out["steps"] += sum(1 for b in content if isinstance(b, dict) and b.get("type") == "tool_use")
             if line.get("subtype") != "api_error":
                 last = now
     out["turns"] = turn
