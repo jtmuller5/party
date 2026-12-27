@@ -1,6 +1,7 @@
 import React, {useCallback, useState} from 'react';
 import {Alert, Pressable, Text, View} from 'react-native';
 import {CircleHelp} from 'lucide-react-native';
+import {LinkedText} from 'chatkit';
 
 import {errorText} from '../api/client';
 import {partiesApi, Party, PartyQuestion} from '../api/parties';
@@ -95,12 +96,10 @@ export function QuestionCard({
             {from ? q.party_title : `${q.author} asks you`}
           </Text>
         </View>
-        <Text style={{color: t.text, fontSize: 17, lineHeight: 23, fontWeight: '700', marginTop: 6}}>{q.title}</Text>
+        <LinkedText text={q.title} linkColor={t.accent} style={{fontSize: 17, lineHeight: 23, fontWeight: '700', marginTop: 6}} />
         <Text style={{color: t.muted, fontSize: 13, marginTop: 2}}>{`Asked ${askedAt(q.created_at)}${q.blocking === false ? '. The work goes on meanwhile.' : ''}`}</Text>
         {!!q.body && (
-          <Text numberOfLines={3} style={{color: t.text, fontSize: 14, lineHeight: 20, marginTop: 4}}>
-            {q.body.replace(/[*`#]/g, '').replace(/\s+/g, ' ')}
-          </Text>
+          <LinkedText text={q.body.replace(/^#+ /gm, '').replace(/[*`]/g, '').replace(/\s+/g, ' ')} linkColor={t.accent} numberOfLines={3} style={{fontSize: 14, lineHeight: 20, marginTop: 4}} />
         )}
         <Standing question={q} />
       </Pressable>

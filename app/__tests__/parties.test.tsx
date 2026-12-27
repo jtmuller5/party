@@ -5,7 +5,7 @@
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';
 import {modelMaker} from 'chatkit';
-import {AccessibilityInfo, Alert, Animated, Dimensions, PixelRatio} from 'react-native';
+import {AccessibilityInfo, Alert, Animated, Dimensions, Linking, PixelRatio, Text} from 'react-native';
 
 import {canCheck, feedOf, newsOf, overview, partiesApi, PartyAgent, partyOfNote, tooSmall, tweet, updatePreview} from '../src/api/parties';
 import {crewFor, findAgents, groupsApi, learnedApi, memoryApi, movedCrew, RosterAgent, rosterApi, withTags} from '../src/api/roster';
@@ -418,6 +418,29 @@ test('a project page lists its parties, and what opens one from a notification',
   expect(partyOfNote('party:p_1:pt_2')).toBe('pt_2');
   expect(partyOfNote('competition:p_1:x:1')).toBeNull();
   expect([canCheck('swarm:agents'), canCheck('codex:x'), canCheck('gemini:y')]).toEqual([true, false, false]);
+});
+
+test('a web address in a question or a request is a link', () => {
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+  const {QuestionCard} = require('../src/parties/Questions');
+  const AskForm = require('../src/requests/AskForm');
+  const Form = AskForm.AskForm;
+  let r!: ReactTestRenderer.ReactTestRenderer;
+  const q = {id: 1, party_id: 'p', party_title: 'P', author: 'Jax', title: 'Is http://a.test:1 good?', body: '# See\n`it` on http://a.test/#top now', options: [], created_at: 1};
+  ReactTestRenderer.act(() => {
+    r = ReactTestRenderer.create(
+      <>
+        <QuestionCard question={q} onOpen={() => {}} onAnswered={() => {}} />
+        <Form intro="Look at http://b.test/1 first." questions={[{id: 'a', type: 'text', label: 'Right at http://b.test/2?', help: 'Or http://b.test/3'}]} submit={async () => true} />
+      </>,
+    );
+  });
+  const links = r.root.findAll(n => typeof n.type === 'string' && n.props.accessibilityRole === 'link').length;
+  expect(links).toBeGreaterThan(3);
+  r.root.findAll(n => (n.type as unknown) === Text && !!n.props.onPress).forEach(n => ReactTestRenderer.act(() => n.props.onPress()));
+  expect(new Set(open.mock.calls.map(c => c[0]))).toEqual(new Set(['http://a.test:1', 'http://a.test/#top', 'http://b.test/1', 'http://b.test/2', 'http://b.test/3']));
+  open.mockRestore();
+  ReactTestRenderer.act(() => r.unmount());
 });
 
 test('"Fill in the rest" fills only what you left empty', async () => {

@@ -1,5 +1,6 @@
 import React from 'react';
 import {ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View} from 'react-native';
+import {markdownParser} from 'chatkit';
 import Markdown from 'react-native-markdown-display';
 import {useSafeAreaInsets} from '../safeArea';
 import {ChevronLeft, ChevronRight, LucideIcon, PanelLeft, PanelLeftClose} from 'lucide-react-native';
@@ -182,6 +183,8 @@ export function Md({text, small, muted}: {text: string; small?: boolean; muted?:
   const t = useTheme();
   return (
     <Markdown
+      // The chat's: an address written with its scheme is a link.
+      markdownit={markdownParser}
       style={{
         body: {
           color: muted ? t.muted : t.text,

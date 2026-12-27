@@ -2,6 +2,7 @@ import React, {useMemo, useState} from 'react';
 import {Linking, Pressable, Text, TextInput, View} from 'react-native';
 import {ChevronDown, ExternalLink} from 'lucide-react-native';
 
+import {LinkedText} from 'chatkit';
 import type {Question} from '../api/types';
 import {Sheet, SheetRow} from '../components/Sheet';
 import {Md} from '../components/ui';
@@ -228,12 +229,12 @@ export function AskForm({
       {questions.map(q => (
         <View key={q.id} style={{marginTop: 10}}>
           <Text style={{color: t.text, fontSize: 14, fontWeight: '600'}}>
-            {q.label}
+            <LinkedText text={q.label} linkColor={t.accent} style={{fontSize: 14, lineHeight: undefined}} />
             {q.optional ? <Text style={{color: t.faint, fontWeight: '400', fontSize: 12}}>{'  optional'}</Text> : null}
           </Text>
           {(!!q.help || !!q.link) && (
             <View style={{flexDirection: 'row', alignItems: 'center', marginTop: 2}}>
-              <Text style={{flex: 1, color: t.muted, fontSize: 12}}>{q.help ?? ''}</Text>
+              <LinkedText text={q.help ?? ''} linkColor={t.accent} style={{flex: 1, color: t.muted, fontSize: 12, lineHeight: 17}} />
               {!!q.link && (
                 <Pressable
                   accessibilityRole="link"

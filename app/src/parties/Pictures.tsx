@@ -41,6 +41,10 @@ export function Pictures({partyId, images = [], title}: {partyId: string; images
                 onPress={() => open(i)}
                 style={{flex: 1, backgroundColor: t.surfaceHigh, alignItems: 'center', justifyContent: 'center'}}>
                 <Drawn source={source(image.id, (row.length === 1 ? 360 : 180) * PixelRatio.get())} />
+                {/\.gif$/i.test(image.id) && (
+                  // Still in the feed, where a small copy is drawn; it plays full screen.
+                  <Text style={{position: 'absolute', left: 8, bottom: 8, color: '#fff', backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 6, overflow: 'hidden', paddingHorizontal: 6, paddingVertical: 2, fontSize: 12, fontWeight: '700'}}>GIF</Text>
+                )}
                 {more > 0 && i === shown.length - 1 && (
                   <View style={{position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center'}}>
                     <Text style={{color: '#fff', fontSize: 22, fontWeight: '700'}}>{`+${more}`}</Text>
