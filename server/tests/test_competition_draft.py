@@ -56,3 +56,30 @@ def test_draft_route_without_a_gateway_says_so(client, project):
 def test_draft_route_needs_words(client, project):
     r = client.post(f"/projects/{project['id']}/competitions/draft", json={"messages": []})
     assert r.status_code == 400
+
+
+def test_a_restarting_gateway_is_waited_for(monkeypatch):
+    import io
+    import urllib.error
+
+    import pytest
+    from fastapi import HTTPException
+    tries = []
+
+    def answers(after):
+        def urlopen(req, timeout):
+            tries.append(1)
+            if len(tries) <= after:
+                raise urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+            return io.BytesIO(b'{"choices": [{"message": {"content": "hello"}}]}')
+        return urlopen
+
+    monkeypatch.setattr(cd.time, "sleep", lambda s: None)
+    monkeypatch.setattr(cd.urllib.request, "urlopen", answers(after=3))
+    assert cd.ask("http://gw", "m", []) == "hello" and len(tries) == 4
+    monkeypatch.setattr(cd, "RESTART_WAIT", 0)
+    tries.clear()
+    monkeypatch.setattr(cd.urllib.request, "urlopen", answers(after=99))
+    with pytest.raises(HTTPException) as e:
+        cd.ask("http://gw", "m", [])
+    assert e.value.status_code == 503 and "gateway is not running" in e.value.detail and len(tries) == 1

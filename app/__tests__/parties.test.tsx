@@ -409,6 +409,28 @@ test('a project page lists its parties, and what opens one from a notification',
   expect([canCheck('swarm:agents'), canCheck('codex:x'), canCheck('gemini:y')]).toEqual([true, false, false]);
 });
 
+test('"Fill in the rest" fills only what you left empty', async () => {
+  const add = jest.spyOn(rosterApi, 'add');
+  const draft = jest.spyOn(rosterApi, 'draft');
+  const r = await startApp();
+  await press(r, 'Parties');
+  await press(r, 'Your agents');
+  await press(r, 'New agent');
+  await type(r, 'Name', 'Zed');
+  await type(r, 'Add a tag', 'Kotlin,');
+  await press(r, 'Verifier');
+  await type(r, 'Describe the agent', 'Fast with small fixes');
+  await press(r, 'Fill in the rest');
+  expect(draft).toHaveBeenCalledWith('Fast with small fixes\n\nIts role is verifier.');
+  await type(r, 'Name', '');   // emptied, so it is filled the next time
+  await press(r, 'Fill in the rest');
+  await type(r, 'Prompt', 'My own words');
+  await press(r, 'Fill in the rest');
+  await press(r, 'Save');
+  expect(add.mock.calls.at(-1)![0]).toMatchObject({name: 'Rae', role: 'verifier', tags: ['Kotlin'], prompt: 'My own words'});
+  await done(r);
+});
+
 test('your agents: one described in words, changed, saved, and retired', async () => {
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const add = jest.spyOn(rosterApi, 'add');
