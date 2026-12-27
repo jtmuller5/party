@@ -1,5 +1,6 @@
 import React, {useState} from 'react';
 import {Pressable, Text, View} from 'react-native';
+import {LinkedText} from 'chatkit';
 import {MessageCircle, Pin} from 'lucide-react-native';
 
 import {agentStatus, atWork, overview, PartyAgent, PartyThread, PartyUpdate, updatePreview} from '../api/parties';
@@ -41,7 +42,7 @@ export function Post({partyId, thread: th, agent: a, by, onOpen, onComments, onA
           </Text>
         </View>
         {/* Whole, like a tweet: the title is on the thread's own page. */}
-        <Text style={{color: t.text, fontSize: 16, lineHeight: 23, marginTop: 2}}>{overview(th, a)}</Text>
+        <LinkedText text={overview(th, a)} linkColor={t.accent} style={{color: t.text, fontSize: 16, lineHeight: 23, marginTop: 2}} />
         <Pictures partyId={partyId} images={th.images} title={th.title} />
         <View style={{flexDirection: 'row', alignItems: 'center'}}>
           <Pressable accessibilityRole="button" accessibilityLabel={`${count} on ${th.title}`} hitSlop={6} onPress={onComments} style={{flexDirection: 'row', alignItems: 'center', minHeight: 40, paddingRight: 16}}>
@@ -86,8 +87,8 @@ export function UpdatePost({update: u, pinned, busy, model, onAgent}: {onAgent: 
           <View style={{flex: 1}} />
           {pinned && <Pin color={t.muted} size={15} />}
         </View>
-        <Text style={{color: t.text, fontSize: 16, lineHeight: 23, fontWeight: '700', marginTop: 2}}>{u.headline}</Text>
-        {open ? <Md text={u.body.trim()} /> : !!text && <Text style={{color: t.text, fontSize: 16, lineHeight: 23, marginTop: 4}}>{text}</Text>}
+        <LinkedText text={u.headline} linkColor={t.accent} style={{color: t.text, fontSize: 16, lineHeight: 23, fontWeight: '700', marginTop: 2}} />
+        {open ? <Md text={u.body.trim()} /> : !!text && <LinkedText text={text} linkColor={t.accent} style={{color: t.text, fontSize: 16, lineHeight: 23, marginTop: 4}} />}
         {more && <Text style={{color: t.accent, fontWeight: '600', marginTop: 6}}>{open ? 'Show less' : 'Read all'}</Text>}
       </View>
     </Pressable>

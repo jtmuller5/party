@@ -443,6 +443,27 @@ test('a web address in a question or a request is a link', () => {
   ReactTestRenderer.act(() => r.unmount());
 });
 
+test('a web address in a post or an update is a link, and does not open the post', () => {
+  const open = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+  const onOpen = jest.fn();
+  const {Post, UpdatePost} = require('../src/parties/Post');
+  const thread = {id: 1, title: 'App', body: '', author: 'Jax', role: 'engineer', kind: 'task', comments: 0, overview: 'It is live at http://a.test:4830 now.', created_at: 1, updated_at: 1};
+  let r!: ReactTestRenderer.ReactTestRenderer;
+  ReactTestRenderer.act(() => {
+    r = ReactTestRenderer.create(
+      <>
+        <Post partyId="p" thread={thread} onOpen={onOpen} onComments={() => {}} onAgent={() => {}} />
+        <UpdatePost update={{id: 1, headline: 'Up at http://b.test', body: 'Try http://c.test/x first.\n\nMore.', created_at: 1}} onAgent={() => {}} />
+      </>,
+    );
+  });
+  r.root.findAll(n => (n.type as unknown) === Text && !!n.props.onPress).forEach(n => ReactTestRenderer.act(() => n.props.onPress()));
+  expect(open.mock.calls.map(c => c[0])).toEqual(['http://a.test:4830', 'http://b.test', 'http://c.test/x']);
+  expect(onOpen).not.toHaveBeenCalled();
+  open.mockRestore();
+  ReactTestRenderer.act(() => r.unmount());
+});
+
 test('"Fill in the rest" fills only what you left empty', async () => {
   const add = jest.spyOn(rosterApi, 'add');
   const draft = jest.spyOn(rosterApi, 'draft');
