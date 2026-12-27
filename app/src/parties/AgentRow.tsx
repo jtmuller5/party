@@ -1,4 +1,4 @@
-import React, {useEffect, useRef, useState} from 'react';
+import React, {memo, useEffect, useRef, useState} from 'react';
 import {AccessibilityInfo, Animated, Easing, Pressable, ScrollView, Text, View} from 'react-native';
 
 import {agentStatus, atWork, AuthorRole, Party, PartyAgent} from '../api/parties';
@@ -50,7 +50,10 @@ export function AgentRow({party, agents, onOpen}: {party: Party; agents: PartyAg
   );
 }
 
-function Avatar({face: f, at, still, onPress}: {face: Face; at: number; still: boolean; onPress: () => void}) {
+// The same face in the same place is not drawn again: there can be thirty, each a drawing.
+const Avatar = memo(OneAvatar, (a, b) => a.at === b.at && a.still === b.still && JSON.stringify(a.face) === JSON.stringify(b.face));
+
+function OneAvatar({face: f, at, still, onPress}: {face: Face; at: number; still: boolean; onPress: () => void}) {
   const t = useTheme();
   const x = useRef(new Animated.Value(at * WIDE)).current;
   useEffect(() => {

@@ -14,7 +14,8 @@ import {facesOf} from '../src/parties/AgentRow';
 import {formation} from '../src/parties/Formation';
 import {drawnLook, lookFrom, shade} from '../src/parties/look';
 import {mentioned} from '../src/parties/Mentions';
-import {RoleFace, runsOn} from '../src/parties/pieces';
+import PartyRoomScreen from '../src/parties/PartyRoomScreen';
+import {keepSame, RoleFace, runsOn} from '../src/parties/pieces';
 import {noteParts, stepWords, trailOf} from '../src/screens/ChatTrail';
 import {layout, press, settle, startApp, texts, type, unboundedRowTexts, R} from './helpers';
 
@@ -609,6 +610,49 @@ test('a long list of agents to pick from can be searched, and the ticked stay', 
   expect(texts(r)).toContain('Bot H');
   expect(texts(r)).toContain('Bot A');
   expect(texts(r)).not.toContain('Bot B');
+  await done(r);
+});
+
+test('what a refresh did not change stays the very same, so it is not drawn again', () => {
+  const was = {party: {n: 1}, threads: [{id: 1, last: {text: 'a'}}, {id: 2, last: null}], tags: ['x']};
+  const copy = () => JSON.parse(JSON.stringify(was));
+  expect(keepSame(was, copy())).toBe(was);
+  const now = copy();
+  now.threads.unshift({id: 3, last: null});   // the others move along
+  now.threads[1].last.text = 'b';
+  const got = keepSame(was, now);
+  expect(got).toEqual(now);
+  expect(got.party).toBe(was.party);
+  expect(got.threads[2]).toBe(was.threads[1]);
+  expect(got.threads[1]).not.toBe(was.threads[0]);
+  expect(keepSame(was, {...copy(), tags: []}).tags).toEqual([]);
+  expect(keepSame({a: 1, b: undefined}, {a: 1})).toEqual({a: 1});
+  expect(keepSame(null, was)).toBe(was);
+});
+
+test('a party of hundreds of posts draws those near the screen, and a refresh with no news draws nothing', async () => {
+  const thread = (id: number) => ({id, author: 'Coordinator', role: 'coordinator', kind: 'progress', title: `T${id}`, body: `Post ${id}.`, to: '', created_at: id, updated_at: id, comments: 0, open: false, images: []});
+  const d = {party: {id: 'x', project_id: 'p', project_name: 'P', title: 'Long', goal: '', status: 'running', note: '', summary: '', models: {}, max_agents: 4, coordinator_chat: 'c', coordinator_busy: false, turns: 1, created_at: 1, updated_at: 1, ended_at: null, agents: 0, agents_working: 0, flags: 0, threads: 200, questions: 0},
+    agents: [], updates: [], questions: [], threads: Array.from({length: 200}, (_, i) => thread(i + 1))};
+  const raw = JSON.stringify(d);
+  const get = jest.spyOn(partiesApi, 'get').mockImplementation(async () => JSON.parse(raw));
+  let drawn = 0;
+  let r!: R;
+  await ReactTestRenderer.act(async () => {
+    r = ReactTestRenderer.create(
+      <React.Profiler id="party" onRender={() => drawn++}>
+        <PartyRoomScreen id="x" />
+      </React.Profiler>,
+    );
+  });
+  expect(texts(r)).toContain('Post 200.');
+  expect(texts(r)).not.toContain('Post 1.');
+  await ReactTestRenderer.act(async () => void (await jest.advanceTimersByTimeAsync(6000)));
+  const before = drawn;
+  const reads = get.mock.calls.length;
+  await ReactTestRenderer.act(async () => void (await jest.advanceTimersByTimeAsync(15000)));
+  expect(get.mock.calls.length).toBeGreaterThan(reads + 1);
+  expect(drawn).toBe(before);
   await done(r);
 });
 

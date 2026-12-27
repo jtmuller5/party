@@ -24,6 +24,36 @@ export function useModelName(): (id: string | undefined) => string {
   return id => (id ? known?.find(m => m.id === id)?.label ?? id.replace(/^gw:/, '') : '');
 }
 
+/** [now], with every part that is the same as in [was] being that very part. So what did not
+ * change is not drawn again: not a post (they are memo), and with nothing new, not the page. */
+export function keepSame<T>(was: unknown, now: T): T {
+  if (Object.is(was, now)) return now;
+  if (!was || !now || typeof was !== 'object' || typeof now !== 'object' || Array.isArray(was) !== Array.isArray(now)) return now;
+  const a = was as Record<string, unknown>;
+  const b = now as Record<string, unknown>;
+  // A new post at the front moves the others along: they are found again by their id.
+  const byId = Array.isArray(was) ? new Map(was.map(x => [x?.id, x])) : null;
+  const keys = Object.keys(b);
+  const out: any = Array.isArray(now) ? [] : {};
+  let same = Object.keys(a).length === keys.length;
+  for (const k of keys) {
+    const id = byId && (b[k] as any)?.id;
+    out[k] = keepSame(id !== null && id !== undefined ? byId!.get(id) : a[k], b[k]);
+    same = same && k in a && Object.is(out[k], a[k]);
+  }
+  return same ? (was as T) : out;
+}
+
+/** Draws again every half minute, for the "2m" and "3h" on the page. */
+export function useMinutes(): number {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setN(x => x + 1), 30000);
+    return () => clearInterval(timer);
+  }, []);
+  return n;
+}
+
 /** Reads [get] now and every [ms] while mounted. What was read stays when a read fails. */
 export function usePolled<T>(get: () => Promise<T>, ms: number) {
   const [data, setData] = useState<T | null>(null);
@@ -36,7 +66,7 @@ export function usePolled<T>(get: () => Promise<T>, ms: number) {
     try {
       const got = await get();
       if (!live.current || mine !== asked.current) return;
-      setData(got);
+      setData(was => keepSame(was, got));
       setError('');
     } catch (e) {
       if (live.current && mine === asked.current) setError(errorText(e));

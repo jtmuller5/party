@@ -103,7 +103,8 @@ const TIMEOUT_MS = 15000;
 export async function call<T>(method: string, path: string, body?: unknown, over?: Connection): Promise<T> {
   const c = over ?? conn;
   if (!c) throw new ApiError('No server set up', 0);
-  if (c.demo) return mockFetch(method, path, body) as Promise<T>;
+  // A copy, as from a server: a page compares what it gets with what it had.
+  if (c.demo) return mockFetch(method, path, body).then(x => (x === undefined ? x : JSON.parse(JSON.stringify(x)))) as Promise<T>;
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timer = ctrl ? setTimeout(() => ctrl.abort(), TIMEOUT_MS) : null;
   try {
