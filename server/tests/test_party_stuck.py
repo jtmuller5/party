@@ -1,11 +1,13 @@
 """Watching for agents that repeat work or go quiet (parties/monitor.py)."""
+import json
 import time
+from pathlib import Path
 
 import pytest
 
 from conftest import wait_for
 from party_server.parties import monitor
-from test_parties import Room, plain  # noqa: F401
+from test_parties import Room, commit, plain, repo  # noqa: F401
 
 
 @pytest.fixture
@@ -13,6 +15,8 @@ def room(env, client, project):
     r = Room(env, client, project)
     yield r
     r.c.post(f"/parties/{r.id}/stop")
+    r.c.app.state.party.parties.shutdown()
+    r.c.app.state.party.runner.shutdown()
     try:
         wait_for(lambda: not r.c.app.state.party.runner.busy_chats(), timeout=3)
     except AssertionError:
@@ -28,6 +32,8 @@ def start(room, task):
 
 def cleanup(room):
     room.c.post(f"/parties/{room.id}/stop")
+    room.c.app.state.party.parties.shutdown()
+    room.c.app.state.party.runner.shutdown()
     wait_for(lambda: not room.c.app.state.party.runner.busy_chats())
 
 
@@ -51,10 +57,11 @@ def test_five_identical_results_interrupt_then_mark_stuck(room):
     said = room.heard("Researcher 1", "repeated 5 times")
     assert "printf same" in said and "another way" in said
     room.until("Researcher 1", "working")
+    room.say("coordinator")
     assert "repeated 5 times" in room.heard("Coordinator", "repeated 5 times")
     room.until("Researcher 1", "stuck")
-    assert "repeated" in room.db("SELECT report FROM party_members WHERE party_id = ? AND name = 'Researcher 1'",
-                                 room.id)[0]["report"]
+    assert "repeated" in room.agent("Researcher 1")["failure_reason"]
+    assert "still at work" in room.call("finish", code=409, summary="x")
     cleanup(room)
 
 
@@ -82,6 +89,7 @@ def test_silence_wakes_the_coordinator_once_without_interrupting(room):
     wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
     age(room, chat, monitor.SILENCE_AFTER + 1)
     monitor.tick(eng(room), time.time())
+    room.say("coordinator")
     said = room.heard("Coordinator", "silent for 45 minutes")
     assert "Researcher 1" in said and "ls -la" in said
     assert room.agent("Researcher 1")["status"] == "working"
@@ -182,4 +190,88 @@ def test_coordinator_silence_stalls_the_party(room):
     assert room.get()["party"]["status"] == "stalled"
     assert "silent for 45 minutes" in room.get()["party"]["note"]
     assert room.c.get("/notifications").json()
+    cleanup(room)
+
+
+def test_context_failure_has_a_plain_reason(room):
+    start(room, "FAKE:context-error")
+    room.until("Researcher 1", "failed")
+    assert "context is too full" in room.agent("Researcher 1")["failure_reason"]
+    assert room.agent("Researcher 1")["status"] == "failed"
+    cleanup(room)
+
+
+def test_retry_exhaustion_has_a_plain_reason(room):
+    start(room, "FAKE:retry-error")
+    room.until("Researcher 1", "failed")
+    assert "after 10 retries" in room.agent("Researcher 1")["failure_reason"]
+    cleanup(room)
+
+
+def test_a_short_outage_can_recover(room):
+    start(room, "FAKE:api-recover")
+    room.say("member", "Recovered.")
+    room.until("Researcher 1", "checking")
+    assert room.agent("Researcher 1")["failure_reason"] == ""
+    cleanup(room)
+
+
+def test_real_log_ending_is_a_context_failure():
+    path = Path.home() / ".claude/projects/-home-joemuller-projects-mindpanel-pt-3b034c19-pixel/3721ba20-0f90-4d91-a698-2e8a8d8e6be8.jsonl"
+    events = []
+    if path.exists():
+        events = [json.loads(line) for line in path.open(encoding="utf-8") if line.strip()]
+        events = [e for e in events if e.get("type") == "system" and e.get("subtype") == "api_error"][-10:]
+    if not events:
+        events = [{"type": "system", "subtype": "api_error", "retryAttempt": 1, "maxRetries": 10,
+                   "error": {"formatted": "input length and max_tokens exceed context limit"}}]
+    reasons = [monitor.terminal_error(e) for e in events]
+    assert all("context is too full" in reason for reason in reasons)
+
+
+def test_coordinator_context_failure_stalls_the_party(room):
+    chat = room.get()["party"]["coordinator_chat"]
+    room.say("coordinator", "Plan posted.")
+    assert room.c.post(f"/chats/{chat}/messages", json={"text": "FAKE:context-error"}).status_code == 202
+    wait_for(lambda: room.get()["party"]["status"] == "stalled")
+    assert "context is too full" in room.get()["party"]["note"]
+    cleanup(room)
+
+
+def test_file_edit_and_commit_reset_silence(env, client, project):
+    repo(env.project_dir)
+    room = Room(env, client, project)
+    room.call("create_agent", role="engineer", title="Edit", task="ordinary work")
+    room.until("Engineer 1", "working")
+    room.say("coordinator")
+    chat = room.agent("Engineer 1")["chat_id"]
+    wait_for(lambda: room.db("SELECT 1 FROM party_watch WHERE chat_id = ?", chat))
+    workdir = room.db("SELECT workdir FROM party_members WHERE party_id = ? AND name = 'Engineer 1'", room.id)[0]["workdir"]
+    age(room, chat, monitor.SILENCE_AFTER + 1)
+    (Path(workdir) / "a.txt").write_text("changed without a commit\n")
+    monitor.tick(eng(room), time.time())
+    assert not silent_notices(room)
+    age(room, chat, monitor.SILENCE_AFTER + 1)
+    commit(workdir, "a new commit")
+    monitor.tick(eng(room), time.time())
+    assert not silent_notices(room)
+    cleanup(room)
+
+
+def test_a_forum_post_resets_silence(room):
+    start(room, "ordinary work")
+    agent = room.agent("Researcher 1")
+    age(room, agent["chat_id"], monitor.SILENCE_AFTER + 1)
+    room.call("forum_comment", who="Researcher 1", thread=agent["thread_id"], body="A new finding")
+    monitor.tick(eng(room), time.time())
+    assert not silent_notices(room)
+    cleanup(room)
+
+
+def test_coordinator_repetition_stalls_the_party(room):
+    chat = room.get()["party"]["coordinator_chat"]
+    room.say("coordinator", "Plan posted.")
+    assert room.c.post(f"/chats/{chat}/messages", json={"text": "FAKE:repeat"}).status_code == 202
+    wait_for(lambda: room.get()["party"]["status"] == "stalled")
+    assert "repeated the same tool" in room.get()["party"]["note"]
     cleanup(room)

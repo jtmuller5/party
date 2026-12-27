@@ -25,7 +25,7 @@ const rank = (a: PartyAgent) => (AT_WORK.has(a.status) ? 0 : a.status === 'waiti
 
 /** What stands before a name: nothing for one at work, which moves. */
 function sign(a: PartyAgent): string | undefined {
-  if (a.status === 'failed' || a.status === 'stopped') return '✕';
+  if (a.status === 'failed' || a.status === 'stuck' || a.status === 'stopped') return '✕';
   if (a.check_state === 'flag') return '!';
   if (a.status === 'done') return '✓';
   if (a.status === 'waiting') return a.waiting_for ? '…' : '?';

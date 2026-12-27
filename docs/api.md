@@ -259,10 +259,11 @@ engineers share the folder and work one at a time.
   ended stays so until you resume it. The old chat is kept until the party is deleted, and takes no more messages.
 - **Party `status`**: `running`, `stalled` (it stopped making progress; `note` says why), `done`
   (`summary` has the result) or `stopped`. `questions` counts those waiting for you.
-- **Agent `status`**: `idle` (one of your own, with no task yet), `queued`, `starting`, `working`, `checking`, `waiting`, `done`, `failed` or
-  `stopped`. A `waiting` agent holds none of the `max_agents` places. `waiting_for` says what for when that is a job or a time and not an answer:
+- **Agent `status`**: `idle` (one of your own, with no task yet), `queued`, `starting`, `working`, `checking`, `waiting`, `done`, `failed`, `stuck` or
+  `stopped`. A `waiting` or `stuck` agent holds none of the `max_agents` places. `waiting_for` says what for when that is a job or a time and not an answer:
   its tool `wait_for` takes a process or a number of minutes, and the server wakes it then. `check_state` is the checker's last word: `ok`, `flag`, `unclear`, or empty before
-  the first check.
+  the first check. `failure_reason` is the plain reason for a `failed` or `stuck` turn, and is empty otherwise. A `stuck` agent needs the coordinator to message, retry or stop it;
+  it cannot be finished silently.
 - **`updates`** are the coordinator's words on where the party stands, newest first: `{id,
   headline, body, finished, created_at}`. `finished` marks something you were waiting for. The
   last headline is the party's `headline`. A working agent's `doing` is what it last said it was at.
@@ -281,6 +282,7 @@ engineers share the folder and work one at a time.
 - **Keeping busy.** Whatever wakes the coordinator ends with how many places are free. When half of them or more stay
   empty for 20 minutes with nothing new, it is asked once what else can run. When nobody works and a question to you is
   open, it is asked once what does not depend on the answer.
+- **Watching for stuck work.** The runner records a fingerprint of each tool's name, input and result in `party_watch`. Five identical fingerprints in a row in one turn interrupt the agent with the command and a request to try another way, and wake the coordinator. The same loop again after that interruption marks the agent `stuck` and stops its turn. Changing results, an edit between calls and a successful retry do not count as a loop. A busy `working` agent with no stream, file, commit, or forum activity for 45 minutes gets one coordinator notice with its last five steps, without an interrupt. `waiting` and `queued` agents, output from a long command, and continuing reading or thinking are activity. `party_watch.change_key` records the worktree fingerprint. A short API outage can recover; a context-limit error or the CLI's last retry stops the turn with a plain failure reason. Agent failure becomes `failed`; coordinator failure or repetition stalls the party and notifies the user. Restart recovery and user stops do not create false notices. `party_watch` is the only new table; notices are once per incident.
 - **Checks** run when an agent reports, and every 10 minutes during a long turn. A flag goes back
   to the agent up to twice; after that the coordinator decides.
 - Writing in the forum of a `done` or `stalled` party starts it again. A `stopped` one waits for

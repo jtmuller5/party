@@ -213,7 +213,7 @@ def merge_agent(eng: Engine, p, args) -> str:
 def finish(eng: Engine, tx, p, me, args) -> str:
     summary = _str(args, "summary")
     team = store.members(tx.conn, p["id"])
-    busy = [m["name"] for m in team if m["status"] in store.ACTIVE or waits.pending(m)]
+    busy = [m["name"] for m in team if m["status"] in store.ACTIVE or m["status"] == "stuck" or waits.pending(m)]
     if busy:
         raise Refused(f"still at work: {', '.join(busy)}. Let them finish, or stop_agent them first")
     folder = tx.conn.execute("SELECT path FROM projects WHERE id = ?", (p["project_id"],)).fetchone()["path"]

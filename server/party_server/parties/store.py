@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS party_members (
     title        TEXT NOT NULL,
     task         TEXT NOT NULL,
     status       TEXT NOT NULL DEFAULT 'queued',
-    -- idle (one of the user's, with no task yet) | queued | starting | working | checking | waiting (on an answer, or as waits.py) | done | failed | stopped
+    -- idle | queued | starting | working | checking | waiting | done | failed | stuck | stopped
     chat_id      TEXT NOT NULL DEFAULT '',
     checker_chat TEXT NOT NULL DEFAULT '',
     agent_key    TEXT NOT NULL,
@@ -165,6 +165,7 @@ CREATE TABLE IF NOT EXISTS party_watch (
     recent           TEXT NOT NULL DEFAULT '[]',
     repeat_told      INTEGER NOT NULL DEFAULT 0,
     repeat_signature TEXT NOT NULL DEFAULT '',
+    change_key       TEXT NOT NULL DEFAULT '',
     last_activity    REAL NOT NULL DEFAULT 0,
     silence_told     INTEGER NOT NULL DEFAULT 0
 );
@@ -326,6 +327,7 @@ def member_row(m, busy) -> dict:
         "look": json.loads(m["look"] or "null"), "model": m["chat_model"] or "",
         "runs_on": _runs_on(m["model_note"], m["last_model"], m["chat_model"]),
         "waiting_for": m["wake_for"] if m["status"] == "waiting" and m["wake_at"] else "",
+        "failure_reason": m["report"][:1000] if m["status"] in ("failed", "stuck") else "",
         "level": xp.level_of(m["xp"])["level"] if m["roster_id"] else 0,
         "merged": bool(m["merged_at"]), "busy": bool(m["chat_id"]) and busy(m["chat_id"])}
 

@@ -530,13 +530,13 @@ class ChatRunner:
             self._finish(chat_id, msg, error="", step=("error", "Stopped"))
         elif timed_out.is_set():
             self._finish(chat_id, msg, error=f"the turn ran past {int(timeout)} s and was stopped")
-        elif cap and result is None and proc.returncode in (-9, 137, -15, 143):
-            self._finish(chat_id, msg, error=loophost.MEMORY_CAP_ERROR % cap
-                         + " (it, or something it launched, ran away)")
         elif result is not None and not result.get("is_error"):
             self._finish(chat_id, msg, reply=str(result.get("result") or ""), questions=asked)
         elif terminal_error:
             self._finish(chat_id, msg, error=terminal_error)
+        elif cap and result is None and proc.returncode in (-9, 137, -15, 143):
+            self._finish(chat_id, msg, error=loophost.MEMORY_CAP_ERROR % cap
+                         + " (it, or something it launched, ran away)")
         elif result is not None:
             text = str(result.get("result") or result.get("subtype") or "claude reported an error")
             self._finish(chat_id, msg, error=stepmod.one_line(text, 500))

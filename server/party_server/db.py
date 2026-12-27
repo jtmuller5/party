@@ -279,6 +279,8 @@ COLUMNS: list[tuple[str, str]] = [
     ("party_roster", "tags TEXT NOT NULL DEFAULT '[]'"),
     # 2026-12-26: the projects an agent is picked for by itself.
     ("party_roster", "pins TEXT NOT NULL DEFAULT '[]'"),
+    # 2026-12-26: working-tree activity for the silence watcher (parties/monitor.py).
+    ("party_watch", "change_key TEXT NOT NULL DEFAULT ''"),
 ]
 
 

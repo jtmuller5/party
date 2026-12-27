@@ -74,7 +74,7 @@ export type PartyAgent = {
   title: string;
   task: string;
   /** Idle: one of yours, with no task yet. */
-  status: 'idle' | 'queued' | 'starting' | 'working' | 'checking' | 'waiting' | 'done' | 'failed' | 'stopped';
+  status: 'idle' | 'queued' | 'starting' | 'working' | 'checking' | 'waiting' | 'done' | 'failed' | 'stuck' | 'stopped';
   chat_id: string | null;
   checker_chat: string | null;
   thread_id: number | null;
@@ -97,6 +97,8 @@ export type PartyAgent = {
   runs_on?: string;
   /** While it waits for a job or a time, not for an answer: what for. */
   waiting_for?: string;
+  /** The plain reason a failed or stuck turn ended. */
+  failure_reason?: string;
   /** While it works: what it last said it was doing. */
   doing?: string;
 };
@@ -345,6 +347,7 @@ const AGENT_STATUS: Record<PartyAgent['status'], string> = {
   waiting: 'Waiting',
   done: 'Done',
   failed: 'Failed',
+  stuck: 'Stuck',
   stopped: 'Stopped',
 };
 export const agentStatus = (s: PartyAgent['status']) => AGENT_STATUS[s] ?? s;

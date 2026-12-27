@@ -95,7 +95,7 @@ export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: bo
                   </Text>
                   <CheckTag state={a.check_state} />
                 </View>
-                <Text numberOfLines={1} style={{color: a.status === 'failed' ? t.error : t.muted, fontSize: 13, marginTop: 2}}>
+                <Text numberOfLines={1} style={{color: a.status === 'failed' || a.status === 'stuck' ? t.error : t.muted, fontSize: 13, marginTop: 2}}>
                   {[a.level ? `Lv ${a.level}` : null, a.waiting_for ? `Waiting for ${a.waiting_for}` : agentStatus(a.status), a.merged ? 'merged' : null, nameOf(a.model) || null, a.title].filter(Boolean).join(' · ')}
                 </Text>
               </View>
@@ -106,6 +106,11 @@ export function AgentsSheet({open, onClose, party, agents, onChanged}: {open: bo
                 <Text selectable style={{color: t.text, fontSize: 14, lineHeight: 20}}>
                   {a.task || `Tag it in a post as @${a.name} to give it something to do, or leave that to the coordinator.`}
                 </Text>
+                {!!a.failure_reason && (
+                  <Text selectable style={{color: t.error, fontSize: 14, lineHeight: 20, marginTop: 8}}>
+                    {a.failure_reason}
+                  </Text>
+                )}
                 {!!a.check_note && (
                   <Text selectable style={{color: checkColor(t, a.check_state), fontSize: 14, lineHeight: 20, marginTop: 8}}>
                     {`Checker: ${a.check_note}`}

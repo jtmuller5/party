@@ -322,7 +322,7 @@ class Engine:
         store.update(tx.conn, "parties", p["id"], status="stopped", note=note, ended_at=time.time(), crash="")
         self._silence(tx, p["coordinator_chat"])
         for m in store.members(tx.conn, p["id"]):
-            if m["status"] in store.ACTIVE or m["status"] == "waiting":
+            if m["status"] in store.ACTIVE or m["status"] in ("waiting", "stuck"):
                 self._stop_member(tx, m)
 
     def _silence(self, tx, chat_id: str) -> None:
@@ -713,7 +713,8 @@ class Engine:
         monitor.finish(tx.conn, p["coordinator_chat"])
         if self._wake(tx, p["id"]):
             return
-        if any(m["status"] in store.ACTIVE or waits.pending(m) for m in store.members(tx.conn, p["id"])):
+        if any(m["status"] in store.ACTIVE or m["status"] == "stuck" or waits.pending(m)
+               for m in store.members(tx.conn, p["id"])):
             return   # somebody's result will wake it
         holding = [q for q in store.open_questions(tx.conn, p["id"], to_user=True) if q["blocking"]]
         if holding:
