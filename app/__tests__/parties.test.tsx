@@ -311,6 +311,9 @@ test('updates as posts: the result is pinned once there is one, and a preview is
   expect(newsOf(d)).toMatchObject({pinned: {id: 2}, posts: [{thread: {id: 9}}, {id: 1}]});
   expect(newsOf({...d, party: {status: 'done', summary: 'All in.', ended_at: 5}})).toMatchObject({pinned: {body: 'All in.'}, posts: [{id: 2}, {thread: {id: 9}}, {id: 1}]});
   expect(newsOf({...d, updates: []}).pinned).toBeUndefined();
+  const x = (id: number, kind: string) => ({...u(id), kind});
+  expect(newsOf({...d, updates: [x(4, 'review'), x(3, 'crash'), u(2), x(1, 'model')]})).toMatchObject({special: [{id: 4}, {id: 3}], pinned: {id: 2}, posts: [{thread: {id: 9}}, {id: 1}]});
+  expect(newsOf({...d, updates: [x(3, 'model')]})).toMatchObject({special: [{id: 3}], posts: [{thread: {id: 9}}]});
   expect(updatePreview(u(1, 'One **thing**.'))).toEqual({text: 'One thing.', more: false});
   expect(updatePreview(u(1, 'One thing.\n\nAnother.'))).toEqual({text: 'One thing.', more: true});
   expect(updatePreview(u(1, '| a | b |\n|---|---|'))).toEqual({text: '', more: true});
@@ -777,6 +780,9 @@ test('crashing a party: from its settings, with a word on why, after saying what
   await settle(4);
   expect(crash.mock.calls[0][1]).toBe('It is too complicated');
   expect(texts(r)).toContain('Under review');
+  // Said by the party itself, above the coordinator's last word.
+  expect(texts(r)).toMatch(/You crashed the party, .*You said: It is too complicated.*1 of 3 critics done.*We know why the start is slow/s);
+  await narrow(r, 'crashed');
   await done(r);
 });
 
@@ -813,7 +819,12 @@ test('firing the coordinator: what it does, a model and a word on why', async ()
   await press(r, 'Fire it');
   await settle(4);
   expect(fire.mock.calls[0].slice(1)).toEqual([expect.stringContaining('sonnet'), 'It forgets things']);
-  expect(texts(r)).toContain('You fired the coordinator, and a new one is taking over');
+  expect(texts(r)).toMatch(/You fired the coordinator, and a new one is taking over.*We know why the start is slow/s);
+  await press(r, 'Model history');
+  await settle(4);
+  await narrow(r, 'model history');
+  expect(texts(r)).toContain('Mistral 5 Nano → Sonnet|Its model was off: Not being served · 1 turn on it');
+  expect(texts(r)).toContain("Researcher 1's checker|Haiku|Started · 1 turn on it");
   await done(r);
 });
 

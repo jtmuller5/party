@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from ..state import Party, party
-from . import overviews, pools, questions, roster, store, tools
+from . import changes, overviews, pools, questions, roster, store, tools
 from .engine import Refused
 from .store import USER
 
@@ -92,6 +92,14 @@ def read(party_id: str, app: Party = Depends(party)):
                 "updates": store.updates(conn, p),
                 "questions": questions.rows(conn, party_id),
                 "threads": [th | {"overview": said.get(th["id"], "")} for th in store.thread_rows(conn, party_id)]}
+
+
+@router.get("/parties/{party_id}/models")
+def model_changes(party_id: str, app: Party = Depends(party)):
+    """Which model each agent's turns ran on, and every change."""
+    with app.conn() as conn:
+        _party(conn, party_id)
+        return changes.rows(conn, party_id)
 
 
 class PartyPatch(BaseModel):

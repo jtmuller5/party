@@ -57,6 +57,8 @@ export type Party = {
   pools?: PartyPools;
   /** You crashed it: everybody has stopped, and critics are going over the work. */
   crashing?: boolean;
+  /** Meanwhile, how far they are. */
+  critics?: {of: number; done: number} | null;
   /** While the coordinator's model is off: what it runs on instead. */
   model_note?: string;
   /** What the coordinator's turns really run on; empty is what chats use. */
@@ -130,7 +132,24 @@ export type PartyQuestion = {
 export type AskMode = 'remind' | 'once' | 'off';
 
 /** Where the party stands, as the coordinator tells you. */
-export type PartyUpdate = {id: number; headline: string; body: string; /** Something you wait for is done. */ finished: boolean; created_at: number};
+export type PartyUpdate = {id: number; headline: string; body: string; /** Something you wait for is done. */ finished: boolean; created_at: number; /** Empty is the coordinator's word; the others are Party's own (parties/Special.tsx). */ kind?: '' | 'crash' | 'review' | 'fire' | 'model'};
+
+/** A model an agent's turns ran on, from one change to the next. */
+export type ModelChange = {
+  id: number;
+  who: string;
+  role: AuthorRole;
+  reason: 'start' | 'fired' | 'picked' | 'off' | 'back';
+  from_model: string;
+  to_model: string;
+  from_name: string;
+  to_name: string;
+  /** What it is set to: another than to_model while that is off. */
+  own_model: string;
+  why: string;
+  turns: number;
+  created_at: number;
+};
 
 /** A picture an agent shows with a post. */
 export type PartyImage = {id: string; name: string; w: number; h: number};
@@ -200,6 +219,7 @@ export const partiesApi = {
   stop: (id: string) => call<Party>('POST', `/parties/${e(id)}/stop`),
   resume: (id: string) => call<Party>('POST', `/parties/${e(id)}/resume`, {}),
   /** Stops everybody, has critics go over the work, and starts again with their notes. */
+  models: (id: string) => call<ModelChange[]>('GET', `/parties/${e(id)}/models`),
   crash: (id: string, text: string) => call<Party>('POST', `/parties/${e(id)}/crash`, {text}),
   /** A new coordinator in place of this one; no model is the same as before. */
   fire: (id: string, model: string | undefined, text: string) => call<Party>('POST', `/parties/${e(id)}/fire`, {model, text}),
@@ -271,14 +291,18 @@ export function feedOf(d: PartyDetail): FeedPost[] {
 }
 
 /** The page's posts: the coordinator's newest word pinned (the result, once there is one), then
- * what is being worked on, then threads and its earlier updates by time. */
-export function newsOf(d: PartyDetail): {pinned?: PartyUpdate; posts: (FeedPost | PartyUpdate)[]} {
+ * what is being worked on, then threads and its earlier updates by time. What happened to the
+ * party since that word (a crash, a new coordinator) is `special`, and goes above it. */
+export function newsOf(d: PartyDetail): {special: PartyUpdate[]; pinned?: PartyUpdate; posts: (FeedPost | PartyUpdate)[]} {
   const {party} = d;
   const result = {id: -1, headline: 'Finished', body: party.summary, finished: true, created_at: party.ended_at ?? party.updated_at};
-  const [pinned, ...before] = [...(party.summary && party.status === 'done' ? [result] : []), ...(d.updates ?? [])];
+  const all: PartyUpdate[] = [...(party.summary && party.status === 'done' ? [result] : []), ...(d.updates ?? [])];
+  const pinned = all.find(u => !u.kind);
+  const special = all.slice(0, pinned ? all.indexOf(pinned) : undefined);
+  const before = pinned ? all.slice(all.indexOf(pinned) + 1) : [];
   const on = (x: FeedPost | PartyUpdate) => ('thread' in x && x.agent && atWork(x.agent) ? 0 : 1);
   const at = (x: FeedPost | PartyUpdate) => ('thread' in x ? x.thread.updated_at : x.created_at);
-  return {pinned, posts: [...feedOf(d), ...before].sort((a, b) => on(a) - on(b) || at(b) - at(a))};
+  return {special, pinned, posts: [...feedOf(d), ...before].sort((a, b) => on(a) - on(b) || at(b) - at(a))};
 }
 
 /** An update as a post: its first whole sentences, and whether there is more to open. */

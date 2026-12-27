@@ -79,7 +79,8 @@ def fire(eng: "Engine", tx, p, model: Optional[str], words: str) -> None:
     going = p["status"] in ("running", "stalled")
     store.add_update(tx.conn, p["id"], "You fired the coordinator, and a new one is taking over" if going else "You fired the coordinator, and a new one is ready",
                      ("The new one is reading up on what was done and will post its own plan. The agents carry on meanwhile." if going else
-                      "It starts when the party goes on: resume it, add a question, or write to the coordinator."))
+                      "It starts when the party goes on: resume it, add a question, or write to the coordinator.")
+                     + (f"\n\nYou said: {words}" if words else ""), kind="fire")
     # Before what else is waiting to be told.
     waiting = tx.conn.execute("SELECT text, created_at, quiet FROM party_events WHERE party_id = ? ORDER BY id", (p["id"],)).fetchall()
     tx.conn.execute("DELETE FROM party_events WHERE party_id = ?", (p["id"],))

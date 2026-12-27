@@ -219,6 +219,7 @@ engineers share the folder and work one at a time.
 | `GET /parties/{id}` | `{party, agents, threads, updates, questions}`. A thread's `overview` is its post in the app's feed, which shows no titles: a tweet of whole sentences on where it stands, from `by` (`by_role`), the agent that has it or did it. The user's own threads have none. It is written by the small model (`new_app_namer`) while somebody has the party open, and `""` until then |
 | `PATCH /parties/{id}` | `{title?, models?, max_agents?, notify?, ask?, pools?}` |
 | `POST /parties/{id}/crash` | `{text?}`: stops everybody at once, has three critics go over the work, then starts again with their notes. 409 before anybody had a task |
+| `GET /parties/{id}/models` | Which model every agent's turns ran on, newest first: `[{id, who, role, member_id, roster_id, reason, from_model, to_model, from_name, to_name, own_model, why, turns, party_turn, created_at}]`. One row for an agent's first turn (`start`, or `fired` for a coordinator that took over) and one for each change: `picked` (the setting changed), `off` (its own model is off, and `why`) or `back`. `turns` is how many it answered before the next change. Checkers have rows too. Kept from 2026-12-26 on, until the party is deleted |
 | `POST /parties/{id}/fire` | `{model?, text?}`: a new coordinator in place of this one. `model` is what it runs on, by default the same; `text` is what you were unhappy with |
 | `POST /parties/{id}/extend` | `{text}`: one more question or theme. It is added to the goal, and a party that had ended goes on with it |
 | `GET /party-questions` | The open questions for you, of every party that is going, the oldest first |
@@ -264,6 +265,9 @@ engineers share the folder and work one at a time.
   its tool `wait_for` takes a process or a number of minutes, and the server wakes it then. `check_state` is the checker's last word: `ok`, `flag`, `unclear`, or empty before
   the first check. `failure_reason` is the plain reason for a `failed` or `stuck` turn, and is empty otherwise. A `stuck` agent needs the coordinator to message, retry or stop it;
   it cannot be finished silently.
+- **An update's `kind`** is `""` for the coordinator's own words. `crash`, `review` (the critics are
+  done), `fire` and `model` (the coordinator runs on another one) are Party's, and the app shows them
+  as a card of their own. While critics work, `critics` on the party is `{of, done}`.
 - **`updates`** are the coordinator's words on where the party stands, newest first: `{id,
   headline, body, finished, created_at}`. `finished` marks something you were waiting for. The
   last headline is the party's `headline`. A working agent's `doing` is what it last said it was at.

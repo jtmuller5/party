@@ -31,6 +31,9 @@ def test_a_new_one_takes_over_and_the_agents_work_on(room):
     said = room.heard("Coordinator", "You are the new Coordinator")
     assert all(x in said for x in ("It forgets {things}", 'Researcher 1 (researcher): working, "Dig", thread 1', "Use the blue one"))
     assert room.agent("Researcher 1")["status"] == "working"
+    assert next(u for u in room.get()["updates"] if u["kind"] == "fire")["body"].endswith("You said: It forgets {things}")
+    log = [r for r in room.c.get(f"/parties/{room.id}/models").json() if r["role"] == "coordinator"]
+    assert [(r["reason"], r["to_model"]) for r in log][0] == ("fired", "opus") and log[0]["from_model"] == log[1]["to_model"]
     chat = room.db("SELECT model, session_id FROM chats WHERE id = ?", p["coordinator_chat"])[0]
     assert chat["model"] == "opus"
     # The old one is out: its key, and its chat.
