@@ -10,7 +10,7 @@ const WIDE = 76;
 const FACE = 54;
 const RING = FACE + 10;
 
-type Face = {id: string; name: string; role: AuthorRole; look?: Look; working: boolean; status: string; chat: string | null; model?: string};
+type Face = {id: string; name: string; role: AuthorRole; look?: Look; working: boolean; status: string; chat: string | null; /** One of your own, by its id there. */ own?: string | null; model?: string};
 
 /** The coordinator and the agents, those at work first. Within each half nobody moves. */
 export function facesOf(party: Party, agents: PartyAgent[]): Face[] {
@@ -18,13 +18,13 @@ export function facesOf(party: Party, agents: PartyAgent[]): Face[] {
     {id: 'coordinator', name: 'Coordinator', role: 'coordinator', working: party.coordinator_busy, status: party.coordinator_busy ? 'Working' : 'Waiting', chat: party.coordinator_chat, model: leadRunsOn(party)},
     ...[...agents]
       .sort((a, b) => a.created_at - b.created_at)
-      .map(a => ({id: a.id, name: a.name, role: a.role, look: lookOf(a), working: atWork(a), status: agentStatus(a.status), chat: a.chat_id, model: runsOn(a)})),
+      .map(a => ({id: a.id, name: a.name, role: a.role, look: lookOf(a), working: atWork(a), status: agentStatus(a.status), chat: a.chat_id, own: a.roster_id, model: runsOn(a)})),
   ];
   return [...all.filter(f => f.working), ...all.filter(f => !f.working)];
 }
 
 /** WHO IS IN THE PARTY, as a row of faces: whoever starts work slides to the left and glows. */
-export function AgentRow({party, agents, onOpen}: {party: Party; agents: PartyAgent[]; onOpen: (face: Face) => void}) {
+export function AgentRow({party, agents, onOpen, onPage}: {party: Party; agents: PartyAgent[]; onOpen: (face: Face) => void; /** A long press. */ onPage: (f: Face) => void}) {
   const t = useTheme();
   const still = useStill();
   const faces = facesOf(party, agents);
@@ -42,7 +42,7 @@ export function AgentRow({party, agents, onOpen}: {party: Party; agents: PartyAg
             </Text>
           </View>
           {drawn.map(f => (
-            <Avatar key={f.id} face={f} at={faces.indexOf(f)} still={still} onPress={() => onOpen(f)} />
+            <Avatar key={f.id} face={f} at={faces.indexOf(f)} still={still} onPress={() => onOpen(f)} onLongPress={() => onPage(f)} />
           ))}
         </View>
       </ScrollView>
@@ -53,7 +53,7 @@ export function AgentRow({party, agents, onOpen}: {party: Party; agents: PartyAg
 // The same face in the same place is not drawn again: there can be thirty, each a drawing.
 const Avatar = memo(OneAvatar, (a, b) => a.at === b.at && a.still === b.still && JSON.stringify(a.face) === JSON.stringify(b.face));
 
-function OneAvatar({face: f, at, still, onPress}: {face: Face; at: number; still: boolean; onPress: () => void}) {
+function OneAvatar({face: f, at, still, onPress, onLongPress}: {face: Face; at: number; still: boolean; onPress: () => void; onLongPress: () => void}) {
   const t = useTheme();
   const x = useRef(new Animated.Value(at * WIDE)).current;
   useEffect(() => {
@@ -67,7 +67,7 @@ function OneAvatar({face: f, at, still, onPress}: {face: Face; at: number; still
   }, [at, still, x]);
   return (
     <Animated.View style={{position: 'absolute', left: 0, top: 0, width: WIDE, transform: [{translateX: x}]}}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`${f.name}'s session, ${f.status.toLowerCase()}`} onPress={onPress} style={{alignItems: 'center'}}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${f.name}'s session, ${f.status.toLowerCase()}`} accessibilityHint="Long press for its page" onPress={onPress} onLongPress={onLongPress} style={{alignItems: 'center'}}>
         <View style={{width: RING, height: RING, alignItems: 'center', justifyContent: 'center'}}>
           {f.working && <Glow still={still} />}
           <RoleFace role={f.role} look={f.look} size={FACE} model={f.model} dim={!f.working} />

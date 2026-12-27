@@ -131,8 +131,8 @@ export default function PartyRoomScreen({
         }
         ListHeaderComponent={
           <>
-            {/* Up here a face is its running session; on a post it is the agent's page. */}
-            <AgentRow party={party} agents={agents} onOpen={f => (f.chat ? openLoopChat(nav, f.chat, f.name) : openCrew(agents.find(a => a.id === f.id)?.roster_id || f.id))} />
+            {/* Up here a face is its running session, and held its agent's page; on a post it is that page. */}
+            <AgentRow party={party} agents={agents} onOpen={f => (f.chat ? openLoopChat(nav, f.chat, f.name) : openCrew(f.own || f.id))} onPage={f => openAgent(agents.find(a => a.id === f.id) ?? null)} />
             {/* Everything waits for the critics, a question too. */}
             {party.crashing && happened}
             {needsYou && <View style={{paddingHorizontal: 16, paddingVertical: 14, borderBottomWidth: 1, borderBottomColor: t.line}}>

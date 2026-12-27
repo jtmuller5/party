@@ -282,10 +282,13 @@ test('the faces: whoever works is on the left, and a face opens its session; on 
   await press(r, 'Back');
   await press(r, "Max's session, nothing to do yet");   // none yet: chosen among the party's agents
   expect(texts(r)).toContain('1 of 4 working');
-  await press(r, 'Its page');   // one of yours
+  await press(r, 'Back');
+  await press(r, "Engineer 1's session, working", 'onLongPress');   // the coordinator's: chosen there too
+  expect(texts(r)).toContain('Add to my agents');
+  await press(r, 'Back');
+  await press(r, "Max's session, nothing to do yet", 'onLongPress');   // one of yours
   expect(texts(r)).toContain('NOTES TO ITSELF');
   await narrow(r, 'its page from a party');
-  await press(r, 'Back');
   await press(r, 'Back');
   await press(r, /^\d+ comments? on Load the icons/);
   await press(r, "Engineer 1's page");   // in a thread too
