@@ -17,6 +17,14 @@ def picture(path, size=(1600, 900), color="teal", **kw):
     return str(path)
 
 
+def test_shown_with_a_question(room, tmp_path):
+    room.call("forum_post", kind="question", title="Which one?", body="A or B", to="user", options=["A", "B"],
+              images=[picture(tmp_path / "a.png"), picture(tmp_path / "b.png")])
+    [q] = room.c.get("/party-questions").json()
+    assert [i["name"] for i in q["images"]] == ["a.png", "b.png"] and room.get()["questions"] == [q]
+    assert room.c.get(f"/parties/{room.id}/images/{q['images'][1]['id']}").status_code == 200
+
+
 def test_shown_with_a_post_and_a_comment(room, tmp_path):
     a, b = picture(tmp_path / "chart.png"), picture(tmp_path / "after.jpg", (600, 1200))
     room.call("forum_post", kind="progress", title="Look", body="Faster now", images=[a])

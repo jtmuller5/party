@@ -1028,6 +1028,36 @@ test('pictures in the feed: a tap opens them, and a grid counts what it leaves o
   await done(r);
 });
 
+test.each(['question', 'thread'])('a question shows its pictures, on its card and where you answer it (from its %s)', async from => {
+  const r = await startApp();
+  const images = ['a', 'b', 'c'].map(n => ({id: `i_${n}.png`, name: `${n}.png`, w: 1752, h: 1990}));
+  const {questions, thread} = {...partiesApi};
+  jest.spyOn(partiesApi, 'questions').mockImplementation(async () => (await questions()).map(q => (from === 'question' ? {...q, images} : q)));
+  jest.spyOn(partiesApi, 'thread').mockImplementation(async (p, id) => {
+    const d = await thread(p, id);
+    return from === 'thread' ? {...d, thread: {...d.thread, images}} : d;
+  });
+  const drawn = () => new Set(r.root.findAll(n => n.props.accessibilityLabel === 'Picture b.png' && !!n.props.onPress).map(n => n.props.onPress)).size;
+  await press(r, 'Chats');
+  await press(r, 'For you');
+  await settle(4);
+  expect(drawn()).toBe(1);
+  await press(r, 'Something else');
+  expect(drawn()).toBe(2);
+  await narrow(r, 'answer with pictures');
+  await type(r, 'Your answer', 'The second');
+  const inSheet = r.root.findAll(n => n.props.accessibilityLabel === 'Picture b.png' && !!n.props.onPress).pop()!;
+  await ReactTestRenderer.act(async () => inSheet.props.onPress());
+  await settle(4);
+  expect(texts(r)).toContain('2 / 3 · ');
+  // The sheet is out of the way, and what was typed is still there after it.
+  expect(drawn()).toBeLessThan(2);
+  await press(r, 'Back');
+  await press(r, 'Something else');
+  expect(r.root.findAll(n => n.props.accessibilityLabel === 'Your answer' && n.props.value === 'The second').length).toBeGreaterThan(0);
+  await done(r);
+});
+
 test.each([false, true])('throwing a party throws confetti, unless less motion is asked for (%s)', async still => {
   jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(still);
   const r = await startApp();

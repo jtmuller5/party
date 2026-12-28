@@ -11,15 +11,28 @@ import {useTheme} from '../theme';
 const SHOWN = 4;
 
 /** THE PICTURES OF A POST: one in its own shape, more as a grid of two. A tap opens them all. */
-export function Pictures({partyId, images = [], title}: {partyId: string; images?: PartyImage[]; title: string}) {
+export function Pictures({
+  partyId,
+  images = [],
+  title,
+  onOpen,
+}: {
+  partyId: string;
+  images?: PartyImage[];
+  title: string;
+  /** Before they open: a sheet they are in has to close, or it covers them. */
+  onOpen?: () => void;
+}) {
   const t = useTheme();
   const nav = useNav();
   const conn = useConnection();
   if (!images.length) return null;
   const source = (id: string, width?: number) =>
     conn && !conn.demo ? {uri: imageUri(conn.url, partyId, id, width), headers: {Authorization: `Bearer ${conn.token}`}} : null;
-  const open = (index: number) =>
+  const open = (index: number) => {
+    onOpen?.();
     nav.push('pictures', () => <PicturesScreen pictures={images.map(i => ({key: i.id, name: i.name, source: source(i.id)}))} index={index} title={title} />);
+  };
   const one = images.length === 1;
   const shown = images.slice(0, SHOWN);
   const more = images.length - shown.length;

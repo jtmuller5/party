@@ -118,6 +118,8 @@ export type PartyQuestion = {
   title: string;
   body: string;
   options: string[];
+  /** Pictures shown with it. Missing from an older server: its thread has them. */
+  images?: PartyImage[];
   created_at: number;
   /** False when the work goes on without your answer. */
   blocking?: boolean;

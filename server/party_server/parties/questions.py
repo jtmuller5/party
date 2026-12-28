@@ -48,8 +48,8 @@ def rows(conn, party_id: str = "") -> list[dict]:
         " ORDER BY q.id", (party_id,)).fetchall()
     return [{"id": q["id"], "party_id": q["party_id"], "party_title": q["party_title"], "project_id": q["project_id"],
              "project_name": q["project_name"] or "", "author": q["author"], "role": q["role"], "title": q["title"],
-             "body": q["body"], "options": json.loads(q["options"]), "blocking": bool(q["blocking"]), "created_at": q["created_at"],
-             "checking": (q["check_asked"] or 0) > time.time() - CHECKING,
+             "body": q["body"], "options": json.loads(q["options"]), "images": json.loads(q["images"]),
+             "blocking": bool(q["blocking"]), "created_at": q["created_at"], "checking": (q["check_asked"] or 0) > time.time() - CHECKING,
              "kept_at": q["kept_at"], "kept_note": q["kept_note"]} for q in found]
 
 

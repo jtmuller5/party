@@ -222,7 +222,7 @@ engineers share the folder and work one at a time.
 | `GET /parties/{id}/models` | Which model every agent's turns ran on, newest first: `[{id, who, role, member_id, roster_id, reason, from_model, to_model, from_name, to_name, own_model, why, turns, party_turn, created_at}]`. One row for an agent's first turn (`start`, or `fired` for a coordinator that took over) and one for each change: `picked` (the setting changed), `off` (its own model is off, and `why`) or `back`. `turns` is how many it answered before the next change. Checkers have rows too. Kept from 2026-12-26 on, until the party is deleted |
 | `POST /parties/{id}/fire` | `{model?, text?}`: a new coordinator in place of this one. `model` is what it runs on, by default the same; `text` is what you were unhappy with |
 | `POST /parties/{id}/extend` | `{text}`: one more question or theme. It is added to the goal, and a party that had ended goes on with it |
-| `GET /party-questions` | The open questions for you, of every party that is going, the oldest first |
+| `GET /party-questions` | The open questions for you, of every party that is going, the oldest first, each with its `options` and `images` |
 | `POST /parties/{id}/stop` | Stops every agent |
 | `POST /parties/{id}/resume` | `{text?}`. 409 while it is running |
 | `DELETE /parties/{id}` | `{kept}`: worktrees left in place because their work is not merged |

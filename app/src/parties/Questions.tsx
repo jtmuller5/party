@@ -1,16 +1,17 @@
-import React, {useCallback, useState} from 'react';
+import React, {useCallback, useEffect, useState} from 'react';
 import {Alert, Pressable, Text, View} from 'react-native';
 import {CircleHelp} from 'lucide-react-native';
 import {LinkedText} from 'chatkit';
 
 import {errorText} from '../api/client';
-import {partiesApi, Party, PartyQuestion} from '../api/parties';
+import {partiesApi, Party, PartyImage, PartyQuestion} from '../api/parties';
 import {Sheet} from '../components/Sheet';
 import {toast} from '../components/Toast';
 import {Md} from '../components/ui';
 import {Button, Field} from '../loops/loop/form';
 import {useTheme} from '../theme';
 import {agoText} from '../units/stats';
+import {Pictures} from './Pictures';
 import {usePolled} from './pieces';
 
 /** Every open question for you, from every party. Empty on a server that has none. */
@@ -44,6 +45,24 @@ export function QuestionsOf({party, asked, onOpen, onAnswered}: {party: Party; a
   );
 }
 
+/** The pictures shown with a question: from its thread when the server leaves them out. */
+function useImages(q: PartyQuestion): PartyImage[] {
+  const [found, setFound] = useState<PartyImage[]>([]);
+  const missing = !q.images;
+  useEffect(() => {
+    if (!missing) return;
+    let live = true;
+    partiesApi.thread(q.party_id, q.id).then(
+      d => live && setFound(d.thread.images ?? []),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [missing, q.party_id, q.id]);
+  return q.images ?? found;
+}
+
 /** ONE QUESTION FOR YOU, answered where you see it: tap an answer, or write your own. */
 export function QuestionCard({
   question: q,
@@ -61,6 +80,9 @@ export function QuestionCard({
   const [busy, setBusy] = useState('');
   const [writing, setWriting] = useState(false);
   const [sent, setSent] = useState(false);
+  // Kept here: looking at a picture closes the sheet.
+  const [draft, setDraft] = useState('');
+  const images = useImages(q);
   const answer = async (text: string) => {
     setBusy(text);
     try {
@@ -103,6 +125,7 @@ export function QuestionCard({
         )}
         <Standing question={q} />
       </Pressable>
+      <Pictures partyId={q.party_id} images={images} title={q.title} />
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12}}>
         {q.options.map(o => (
           <Button key={o} kind="outline" label={o} busy={busy === o} disabled={!!busy} onPress={() => answer(o)} />
@@ -112,6 +135,10 @@ export function QuestionCard({
       <Sheet open={writing} onClose={() => setWriting(false)} title={q.title}>
         <Answer
           question={q}
+          images={images}
+          onPicture={() => setWriting(false)}
+          text={draft}
+          setText={setDraft}
           busy={busy}
           onAnswer={answer}
           onCheck={check}
@@ -140,14 +167,34 @@ function Standing({question: q}: {question: PartyQuestion}) {
   return text ? <Text style={{color: t.muted, fontSize: 13, lineHeight: 18, marginTop: 6}}>{text}</Text> : null;
 }
 
-function Answer({question: q, busy, onAnswer, onCheck, onThread}: {question: PartyQuestion; busy: string; onAnswer: (text: string) => void; onCheck: () => void; onThread: () => void}) {
+function Answer({
+  question: q,
+  images,
+  onPicture,
+  text,
+  setText,
+  busy,
+  onAnswer,
+  onCheck,
+  onThread,
+}: {
+  question: PartyQuestion;
+  images: PartyImage[];
+  onPicture: () => void;
+  text: string;
+  setText: (text: string) => void;
+  busy: string;
+  onAnswer: (text: string) => void;
+  onCheck: () => void;
+  onThread: () => void;
+}) {
   const t = useTheme();
-  const [text, setText] = useState('');
   return (
     <View style={{paddingHorizontal: 16, paddingBottom: 8}}>
       <Text numberOfLines={1} style={{color: t.muted, fontSize: 13}}>{`${q.author} · ${q.party_title}`}</Text>
       <Text style={{color: t.muted, fontSize: 13, marginBottom: 6}}>{`Asked ${askedAt(q.created_at)}`}</Text>
       {!!q.body && <Md text={q.body} />}
+      <Pictures partyId={q.party_id} images={images} title={q.title} onOpen={onPicture} />
       <Standing question={q} />
       <View style={{flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginVertical: 12}}>
         {q.options.map(o => (
