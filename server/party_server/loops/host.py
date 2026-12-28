@@ -362,14 +362,19 @@ def capped(cmd: list[str], cap: Optional[str], chat_id: str) -> list[str]:
 
 def watch_peak(proc, chat_id: str, peaks: dict) -> None:
     """Follow one capped run's peak memory while its scope stands (it vanishes on exit)."""
-    uid = os.getuid()
-    path = ("/sys/fs/cgroup/user.slice/user-%d.slice/user@%d.service/app.slice/%s.scope"
-            "/memory.peak" % (uid, uid, scope_name(chat_id)))
+    scope = "/%s.scope" % scope_name(chat_id)
 
     def poll():
-        peak = 0
+        peak, path = 0, ""
         while proc.poll() is None:
             try:
+                if not path:
+                    # systemd-run becomes the run, so its pid is in the scope, in whichever
+                    # slice this machine keeps such runs.
+                    group = Path("/proc/%d/cgroup" % proc.pid).read_text().strip().rpartition("::")[2]
+                    if scope not in group:
+                        raise FileNotFoundError(group)   # not moved yet
+                    path = "/sys/fs/cgroup%s%s/memory.peak" % (group.split(scope)[0], scope)
                 with open(path) as fh:
                     peak = max(peak, int(fh.read().strip()))
                     peaks[chat_id] = peak
