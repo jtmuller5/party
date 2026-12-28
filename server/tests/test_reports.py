@@ -69,3 +69,25 @@ def test_off_without_a_token_and_unknown_clients_and_bad_images_are_refused(env,
     assert app.post("/reports", json={"client": "gus", "screenshot": base64.b64encode(b"GIF89a...").decode()},
                     headers=h).status_code == 400
     assert app.post("/reports", json={"client": "gus"}, headers=h).status_code == 400
+
+
+def test_only_the_owner_reads_the_reports_token(env, project):
+    owner = env.client(reports_token=REPORTS)
+    assert owner.get("/reports/config").json() == {"token": REPORTS}
+    app = app_client(env, owner)
+    assert app.get("/reports/config").status_code == 401
+    assert app.get("/reports/config", headers={"X-Report-Token": REPORTS}).status_code == 401
+
+
+def test_no_reports_token_means_reports_are_off(env, project):
+    assert env.client().get("/reports/config").status_code == 404
+
+
+def test_without_report_client_the_folder_name_is_the_client(env, project):
+    owner = env.client(reports_token=REPORTS)
+    owner.post("/projects", json={"name": "Proj", "path": str(env.project_dir), "kind": "app"})
+    app, head = app_client(env, owner), {"X-Report-Token": REPORTS}
+    body = {"client": env.project_dir.name, "text": "Bigger title"}
+    assert app.post("/reports", json=body, headers=head).status_code == 201
+    mapped(env, "another-name")   # the setting wins over the folder
+    assert app.post("/reports", json=body, headers=head).status_code == 404

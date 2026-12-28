@@ -11,6 +11,7 @@ import {ToastHost} from './src/components/Toast';
 import {Loading} from './src/components/ui';
 import {UpdateBar} from './src/components/UpdateBar';
 import {Navigator} from './src/nav';
+import {Reports} from './src/reports';
 import {useWatcher} from './src/notifications';
 import {usePictureOpener} from './src/openPicture';
 import FirstRunScreen from './src/screens/FirstRunScreen';
@@ -82,7 +83,9 @@ export default function App(given: Given) {
         <StatusBar barStyle={dark ? 'light-content' : 'dark-content'} translucent backgroundColor="transparent" />
       )}
       <Chat>
-        <Root {...given} />
+        <Reports>
+          <Root {...given} />
+        </Reports>
       </Chat>
       <ConfettiHost />
       <ToastHost bottom={24} />

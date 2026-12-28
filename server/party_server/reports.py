@@ -11,7 +11,8 @@ token, since an app on a phone should never hold that one) and a JSON body:
     {"client": "gus", "text": "what should change",
      "screenshot": "<base64 PNG or JPEG>", "context": {"version": "...", "screen": "..."}}
 
-The client is mapped to the project whose `.party/project.yaml` says `report_client: gus`. The
+The client is mapped to the project whose `.party/project.yaml` says `report_client: gus`, or
+else the project whose folder is called that. The
 screenshot is saved like a chat upload, and a new chat in that project is started with it and
 a prompt to make the change and ship it (Joe chose "make it and ship it", as Ship the winner
 does). The answer names the chat, so the app can say where the work is.
@@ -48,17 +49,23 @@ class ReportIn(BaseModel):
 
 
 def project_for(app: Party, conn, client: str) -> Optional[dict]:
-    """The project whose .party/project.yaml has `report_client: <client>`."""
+    """The project whose .party/project.yaml has `report_client: <client>`; with none, the one
+    whose folder has that name, so a new app needs no setting."""
     client = client.strip().lower()
+    by_folder = None
     for r in conn.execute("SELECT id, name, path FROM projects WHERE COALESCE(archived, 0) = 0"):
-        f = Path(r["path"] or "") / ".party" / "project.yaml"
+        found = {"id": r["id"], "name": r["name"], "path": r["path"]}
+        folder = Path(r["path"] or "")
         try:
-            data = yaml.safe_load(f.read_text()) or {}
+            data = yaml.safe_load((folder / ".party" / "project.yaml").read_text())
         except (OSError, yaml.YAMLError):
-            continue
-        if str(data.get("report_client") or "").strip().lower() == client:
-            return {"id": r["id"], "name": r["name"], "path": r["path"]}
-    return None
+            data = None
+        named = str((data if isinstance(data, dict) else {}).get("report_client") or "").strip().lower()
+        if named == client:
+            return found
+        if not named and client and folder.name.lower() == client:
+            by_folder = by_folder or found
+    return by_folder
 
 
 def _image(b64: str) -> tuple[bytes, str]:
@@ -96,6 +103,15 @@ def _token_ok(app: Party, request: Request) -> bool:
     want = app.config.reports_token
     given = (request.headers.get("x-report-token") or "").strip()
     return bool(want) and bool(given) and hmac.compare_digest(given.encode(), want.encode())
+
+
+@router.get("/reports/config")
+def report_config(app: Party = Depends(party)):
+    """The reports token, for the owner's own app to file reports about itself: it signs in with
+    the owner's token (auth.py), so nothing about reports is in its build."""
+    if not app.config.reports_token:
+        raise HTTPException(404, "reports are off: set reports_token in the server's config")
+    return {"token": app.config.reports_token}
 
 
 @router.post("/reports", status_code=201)
