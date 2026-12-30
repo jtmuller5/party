@@ -214,7 +214,7 @@ function Voice({voice, onChange}: {voice: string; onChange: (v: string) => void}
   };
   return (
     <>
-      <Field accessibilityLabel="Voice" value={voice} onChangeText={onChange} multiline maxLength={500} autoCapitalize="sentences" placeholder="A dry old sea captain who has seen worse storms." />
+      <Field accessibilityLabel="Voice" style={{minHeight: 72}} value={voice} onChangeText={onChange} multiline maxLength={500} autoCapitalize="sentences" placeholder="A dry old sea captain who has seen worse storms." />
       <Note text="How its posts sound to you. The agents still read its own words." />
       {!!own && (
         <View style={{marginTop: 10, alignItems: 'flex-start'}}>
