@@ -56,7 +56,7 @@ test('let go, the list rests where it is nearer, carried on by a flick', () => {
 
 test("the Fold open: the grid, then a project's sessions beside its newest chat", async () => {
   const r = await startApp();
-  for (const l of ['New chat', 'Projects', 'Competitions', 'Chats', 'Settings', 'New project']) expect(has(r, l)).toBe(true);
+  for (const l of ['New chat', 'Projects', 'Agents', 'Competitions', 'Settings', 'New project']) expect(has(r, l)).toBe(true);
   // The grid the whole width, and no list beside it.
   expect(has(r, 'Level 31 Ledger API')).toBe(true);
   expect(has(r, 'Hide the list')).toBe(false);
@@ -118,15 +118,13 @@ test("the Fold open: the grid, then a project's sessions beside its newest chat"
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
-test('Chats on the rail: every chat in the list, the tapped one beside it, and For you behind the bell', async () => {
+test('Agents on the rail takes the whole width, and For you is behind the bell on the parties', async () => {
   const r = await startApp();
-  await press(r, 'Chats');
+  await press(r, 'Agents');
   await settle();
-  expect(texts(r)).toContain('Pick a chat to open it here.');
-  await press(r, 'Chat Fix the sitemap');
-  await settle();
-  expect(texts(r)).toContain('The sitemap is missing the blog posts.');
-  expect(has(r, 'Chat Draw a launcher icon')).toBe(true); // the list stays
+  expect(has(r, 'Show as a list')).toBe(true);
+  expect(has(r, 'Hide the list')).toBe(false);
+  await press(r, 'Parties');
   await press(r, 'For you');
   await settle();
   expect(texts(r)).toContain('Notifications');

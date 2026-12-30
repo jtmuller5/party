@@ -134,7 +134,8 @@ export function mockGroups(method: string, parts: string[], body: any, now: numb
 /** Answers /roster… for the demo. */
 export function mockRoster(method: string, parts: string[], body: any, now: number): unknown {
   const all = (roster ??= [
-    {...mine('pa_max', 'Max', 'verifier', 'You try every screen on a small phone and report the steps.', 4, now), tags: ['React Native', 'accessibility'], skills: 1, proposes: true},
+    {...mine('pa_max', 'Max', 'verifier', 'You try every screen on a small phone and report the steps.', 4, now), tags: ['React Native', 'accessibility'], skills: 1, proposes: true,
+      last: {party_id: 'pt_demo', party_title: 'Make the app start faster', title: 'Tap through the first screen', status: 'done', chat_id: 'c_res1', updated_at: now - 7200}, now: []},
     {...mine('pa_ada', 'Ada', 'researcher', 'You quote your sources and say how sure you are.', 2, now), look: {body: {shape: 'cone', color: '#8a5bb8'}, arms: {shape: 'ball', color: '#e3bf45'}, head: {shape: 'ball', color: '#f0ead8'}, face: 'happy'}},
   ]);
   if (parts[1] === 'draft') return {name: 'Rae', role: 'engineer', prompt: `You work the way you were described: ${body.text}`, tags: ['React Native']};

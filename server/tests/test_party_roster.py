@@ -215,3 +215,19 @@ def test_pinned_to_projects(client, project, ada):
         conn.execute("UPDATE party_roster SET pins = '[\"p_gone\"]' WHERE id = ?", (ada["id"],))
         conn.commit()
     assert next(a for a in client.get("/roster").json() if a["id"] == ada["id"])["pins"] == []
+
+
+def test_what_each_is_doing(env, client, project, ada):
+    assert (ada["now"], ada["last"]) == ([], None)
+    room = Room(env, client, project, crew=[ada["id"]])
+    room.call("create_agent", agent="Ada", title="Look around", task="a")
+    room.say("coordinator")
+    room.until("Ada", "working")
+    a = client.get("/roster").json()[0]
+    assert a["last"] is None and [(j["title"], j["status"], j["party_id"]) for j in a["now"]] == [("Look around", "working", room.id)]
+    assert a["now"][0]["chat_id"] == room.agent("Ada")["chat_id"] != ""
+    room.say("member", "found it")
+    room.say("checker", "OK: fine")
+    room.until("Ada", "done")
+    a = client.get("/roster").json()[0]
+    assert a["now"] == [] and (a["last"]["title"], a["last"]["status"]) == ("Look around", "done")

@@ -320,7 +320,7 @@ work, and tagging it in the forum while it is `idle` makes your words its task.
 
 | Call | Does |
 |---|---|
-| `GET /roster` | Your agents, the highest level first |
+| `GET /roster` | Your agents, the highest level first. `now` is what each has to do in the parties that go on, the working first, and `last` the last thing it did: `{party_id, party_title, title, status, chat_id, updated_at}` |
 | `POST /roster/draft` | `{text}` → `{name, role, prompt, tags}`: an agent from a description of it, written by a model. Saves nothing. Needs the gateway |
 | `POST /roster` | `{name, role, prompt?, model?, look?, tags?, pins?}` |
 | `PATCH /roster/{id}` | Any of the same. A new prompt holds from the agent's next turn, in every party |

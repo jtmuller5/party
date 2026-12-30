@@ -8,7 +8,7 @@ import {useTheme} from '../theme';
 import {ForYou, useForYou, viewActive} from './ForYou';
 
 /**
- * FOR YOU AS A PAGE, opened from the bell on the Chats tab (2026-12-13: Chats took its tab).
+ * FOR YOU AS A PAGE, opened from the bell on the parties (on the Chats tab until that went, 2026-12-30).
  * Still the one place for every project's todos, drops in no project and the loops' reports.
  */
 export default function ForYouScreen({

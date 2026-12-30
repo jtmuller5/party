@@ -53,15 +53,11 @@ test('units, unit card and menus', async () => {
   await press(r, 'Level 1 A Project With A Very Long Name Indeed');
   expect(texts(r)).toContain('A Project With A Very Long Name Indeed');
   await check(r, 'unit card, long name');
-  await press(r, 'Level 31 Ledger API', 'onLongPress');
-  await check(r, 'unit menu');
-  await press(r, 'Close');
   await press(r, 'Filter and sort');
   await check(r, 'filter sheet');
   await press(r, 'Close');
-  await press(r, 'Chats');
+  await press(r, 'Parties');
   await settle();
-  await check(r, 'the chats tab');
   await press(r, 'For you');
   expect(texts(r)).toContain('Hugging Face token');
   await press(r, 'Hugging Face token');

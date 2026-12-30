@@ -6,6 +6,7 @@
 import ReactTestRenderer from 'react-test-renderer';
 
 import App from '../App';
+import ChatScreen from '../src/screens/ChatScreen';
 
 import {mockDb} from '../src/api/mock';
 import {layout, press, settle, startApp, texts, type} from './helpers';
@@ -24,7 +25,7 @@ test('first run asks for a server, and Try the demo opens the party', async () =
   await settle();
   // It opens on the parties, the first tab.
   const tabs = r.root.findAll(n => n.props.accessibilityRole === 'tab' && typeof n.type === 'string');
-  expect(tabs.map(n => n.props.accessibilityLabel)).toEqual(['Parties', 'Projects', 'Competitions', 'Chats']);
+  expect(tabs.map(n => n.props.accessibilityLabel)).toEqual(['Parties', 'Projects', 'Agents', 'Competitions']);
   expect(tabs.map(n => n.props.accessibilityState?.selected)).toEqual([true, false, false, false]);
   await press(r, 'Projects');
   const s = texts(r);
@@ -39,13 +40,13 @@ test('first run asks for a server, and Try the demo opens the party', async () =
 test('the tab survives the layout being swapped (a fold), not a fresh start', async () => {
   const selected = (x: ReactTestRenderer.ReactTestRenderer) =>
     x.root.find(n => n.props.accessibilityRole === 'tab' && typeof n.type === 'string' && n.props.accessibilityState?.selected).props.accessibilityLabel;
-  let r = await startApp(true, 'Chats');
+  let r = await startApp(true, 'Agents');
   await ReactTestRenderer.act(async () => r.unmount());
   await ReactTestRenderer.act(async () => {
     r = ReactTestRenderer.create(<App />);
   });
   await settle();
-  expect(selected(r)).toBe('Chats');
+  expect(selected(r)).toBe('Agents');
   await ReactTestRenderer.act(async () => r.unmount());
   r = await startApp(true, null);
   expect(selected(r)).toBe('Parties');
@@ -140,14 +141,28 @@ test('an answered request shows each question with its answer', async () => {
   await ReactTestRenderer.act(async () => r.unmount());
 });
 
-test('long press opens the menu; Change icon picks one of the icons found', async () => {
+test('a long press on a project starts a new chat in it', async () => {
   const r = await startApp();
+  const before = mockDb().chats.length;
   await press(r, 'Level 9 Garden Planner', 'onLongPress');
+  await settle();
+  const page = r.root.findAll(n => n.type === (ChatScreen as unknown))[0];
+  expect([page.props.projectId, page.props.chatId]).toEqual(['p_garden', undefined]);
+  expect(texts(r)).not.toContain('Change icon');
+  expect(mockDb().chats.length).toBe(before); // nothing until you send
+  await ReactTestRenderer.act(async () => r.unmount());
+});
+
+test("the menu on a project's page; Change icon picks one of the icons found", async () => {
+  const r = await startApp();
+  await press(r, 'Level 9 Garden Planner');
+  await settle();
+  await press(r, 'More');
   expect(texts(r)).toContain('Change icon');
   await press(r, 'Pin');
   await settle();
   expect(mockDb().projects.find(p => p.id === 'p_garden')!.pinned).toBe(true);
-  await press(r, 'Level 9 Garden Planner', 'onLongPress');
+  await press(r, 'More');
   await press(r, 'Change icon');
   await settle();
   expect(texts(r)).toContain('Icon for Garden Planner');

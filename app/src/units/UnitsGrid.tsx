@@ -22,7 +22,8 @@ import {withTick} from '../haptics';
  * works in it (bottom right), its level (bottom left). A dot before the name: red when a
  * chat's last turn failed and it was not opened since, else blue for new since you looked.
  *
- * A tap opens the project; a long press is its menu. (Until 2026-12-03 a first tap chose
+ * A tap opens the project; a long press starts a new chat in it (2026-12-30; its menu is on its
+ * page). (Until 2026-12-03 a first tap chose
  * a project and showed a card of its HP, MP and CT: that belonged to the characters.)
  */
 
@@ -42,14 +43,14 @@ export function UnitsGrid({
   projects,
   defaultProjectId,
   onOpen,
-  onMenu,
+  onNewChat,
   onRefresh,
   seen,
 }: {
   projects: Project[];
   defaultProjectId: string;
   onOpen: (p: Project) => void;
-  onMenu: (p: Project) => void;
+  onNewChat: (p: Project) => void;
   onRefresh: () => Promise<void>;
   /** When each project was last opened here, for the new-since-you-looked dot. */
   seen: Record<string, number>;
@@ -90,7 +91,7 @@ export function UnitsGrid({
                   unread={p.last_active > (seen[p.id] ?? Infinity)}
                   todos={todoCount[p.id] ?? 0}
                   onTap={() => onOpen(p)}
-                  onLongPress={withTick(() => onMenu(p))}
+                  onLongPress={withTick(() => onNewChat(p))}
                 />
               </View>
             ))}

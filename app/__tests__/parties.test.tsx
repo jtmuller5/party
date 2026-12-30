@@ -39,7 +39,7 @@ async function narrow(r: R, where: string) {
 test('a question is answered where you see it: on Parties, in For you and in its party', async () => {
   const comment = jest.spyOn(partiesApi, 'comment');
   const r = await startApp();
-  await press(r, 'Chats');
+  await press(r, 'Parties');
   await press(r, 'For you');
   expect(texts(r)).toContain('Questions · 1');
   await narrow(r, 'for you');
@@ -141,8 +141,7 @@ test('models that are off are not offered, and one an agent has says so', async 
   expect(modelOptions(models, '').map(o => o.value)).toEqual(['', 'a']);
   expect(modelOptions(models, 'b').map(o => o.label)).toEqual(['Default (as chats)', 'A', 'B · off now']);
   const r = await startApp();
-  await press(r, 'Parties');
-  await press(r, 'Your agents');
+  await press(r, 'Agents');
   await press(r, 'New agent');
   expect(texts(r)).toContain("If it is ever off, the agent runs on the party's model");
   await press(r, 'Model');
@@ -182,8 +181,7 @@ test('what the coordinator remembers is read, written and deleted', async () => 
   const add = jest.spyOn(memoryApi, 'add');
   const remove = jest.spyOn(memoryApi, 'remove');
   const r = await startApp();
-  await press(r, 'Parties');
-  await press(r, 'Your agents');
+  await press(r, 'Agents');
   await press(r, 'More');
   await press(r, "Coordinator's memory");
   expect(texts(r)).toContain('3 notes');
@@ -468,8 +466,7 @@ test('"Fill in the rest" fills only what you left empty', async () => {
   const add = jest.spyOn(rosterApi, 'add');
   const draft = jest.spyOn(rosterApi, 'draft');
   const r = await startApp();
-  await press(r, 'Parties');
-  await press(r, 'Your agents');
+  await press(r, 'Agents');
   await press(r, 'New agent');
   await type(r, 'Name', 'Zed');
   await type(r, 'Add a tag', 'Kotlin,');
@@ -490,8 +487,7 @@ test('your agents: one described in words, changed, saved, and retired', async (
   const alert = jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   const add = jest.spyOn(rosterApi, 'add');
   const r = await startApp();
-  await press(r, 'Parties');
-  await press(r, 'Your agents');
+  await press(r, 'Agents');
   expect(texts(r)).toContain('2 agents');
   expect(texts(r)).toContain('Level 4 verifier');   // the highest is chosen at first
   await narrow(r, 'roster');
@@ -603,8 +599,7 @@ test('groups: made from who is ticked, picked with one tap, changed and deleted'
   const add = jest.spyOn(groupsApi, 'add');
   const create = jest.spyOn(partiesApi, 'create');
   const r = await startApp();
-  await press(r, 'Parties');
-  await press(r, 'Your agents');
+  await press(r, 'Agents');
   await press(r, 'More');
   await press(r, 'Party groups');
   expect(texts(r)).toContain('Max, Ada');
@@ -619,7 +614,8 @@ test('groups: made from who is ticked, picked with one tap, changed and deleted'
   await press(r, 'Group App crew');
   await press(r, 'Delete group');
   expect(alert.mock.calls[0][0]).toBe('Delete App crew?');
-  for (let i = 0; i < 3; i++) await press(r, 'Back');
+  while (labels(r, /^Back$/).length) await press(r, 'Back');
+  await press(r, 'Parties');
 
   await press(r, 'Throw a party');
   await press(r, 'New agent');
@@ -643,8 +639,7 @@ test('groups: made from who is ticked, picked with one tap, changed and deleted'
 test('tags: typed or tapped, and an agent is found by them', async () => {
   const add = jest.spyOn(rosterApi, 'add');
   const r = await startApp();
-  await press(r, 'Parties');
-  await press(r, 'Your agents');
+  await press(r, 'Agents');
   expect(texts(r)).toContain('React Native · accessibility');
   await press(r, 'New agent');
   await type(r, 'Name', 'Rae');
@@ -655,6 +650,7 @@ test('tags: typed or tapped, and an agent is found by them', async () => {
   await press(r, 'Save');
   expect(add.mock.calls[0][0].tags).toEqual(['Kotlin', 'React Native', 'speed']);
   await settle(4);
+  await press(r, 'More');
   await press(r, 'Find an agent');
   await narrow(r, 'find');
   await press(r, 'accessibility');
@@ -738,8 +734,7 @@ test('what an agent learnt: skills changed, undone and dropped, notes, and its p
   const restore = jest.spyOn(learnedApi, 'restore');
   const drop = jest.spyOn(learnedApi, 'dropSkill');
   const r = await startApp();
-  await press(r, 'Parties');
-  await press(r, 'Your agents');
+  await press(r, 'Agents');
   expect(texts(r)).toContain('It proposes a change to its prompt.');
   await press(r, 'Edit');
   await narrow(r, 'learnt');
@@ -788,8 +783,7 @@ test('the library of skills: who has each, read, and changed for everyone who ha
   const change = jest.spyOn(learnedApi, 'changeSkill');
   const drop = jest.spyOn(learnedApi, 'dropSkill');
   const r = await startApp();
-  await press(r, 'Parties');
-  await press(r, 'Your agents');
+  await press(r, 'Agents');
   await press(r, 'More');
   await press(r, 'Duplicate Max');   // Max 2 has the same skill
   await settle(4);
@@ -837,8 +831,7 @@ test('copies of a skill that differ are apart, and a search takes every word', (
 test('an agent is duplicated, and its copy opens to be changed', async () => {
   const change = jest.spyOn(rosterApi, 'change');
   const r = await startApp();
-  await press(r, 'Parties');
-  await press(r, 'Your agents');
+  await press(r, 'Agents');
   await press(r, 'More');
   await narrow(r, 'roster menu');
   await press(r, 'Duplicate Max');
@@ -856,8 +849,8 @@ test('an agent is duplicated, and its copy opens to be changed', async () => {
 test('an agent pinned to a project is ticked for it by itself', async () => {
   const create = jest.spyOn(partiesApi, 'create');
   const r = await startApp();
-  await press(r, 'Parties');
-  await press(r, 'Your agents');
+  await press(r, 'Agents');
+  await press(r, 'More');
   await press(r, 'Find an agent');
   await press(r, 'Ada, Researcher, level 2');
   await press(r, 'Edit');
@@ -867,7 +860,7 @@ test('an agent pinned to a project is ticked for it by itself', async () => {
   await press(r, 'Close');
   await narrow(r, 'pinned');
   await press(r, 'Save');
-  await press(r, 'Back');
+  await press(r, 'Parties');
   await press(r, 'Throw a party');
   await press(r, 'Project');
   await press(r, 'Party');
@@ -1038,7 +1031,7 @@ test.each(['question', 'thread'])('a question shows its pictures, on its card an
     return from === 'thread' ? {...d, thread: {...d.thread, images}} : d;
   });
   const drawn = () => new Set(r.root.findAll(n => n.props.accessibilityLabel === 'Picture b.png' && !!n.props.onPress).map(n => n.props.onPress)).size;
-  await press(r, 'Chats');
+  await press(r, 'Parties');
   await press(r, 'For you');
   await settle(4);
   expect(drawn()).toBe(1);

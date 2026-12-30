@@ -1,6 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {ActivityIndicator, Pressable, Switch, Text, View} from 'react-native';
-import {Archive, Image as ImageIcon, MessageSquarePlus, Pin, PinOff, Star} from 'lucide-react-native';
+import {Archive, Image as ImageIcon, Pin, PinOff, Star} from 'lucide-react-native';
 
 import {api, errorText} from '../api/client';
 import type {Project} from '../api/types';
@@ -140,17 +140,12 @@ export function UnitMenuSheet({
   project,
   isDefault,
   onClose,
-  onNewChat,
   onEdit,
   onArchived,
-  hideNewChat,
 }: {
   project: Project | null;
   isDefault: boolean;
-  /** On the project page, whose FAB is New chat. */
-  hideNewChat?: boolean;
   onClose: () => void;
-  onNewChat: (p: Project) => void;
   onEdit: (p: Project) => void;
   onArchived?: () => void;
 }) {
@@ -163,7 +158,6 @@ export function UnitMenuSheet({
     <Sheet open={!!project} onClose={onClose} title={p?.name}>
       {p && (
         <>
-          {!hideNewChat && <SheetRow icon={MessageSquarePlus} label="New chat" onPress={() => (onClose(), onNewChat(p))} />}
           <SheetRow icon={ImageIcon} label="Change icon" onPress={() => (onClose(), onEdit(p))} />
           <SheetRow
             icon={p.pinned ? PinOff : Pin}

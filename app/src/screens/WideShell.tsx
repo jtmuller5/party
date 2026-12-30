@@ -1,7 +1,7 @@
 import React, {useMemo, useState} from 'react';
 import {Pressable, Text, useWindowDimensions, View} from 'react-native';
 import {useSafeAreaInsets} from '../safeArea';
-import {Bell, FolderPlus, LayoutGrid, LucideIcon, MessagesSquare, PartyPopper, Plus, Settings as Gear, SlidersHorizontal, Trophy} from 'lucide-react-native';
+import {Bell, FolderPlus, LayoutGrid, LucideIcon, PartyPopper, Plus, Settings as Gear, SlidersHorizontal, Trophy, Users} from 'lucide-react-native';
 
 import {api, errorText} from '../api/client';
 import type {Chat, Project} from '../api/types';
@@ -11,7 +11,6 @@ import {SplitPane} from '../components/SplitPane';
 import {toast} from '../components/Toast';
 import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {useDeepLinks} from '../deepLinks';
-import {Chats, chatsLine, useChats} from '../chats/Chats';
 import {useForYou} from '../foryou/ForYou';
 import ForYouScreen from '../foryou/ForYouScreen';
 import {Navigator, useNav} from '../nav';
@@ -19,7 +18,7 @@ import {usePref, useSession} from '../prefs';
 import {useSeen} from '../seen';
 import {partyData, refresh, usePartyData} from '../store';
 import {useTheme} from '../theme';
-import {FilterSheet, IconSheet, UnitMenuSheet} from '../units/sheets';
+import {FilterSheet} from '../units/sheets';
 import {applyFilter, cleanFilter, DEFAULT_FILTER, filterActive, needsYou, UnitFilter} from '../units/stats';
 import {UnitsGrid} from '../units/UnitsGrid';
 import {PaneContext} from '../wide';
@@ -28,6 +27,7 @@ import CompetitionScreen from '../competitions/CompetitionScreen';
 import {judgingOfNote, partyOfNote, waitsForYou} from '../api/parties';
 import HumanJudgingScreen from '../competitions/HumanJudging';
 import {useParties} from '../parties/PartiesSection';
+import AgentsScreen from '../parties/AgentsScreen';
 import PartiesScreen from '../parties/PartiesScreen';
 import PartyRoomScreen from '../parties/PartyRoomScreen';
 import ChatScreen from './ChatScreen';
@@ -37,7 +37,7 @@ import {ActiveCompetitions, activeLine, useActiveCompetitions} from '../competit
 import ProjectScreen from './ProjectScreen';
 import SettingsScreen from './SettingsScreen';
 
-type Dest = 'projects' | 'parties' | 'competitions' | 'chats' | 'settings';
+type Dest = 'projects' | 'parties' | 'competitions' | 'agents' | 'settings';
 /** The chat the page pane shows: one that exists, or a new one in a project. */
 type Sel =
   | {kind: 'chat'; id: string; projectId: string; projectName: string; title: string; draft?: string}
@@ -58,15 +58,15 @@ export const listWidthFor = (window: number) => Math.round(Math.max(240, Math.mi
 /**
  * THE WIDE LAYOUT (the Fold open, a tablet). 2026-12-04: a list of projects beside a
  * grid of the same projects said everything twice. So: a rail of destinations on the left
- * (a + for a new chat, Parties, Projects, Competitions, Chats, Settings), and under Projects
+ * (a + for a new chat, Parties, Projects, Agents, Competitions, Settings), and under Projects
  *
  *   - nothing chosen: the projects as a grid, the whole width;
  *   - a project chosen: its page as the list (what waits on you, its sessions and chats,
  *     a back arrow to the grid), and the chat on the right: the one tapped, else its
  *     newest, else a new one.
  *
- * Competitions lists those still going in every project instead, and Chats every project's
- * chats (2026-12-13; its bell opens For you, whose place it took). The handle between the list and the page, or the button in the page's
+ * Parties and Competitions list those of every project instead (the parties' bell opens For you),
+ * and Agents takes the whole width, as the grid does (2026-12-30). The handle between the list and the page, or the button in the page's
  * header, folds the list away and back. With the phone itself folded: the one-page layout.
  */
 export default function WideShell() {
@@ -78,9 +78,8 @@ export default function WideShell() {
   // Opens on the parties, as the phone's one-page layout does.
   const [dest, setDest] = useSession<Dest>('wide.dest', 'parties');
   const [listOpen, setListOpen] = usePref<boolean>('wide.listOpen', true);
-  const chats = useChats(dest === 'chats');
   const forYou = useForYou();
-  // Chats' bell: For you in the list instead of the chats.
+  // The parties' bell: For you in the list instead of them.
   const [notes, setNotes] = useState(false);
   const competitions = useActiveCompetitions();
   const parties = useParties();
@@ -160,7 +159,7 @@ export default function WideShell() {
   };
 
   const grid = dest === 'projects' && !projectId;
-  const list = (dest === 'projects' && !!projectId) || dest === 'parties' || dest === 'competitions' || dest === 'chats';
+  const list = (dest === 'projects' && !!projectId) || dest === 'parties' || dest === 'competitions';
   const selKey = sel ? `${sel.kind}-${sel.kind === 'new' ? `${sel.projectId}-${sel.at ?? ''}` : sel.id}` : `none-${dest}`;
   const page =
     dest === 'settings' ? (
@@ -185,10 +184,10 @@ export default function WideShell() {
       <PartyRoomScreen id={sel.id} title={sel.name} onDeleted={() => setSel(null)} onOpenProject={pid => { const p = project(pid); if (p) openProject(p); }} />
     ) : sel?.kind === 'new' ? (
       <ChatScreen projectId={sel.projectId} projectName={sel.projectName} initialDraft={sel.draft} />
-    ) : dest === 'parties' || dest === 'competitions' || dest === 'chats' ? (
+    ) : dest === 'parties' || dest === 'competitions' ? (
       <View style={{flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24}}>
         <Text style={{color: t.muted, textAlign: 'center'}}>
-          {dest === 'parties' ? 'Pick a party to see its feed.' : dest === 'competitions' ? 'Pick a competition to see its leaderboard.' : notes ? 'Pick a notification to open its run.' : 'Pick a chat to open it here.'}
+          {dest === 'competitions' ? 'Pick a competition to see its leaderboard.' : notes ? 'Pick a notification to open its run.' : 'Pick a party to see its feed.'}
         </Text>
       </View>
     ) : (
@@ -206,9 +205,7 @@ export default function WideShell() {
       selectedChat={sel?.kind === 'chat' ? sel.id : undefined}
       onBack={() => go('projects')}
     />
-  ) : dest === 'parties' ? (
-    <PartiesScreen data={parties} onOpen={x => setSel({kind: 'party', id: x.id, name: x.title})} />
-  ) : dest === 'chats' && notes ? (
+  ) : dest === 'parties' && notes ? (
     <View style={{flex: 1, paddingBottom: insets.bottom}}>
       <ForYouScreen
         onBack={() => setNotes(false)}
@@ -221,25 +218,22 @@ export default function WideShell() {
         onOpenLoop={(id, name) => setSel({kind: 'loop', id, name})}
       />
     </View>
-  ) : dest === 'chats' ? (
-    <View style={{flex: 1, paddingBottom: insets.bottom}}>
-      <Header
-        title="Chats"
-        subtitle={chatsLine(chats)}
-        actions={
-          <IconAction
-            icon={Bell}
-            label="For you"
-            badge={forYou.count}
-            onPress={() => {
-              forYou.notes.markSeen();
-              setNotes(true);
-            }}
-          />
-        }
-      />
-      <Chats data={chats} selected={sel?.kind === 'chat' ? sel.id : undefined} onOpen={openChat} />
-    </View>
+  ) : dest === 'parties' ? (
+    <PartiesScreen
+      data={parties}
+      onOpen={x => setSel({kind: 'party', id: x.id, name: x.title})}
+      actions={
+        <IconAction
+          icon={Bell}
+          label="For you"
+          badge={forYou.count}
+          onPress={() => {
+            forYou.notes.markSeen();
+            setNotes(true);
+          }}
+        />
+      }
+    />
   ) : (
     <View style={{flex: 1, paddingBottom: insets.bottom}}>
       <Header title="Competitions" subtitle={activeLine(competitions.list)} />
@@ -263,14 +257,18 @@ export default function WideShell() {
         </Pressable>
         <RailItem icon={PartyPopper} label="Parties" active={dest === 'parties'} badge={(parties.parties ?? []).filter(waitsForYou).length} onPress={() => go('parties')} />
         <RailItem icon={LayoutGrid} label="Projects" active={dest === 'projects'} badge={d.projects.filter(needsYou).length} onPress={() => go('projects')} />
+        <RailItem icon={Users} label="Agents" active={dest === 'agents'} onPress={() => go('agents')} />
         <RailItem icon={Trophy} label="Competitions" active={dest === 'competitions'} badge={competitions.list?.length ?? 0} onPress={() => go('competitions')} />
-        <RailItem icon={MessagesSquare} label="Chats" active={dest === 'chats'} onPress={() => go('chats')} />
         <View style={{flex: 1}} />
         <RailItem icon={Gear} label="Settings" active={dest === 'settings'} onPress={() => go('settings')} />
       </View>
       {grid ? (
         <View style={{flex: 1, borderLeftWidth: 1, borderColor: t.line}}>
           <ProjectsGrid onOpen={openProject} onNewChat={p => (setProjectId(p.id), openChat(p))} />
+        </View>
+      ) : dest === 'agents' ? (
+        <View style={{flex: 1, borderLeftWidth: 1, borderColor: t.line}}>
+          <AgentsScreen bottom={insets.bottom} />
         </View>
       ) : (
         <SplitPane list={listPane} listWidth={listWidthFor(win.width)} open={listOpen} locked={!sel} onOpenChange={setListOpen}>
@@ -328,8 +326,6 @@ function ProjectsGrid({onOpen, onNewChat}: {onOpen: (p: Project) => void; onNewC
   const shown = useMemo(() => applyFilter(filter, d.projects), [filter, d.projects]);
   const [filtering, setFiltering] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [menuFor, setMenuFor] = useState<Project | null>(null);
-  const [editing, setEditing] = useState<Project | null>(null);
   if (!d.loaded) return d.error ? <ErrorNote text={d.error} onRetry={refresh} /> : <Loading />;
   return (
     <View style={{flex: 1}}>
@@ -338,7 +334,7 @@ function ProjectsGrid({onOpen, onNewChat}: {onOpen: (p: Project) => void; onNewC
         subtitle={filterActive(filter) ? `${shown.length} of ${d.projects.length} shown` : `${d.projects.length} projects`}
         actions={<IconAction icon={SlidersHorizontal} label="Filter and sort" badge={filterActive(filter)} onPress={() => setFiltering(true)} />}
       />
-      <UnitsGrid projects={shown} defaultProjectId={d.settings.default_project} seen={seen} onOpen={onOpen} onMenu={setMenuFor} onRefresh={refresh} />
+      <UnitsGrid projects={shown} defaultProjectId={d.settings.default_project} seen={seen} onOpen={onOpen} onNewChat={onNewChat} onRefresh={refresh} />
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="New project"
@@ -349,8 +345,6 @@ function ProjectsGrid({onOpen, onNewChat}: {onOpen: (p: Project) => void; onNewC
       </Pressable>
       <FilterSheet open={filtering} onClose={() => setFiltering(false)} filter={filter} onChange={setFilter} />
       <NewProjectSheet open={creating} onClose={() => setCreating(false)} projects={d.projects} onCreated={onOpen} />
-      <UnitMenuSheet project={menuFor} isDefault={menuFor?.id === d.settings.default_project} onClose={() => setMenuFor(null)} onNewChat={onNewChat} onEdit={p => setEditing(p)} />
-      <IconSheet project={editing} onClose={() => setEditing(null)} />
     </View>
   );
 }

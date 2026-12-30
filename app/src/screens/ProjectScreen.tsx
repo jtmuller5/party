@@ -298,9 +298,7 @@ export default function ProjectScreen({
       <UnitMenuSheet
         project={menu ? p : null}
         isDefault={isDefault}
-        hideNewChat
         onClose={() => setMenu(false)}
-        onNewChat={x => openHere(x)}
         onEdit={() => setEditing(true)}
         onArchived={nav.pop}
       />

@@ -44,14 +44,29 @@ def _here(conn, projects: list) -> list[str]:
     return [p for p in dict.fromkeys(projects) if conn.execute("SELECT 1 FROM projects WHERE id = ?", (p,)).fetchone()]
 
 
+BUSY = ("starting", "working", "checking")
+OPEN = (*BUSY, "queued", "waiting", "stuck")   # it has something to do
+
+
+def jobs(conn, roster_id: str) -> tuple[list[dict], Optional[dict]]:
+    """What it has to do in the parties that go on, the working first, and the last thing it did."""
+    rows = conn.execute("SELECT m.title, m.status, m.chat_id, m.updated_at, m.party_id, p.title party_title, p.status party_status"
+                        " FROM party_members m JOIN parties p ON p.id = m.party_id"
+                        " WHERE m.roster_id = ? AND m.title != '' ORDER BY m.updated_at DESC", (roster_id,)).fetchall()
+    out = [(r, {k: r[k] for k in ("party_id", "party_title", "title", "status", "chat_id", "updated_at")}) for r in rows]
+    is_open = lambda r: r["status"] in OPEN and r["party_status"] in ("running", "stalled")
+    return sorted((j for r, j in out if is_open(r)), key=lambda j: j["status"] not in BUSY), next((j for r, j in out if not is_open(r)), None)
+
+
 def row(conn, r) -> dict:
+    now, last = jobs(conn, r["id"])
     n = conn.execute("SELECT COUNT(DISTINCT m.party_id) n, SUM(m.status IN ('starting', 'working', 'checking')"
                      " AND p.status IN ('running', 'stalled')) busy FROM party_members m JOIN parties p ON p.id = m.party_id"
                      " WHERE m.roster_id = ?", (r["id"],)).fetchone()
     return {k: r[k] for k in ("id", "name", "role", "prompt", "model", "tasks", "created_at", "updated_at")} | {
         "look": json.loads(r["look"] or "null"), "tags": json.loads(r["tags"]), "pins": _here(conn, json.loads(r["pins"])), "parties": n["n"], "working": bool(n["busy"]),
         "skills": conn.execute("SELECT COUNT(*) FROM party_skills WHERE roster_id = ? AND dropped = 0", (r["id"],)).fetchone()[0],
-        "proposes": bool(r["prompt_new"]), **xp.level_of(r["xp"])}
+        "proposes": bool(r["prompt_new"]), "now": now, "last": last, **xp.level_of(r["xp"])}
 
 
 def check_name(conn, name: str, own: str = "") -> str:

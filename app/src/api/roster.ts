@@ -4,7 +4,10 @@
  */
 import {call} from './client';
 import type {Look} from '../parties/look';
-import type {AgentRole} from './parties';
+import type {AgentRole, PartyAgent} from './parties';
+
+/** Something an agent has to do, or did, in a party. */
+export type AgentJob = {party_id: string; party_title: string; title: string; status: PartyAgent['status']; /** Its session, '' before its first turn. */ chat_id: string; updated_at: number};
 
 export type RosterAgent = {
   id: string;
@@ -26,6 +29,9 @@ export type RosterAgent = {
   tasks: number;
   parties: number;
   working: boolean;
+  /** What it has to do in the parties that go on, and the last thing it did. A server from before 2026-12-30 sends neither. */
+  now?: AgentJob[];
+  last?: AgentJob | null;
   level: number;
   xp: number;
   /** Where this level starts, and where the next one does. */

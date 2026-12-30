@@ -1,5 +1,5 @@
 /**
- * For you, behind the bell on the Chats tab (2026-12-13; a tab before): every project's open todos, then the loops' notifications,
+ * For you, behind the bell on the parties: every project's open todos, then the loops' notifications,
  * new ones counted on the bell until it has been looked at.
  */
 import ReactTestRenderer from 'react-test-renderer';
@@ -34,7 +34,7 @@ test('todos and notifications, with the count on the bell', async () => {
   ]);
   const r = await startApp();
   const bell = () => r.root.findAll(n => n.props.accessibilityLabel === 'For you' && typeof n.type === 'string')[0];
-  await press(r, 'Chats');
+  await press(r, 'Parties');
   expect(texts(bell())).toContain('3'); // one todo, one new notification and a party's question
   await press(r, 'For you');
   await settle();
@@ -63,7 +63,7 @@ test('a long press offers the other actions: delete a todo, dismiss a notificati
   const del = jest.spyOn(api, 'deleteTodo').mockResolvedValue({deleted: 't1'});
   const dismiss = jest.spyOn(loops, 'dismissNotification').mockResolvedValue({deleted: 7});
   const r = await startApp();
-  await press(r, 'Chats');
+  await press(r, 'Parties');
   await press(r, 'For you');
   await press(r, 'Rotate the Stripe key', 'onLongPress');
   const s = texts(r);
@@ -95,7 +95,7 @@ test('sort and group: by project, oldest first', async () => {
     {id: 9, loop_id: 'l1', loop_name: 'Beta watch', project_id: null, chat_id: null, kind: 'run', ok: 1, title: 'Beta is fine', body: '', created_at: 200},
   ]);
   const r = await startApp();
-  await press(r, 'Chats');
+  await press(r, 'Parties');
   await press(r, 'For you');
   await press(r, 'Sort and group');
   await press(r, 'By project');
@@ -127,7 +127,7 @@ test('swiping left: a todo offers Delete (asks once), a notification Dismiss', a
   del.mockClear();
   dismiss.mockClear();
   const r = await startApp();
-  await press(r, 'Chats');
+  await press(r, 'Parties');
   await press(r, 'For you');
   await press(r, 'Delete');
   expect(del).not.toHaveBeenCalled();
