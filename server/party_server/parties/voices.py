@@ -101,6 +101,8 @@ def _words(text: str) -> list[str]:
 def restore(said: str, asked: str, kept: list[str]) -> str:
     """The model's answer with what was held put back. A ValueError when it did not keep to the message."""
     said = said.strip()
+    if not asked.lstrip().startswith("#"):
+        said = re.sub(r"\A#[^\n]*(?:\n+|\Z)", "", said)   # the small model likes to add a title
     if sorted(map(int, MARK.findall(said))) != list(range(1, len(kept) + 1)):
         raise ValueError("a mark is missing or there twice")
     (new, new_all), (old, old_all) = _numbers(said), _numbers(asked)
@@ -108,8 +110,6 @@ def restore(said: str, asked: str, kept: list[str]) -> str:
         raise ValueError(f"other numbers: {sorted(other)}")
     if not said or len(said) > 2 * len(asked) + 200 or len(said) < len(asked) / 3:
         raise ValueError("much longer or shorter")
-    if re.search(r"^#", said, re.M) and not re.search(r"^#", asked, re.M):
-        raise ValueError("a heading of its own")
     if _words(said) == _words(asked):
         raise ValueError("the same words")
     return MARK.sub(lambda m: kept[int(m.group(1)) - 1].rstrip("\n"), said)

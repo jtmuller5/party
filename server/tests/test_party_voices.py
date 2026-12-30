@@ -14,7 +14,8 @@ def test_what_is_held_comes_back_as_it_was():
     assert "a1b2" not in asked and "x.dev" not in asked and "7" not in voices.MARK.sub("", asked) and "main.py" not in asked and "4.5 s" in asked
     assert voices.restore(asked + " Arr!", asked, kept) == body + " Arr!"
     assert voices.restore(asked.replace("Two left", "Arr, 2 left"), asked, kept).endswith("Arr, 2 left.")   # in digits is the same number
-    for wrong in (asked.replace("4.5", "5"), asked.replace("[[1]]", ""), asked + " [[1]]", asked + " And 3 more.", "Arr.", asked, "# Status\nArr! " + asked):
+    assert voices.restore("# Status\n\nArr! " + asked, asked, kept) == "Arr! " + body   # a title of its own goes
+    for wrong in (asked.replace("4.5", "5"), asked.replace("[[1]]", ""), asked + " [[1]]", asked + " And 3 more.", "Arr.", asked):
         with pytest.raises(ValueError):
             voices.restore(wrong, asked, kept)
 
