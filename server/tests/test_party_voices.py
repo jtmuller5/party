@@ -12,9 +12,9 @@ def test_what_is_held_comes_back_as_it_was():
     body = "@Engineer 1 `a1b2` in src/app/main.py takes 4.5 s, see https://x.dev/a?b=1.\n\n```\nx = 7\n```\n| a | 9 |\n|---|---|\nTwo left."
     asked, kept = voices.hold(body)
     assert "a1b2" not in asked and "x.dev" not in asked and "7" not in voices.MARK.sub("", asked) and "main.py" not in asked and "4.5 s" in asked
-    assert voices.restore(asked, asked, kept) == body
+    assert voices.restore(asked + " Arr!", asked, kept) == body + " Arr!"
     assert voices.restore(asked.replace("Two left", "Arr, 2 left"), asked, kept).endswith("Arr, 2 left.")   # in digits is the same number
-    for wrong in (asked.replace("4.5", "5"), asked.replace("[[1]]", ""), asked + " [[1]]", asked + " And 3 more.", "Arr."):
+    for wrong in (asked.replace("4.5", "5"), asked.replace("[[1]]", ""), asked + " [[1]]", asked + " And 3 more.", "Arr.", asked, "# Status\nArr! " + asked):
         with pytest.raises(ValueError):
             voices.restore(wrong, asked, kept)
 
