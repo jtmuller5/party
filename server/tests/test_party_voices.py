@@ -25,7 +25,7 @@ def said(monkeypatch):
     seen = []
     monkeypatch.setattr(voices, "_rest_until", 0.0)
     monkeypatch.setattr(overviews, "ask", lambda gateway, model, source: seen.append(("feed", source)) or "A post")
-    monkeypatch.setattr(voices, "ask", lambda gateway, model, voice, text: seen.append((voice, text)) or f"Arr! {text}")
+    monkeypatch.setattr(voices, "ask", lambda gateway, model, voice, text, brief=False: seen.append((voice, text)) or f"Arr! {text}")
     return seen
 
 
@@ -64,7 +64,8 @@ def test_the_app_shows_the_voice_and_the_agents_keep_their_own_words(pirate_room
     assert got["thread"]["voiced"] == "" and all(c["voiced"] == "" for c in got["comments"] if c["author"] != "Ada")
     assert "Arr!" not in room.call("forum_read", thread=got["thread"]["id"])
     assert not any("pirate" in a.lower() for r in room.runs("") for a in map(str, r["argv"]))   # nobody at work knows
-    assert wait_for(lambda: room.get() and any(k == "feed" and f"Its voice: {PIRATE}" in s for k, s in said))
+    assert wait_for(lambda: any(t["overview"] == "Arr! A post" for t in room.get()["threads"] if t["by"] == "Ada"))
+    assert all(t["overview"] in ("", "A post") for t in room.get()["threads"] if t["by"] != "Ada")
     n = sum(k == PIRATE for k, _ in said)
     thread(room)
     assert sum(k == PIRATE for k, _ in said) == n   # written once
@@ -81,7 +82,7 @@ def test_a_new_voice_says_it_again_and_none_is_its_own_words(pirate_room, said):
 
 def test_one_that_changes_the_facts_is_not_shown(pirate_room, monkeypatch):
     room, calls = pirate_room, []
-    monkeypatch.setattr(voices, "ask", lambda g, m, v, text: calls.append(1) or "Arr, it be 5 m of cable, matey.")
+    monkeypatch.setattr(voices, "ask", lambda g, m, v, text, brief=False: calls.append(1) or "Arr, it be 5 m of cable, matey.")
     room.c.patch(f"/roster/{room.ada['id']}", json={"voice": "Another pirate"})
     assert wait_for(lambda: thread(room) and len(calls) >= voices.TRIES)
     assert wait_for(lambda: report(room)["voiced"] == "")
