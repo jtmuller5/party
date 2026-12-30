@@ -15,6 +15,7 @@ threads with one layer of comments, which you read and write in the app.
   memory.py     what the coordinator learnt about working with them, party to party
   learn.py      what each of the user's agents learnt: its own skills and notes, and the retros
   overviews.py  what each thread says in the app's feed, in plain words
+  voices.py     the posts of an agent with a voice, said again in it for the app alone
   pictures.py   the pictures agents show in the feed
   prompts.py    what each agent is told
   workspace.py  an engineer's git worktree

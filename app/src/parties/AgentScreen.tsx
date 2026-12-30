@@ -21,7 +21,7 @@ import {TagsField} from './TagsField';
 import {AgentMemory} from './Memory';
 import type {PartyAgent} from '../api/parties';
 
-type Fields = AgentFields & {look: Look; tags: string[]; pins: string[]};
+type Fields = AgentFields & {look: Look; tags: string[]; pins: string[]; voice: string};
 
 /**
  * ONE OF YOUR AGENTS, or a new one. A new one can be described in a sentence: the server
@@ -33,7 +33,7 @@ export default function AgentScreen({agent, from, session, onSaved, onRetired}: 
   const nav = useNav();
   const insets = useSafeAreaInsets();
   const models = useModels();
-  const [f, setF] = useState<Fields>(() => (agent ? {tags: agent.tags ?? [], pins: agent.pins ?? [], name: agent.name, role: agent.role, prompt: agent.prompt, model: agent.model, look: lookFrom(agent.id, agent.look)} : {tags: [], pins: [], name: '', role: from?.member.role ?? 'engineer', prompt: '', model: '', look: drawnLook(from?.member.id ?? String(Math.random()))}));
+  const [f, setF] = useState<Fields>(() => (agent ? {tags: agent.tags ?? [], pins: agent.pins ?? [], voice: agent.voice ?? '', name: agent.name, role: agent.role, prompt: agent.prompt, model: agent.model, look: lookFrom(agent.id, agent.look)} : {tags: [], pins: [], voice: '', name: '', role: from?.member.role ?? 'engineer', prompt: '', model: '', look: drawnLook(from?.member.id ?? String(Math.random()))}));
   const {projects} = usePartyData();
   const small = useTooSmall();
   const gone = models?.find(m => m.id === f.model)?.unavailable;
@@ -68,6 +68,7 @@ export default function AgentScreen({agent, from, session, onSaved, onRetired}: 
         name: mine.has('name') ? v.name : got.name,
         role: mine.has('role') ? v.role : got.role,
         prompt: mine.has('prompt') ? v.prompt : got.prompt,
+        voice: mine.has('voice') ? v.voice : got.voice ?? '',
         tags: mine.has('tags') || tagTyped.current.trim() ? v.tags : got.tags ?? [],
       }));
     } catch (e) {
@@ -80,7 +81,7 @@ export default function AgentScreen({agent, from, session, onSaved, onRetired}: 
   const save = async () => {
     setSaving(true);
     try {
-      const fields = {...f, name: f.name.trim(), prompt: f.prompt.trim(), tags: withTags(f.tags, typed)};
+      const fields = {...f, name: f.name.trim(), prompt: f.prompt.trim(), voice: f.voice.trim(), tags: withTags(f.tags, typed)};
       const saved = agent ? await rosterApi.change(agent.id, fields) : from ? await rosterApi.keep(from.partyId, from.member.id, fields) : await rosterApi.add(fields);
       nav.pop();
       onSaved(saved);
@@ -164,6 +165,8 @@ export default function AgentScreen({agent, from, session, onSaved, onRetired}: 
         <Field accessibilityLabel="Prompt" value={f.prompt} onChangeText={prompt => setMine({prompt})} multiline autoCapitalize="sentences" placeholder="You test on a small phone first. You report what you saw, with the steps to see it again." />
         <Note text="It reads this on every turn, in every party." />
         {agent && learned.data?.prompt && <PromptProposal agent={agent} proposal={learned.data.prompt} onAnswered={learned.load} onUsed={prompt => set({prompt})} />}
+        <Heading text="Voice" />
+        <Voice voice={f.voice} onChange={voice => setMine({voice})} />
         <Heading text="Model" />
         <Select
           title="Model"
@@ -191,6 +194,35 @@ export default function AgentScreen({agent, from, session, onSaved, onRetired}: 
       </ScrollView>
       <LookSheet open={dressing} onClose={() => setDressing(false)} look={f.look} onChange={look => set({look})} />
     </View>
+  );
+}
+
+/** How it sounds to you, and a line of it to hear. */
+function Voice({voice, onChange}: {voice: string; onChange: (v: string) => void}) {
+  const t = useTheme();
+  const [sample, setSample] = useState<{of: string; text: string}>();
+  const [busy, setBusy] = useState(false);
+  const own = voice.trim();
+  const hear = async () => {
+    setBusy(true);
+    try {
+      setSample({of: own, text: (await rosterApi.voiceSample(own)).text});
+    } catch (e) {
+      Alert.alert('Could not try the voice', errorText(e));
+    }
+    setBusy(false);
+  };
+  return (
+    <>
+      <Field accessibilityLabel="Voice" value={voice} onChangeText={onChange} multiline maxLength={500} autoCapitalize="sentences" placeholder="A dry old sea captain who has seen worse storms." />
+      <Note text="How its posts sound to you. The agents still read its own words." />
+      {!!own && (
+        <View style={{marginTop: 10, alignItems: 'flex-start'}}>
+          {sample?.of === own && <Text style={{color: t.text, fontSize: 15, lineHeight: 22, fontStyle: 'italic', marginBottom: 10}}>{sample.text}</Text>}
+          <Button kind="outline" label={sample?.of === own ? 'Hear another' : 'Hear it'} onPress={hear} busy={busy} />
+        </View>
+      )}
+    </>
   );
 }
 

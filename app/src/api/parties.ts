@@ -179,6 +179,8 @@ export type PartyThread = {
   by_role?: AuthorRole;
   /** Where it stands, as a tweet from them, written by the server; empty until it is. */
   overview?: string;
+  /** In its agent's voice, for you alone: `body` is what the agents read. Empty without a voice, or until it is written. */
+  voiced?: string;
   /** In the feed the pictures last shown in it, in the thread its opening post's own. */
   images?: PartyImage[];
 };
@@ -189,6 +191,7 @@ export type PartyComment = {
   role: AuthorRole;
   kind: 'comment' | 'result' | 'check' | 'flag';
   body: string;
+  voiced?: string;
   to?: string;
   created_at: number;
   images?: PartyImage[];

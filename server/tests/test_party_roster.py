@@ -114,7 +114,7 @@ def test_drafted_from_a_description(env, monkeypatch):
     monkeypatch.setattr(competition_draft, "ask", ask)
     assert client.post("/roster/draft", json={"text": "  "}).status_code == 400
     got = client.post("/roster/draft", json={"text": "someone who breaks things"}).json()
-    assert got == {"name": "Scout", "role": "verifier", "prompt": "You try to break it.", "tags": []}   # Ada is taken
+    assert got == {"name": "Scout", "role": "verifier", "prompt": "You try to break it.", "tags": [], "voice": ""}   # Ada is taken
     assert "taken: Ada" in asked[1][0]["content"] and asked[1][1]["content"] == "someone who breaks things"
     assert len(client.get("/roster").json()) == 1   # nothing saved
     monkeypatch.setattr(competition_draft, "ask", lambda *a, **k: "I cannot")
@@ -179,7 +179,7 @@ def test_a_draft_from_what_an_agent_did(env, project, monkeypatch):
                         or '{"name": "Vic", "role": "engineer", "prompt": "You try the odd cases."}')
     m = room.agent("Verifier 1")
     got = client.post(f"/parties/{room.id}/agents/{m['id']}/draft").json()
-    assert got == {"name": "Vic", "role": "verifier", "prompt": "You try the odd cases.", "tags": []}
+    assert got == {"name": "Vic", "role": "verifier", "prompt": "You try the odd cases.", "tags": [], "voice": ""}
     assert "Send it empty" in asked[0] and client.get("/roster").json() == []
 
 

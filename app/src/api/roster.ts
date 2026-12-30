@@ -18,6 +18,8 @@ export type RosterAgent = {
   model: string;
   /** Null until you dress it: then it is drawn from its id (parties/look.ts). */
   look: Look | null;
+  /** How it sounds in the app's forum. The agents never see it. A server from before 2026-12-30 sends none. */
+  voice?: string;
   /** What you find it by: a specialty, a stack. A server from before 2026-12-26 sends none. */
   tags?: string[];
   /** The projects it is ticked for by itself when you throw a party. */
@@ -41,8 +43,8 @@ export type RosterAgent = {
   updated_at: number;
 };
 
-export type AgentFields = Pick<RosterAgent, 'name' | 'role' | 'prompt' | 'model' | 'look' | 'tags' | 'pins'>;
-export type AgentDraft = Pick<RosterAgent, 'name' | 'role' | 'prompt' | 'tags'>;
+export type AgentFields = Pick<RosterAgent, 'name' | 'role' | 'prompt' | 'model' | 'look' | 'tags' | 'pins' | 'voice'>;
+export type AgentDraft = Pick<RosterAgent, 'name' | 'role' | 'prompt' | 'tags' | 'voice'>;
 
 const e = encodeURIComponent;
 
@@ -50,6 +52,8 @@ export const rosterApi = {
   list: () => call<RosterAgent[]>('GET', '/roster'),
   /** The fields for an agent described in words. Nothing is saved. */
   draft: (text: string) => call<AgentDraft>('POST', '/roster/draft', {text}),
+  /** A short report in [voice], to hear it. */
+  voiceSample: (voice: string) => call<{text: string}>('POST', '/roster/voice-sample', {voice}),
   add: (a: AgentFields) => call<RosterAgent>('POST', '/roster', a),
   change: (id: string, a: Partial<AgentFields>) => call<RosterAgent>('PATCH', `/roster/${e(id)}`, a),
   /** For an agent a party's coordinator made: a name and a prompt from what it did, */

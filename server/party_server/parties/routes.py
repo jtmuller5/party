@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from ..state import Party, party
-from . import changes, overviews, pools, questions, roster, store, tools
+from . import changes, overviews, pools, questions, roster, store, tools, voices
 from .engine import Refused
 from .store import USER
 
@@ -86,6 +86,7 @@ def read(party_id: str, app: Party = Depends(party)):
     with app.conn() as conn:
         p = _party(conn, party_id)
         overviews.refresh(app, party_id)
+        voices.refresh(app, party_id)
         said = overviews.of(conn, party_id)
         return {"party": store.party_row(conn, p, app.runner.is_busy),
                 "agents": [store.member_row(m, app.runner.is_busy) | {"doing": store.doing(conn, m)} for m in store.members(conn, party_id)],
@@ -219,8 +220,10 @@ def read_thread(party_id: str, thread_id: int, app: Party = Depends(party)):
         if not t:
             raise HTTPException(404, "no such thread")
         summary = next(r for r in store.thread_rows(conn, party_id) if r["id"] == thread_id)
-        return {"thread": {**summary, "body": t["body"], "images": json.loads(t["images"])},
-                "comments": [store.post_row(c) for c in store.comments(conn, thread_id)]}
+        voices.refresh(app, party_id, thread_id)
+        said = voices.of(conn, party_id, thread_id)
+        return {"thread": {**summary, "body": t["body"], "images": json.loads(t["images"]), "voiced": said.get(thread_id, "")},
+                "comments": [store.post_row(c) | {"voiced": said.get(c["id"], "")} for c in store.comments(conn, thread_id)]}
 
 
 class ThreadIn(BaseModel):

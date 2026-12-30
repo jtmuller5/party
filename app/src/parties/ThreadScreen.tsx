@@ -1,10 +1,11 @@
-import React, {useCallback, useMemo} from 'react';
+import React, {useCallback, useMemo, useState} from 'react';
 import {KeyboardAvoidingView, Platform, View} from 'react-native';
 import {ChatItem, ChatView, Completion} from 'chatkit';
+import {Drama, Quote} from 'lucide-react-native';
 
 import {errorText, useConnection} from '../api/client';
 import {AuthorRole, imageUri, partiesApi, PartyAgent, PartyComment, PartyThread} from '../api/parties';
-import {ErrorNote, Header, Loading} from '../components/ui';
+import {ErrorNote, Header, IconAction, Loading} from '../components/ui';
 import {useSafeAreaInsets} from '../safeArea';
 import {useTheme} from '../theme';
 import {ago} from '../units/stats';
@@ -27,6 +28,9 @@ export default function ThreadScreen({partyId, threadId, title, agents, lead, on
   const conn = useConnection();
   const get = useCallback(() => partiesApi.thread(partyId, threadId), [partyId, threadId]);
   const {data, error, load, put} = usePolled(get, 5000, `thread-${partyId}-${threadId}`);
+  // An agent's words as they are, in place of its voice.
+  const [own, setOwn] = useState(false);
+  const voiced = !!data && [data.thread, ...data.comments].some(p => p.voiced);
   const openAgent = useOpenAgent(partyId, onChanged);
   const send = async ({text}: {text: string}) => {
     try {
@@ -48,7 +52,7 @@ export default function ThreadScreen({partyId, threadId, title, agents, lead, on
         message: {
           id: String(p.id),
           role: mine ? 'user' : 'assistant',
-          text: p.body || ('title' in p ? p.title : ''),
+          text: (!own && p.voiced) || p.body || ('title' in p ? p.title : ''),
           caption: ago(p.created_at),
           at: p.created_at,
           images: conn && !conn.demo ? p.images?.map(i => ({uri: imageUri(conn.url, partyId, i.id), headers: {Authorization: `Bearer ${conn.token}`}})) : undefined,
@@ -65,7 +69,7 @@ export default function ThreadScreen({partyId, threadId, title, agents, lead, on
       };
     };
     return [say(data.thread), ...data.comments.map(c => say(c, KIND[c.kind], c.kind === 'flag'))];
-  }, [data, agents, lead, t, conn, partyId, openAgent]);
+  }, [data, own, agents, lead, t, conn, partyId, openAgent]);
   const completions = useCallback(
     (draft: string): Completion[] =>
       mentioned(draft, agents).map(p => ({
@@ -87,7 +91,7 @@ export default function ThreadScreen({partyId, threadId, title, agents, lead, on
     : undefined;
   return (
     <KeyboardAvoidingView style={{flex: 1, backgroundColor: t.bg}} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <Header title={th?.title || title} subtitle={subtitle} />
+      <Header title={th?.title || title} subtitle={subtitle} actions={voiced ? <IconAction icon={own ? Drama : Quote} label={own ? 'In their voices' : 'In their own words'} onPress={() => setOwn(o => !o)} /> : undefined} />
       {!th ? (
         <View style={{flex: 1, paddingBottom: insets.bottom}}>{error ? <ErrorNote text={error} onRetry={load} /> : <Loading />}</View>
       ) : (

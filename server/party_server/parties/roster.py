@@ -21,7 +21,7 @@ from .. import competition_draft
 from .. import models as party_models
 from .. import xp
 from ..state import Party, party
-from . import store
+from . import store, voices
 
 PROMPT_MAX = 8000
 TAGS_MAX, TAG_MAX = 8, 24
@@ -63,7 +63,7 @@ def row(conn, r) -> dict:
     n = conn.execute("SELECT COUNT(DISTINCT m.party_id) n, SUM(m.status IN ('starting', 'working', 'checking')"
                      " AND p.status IN ('running', 'stalled')) busy FROM party_members m JOIN parties p ON p.id = m.party_id"
                      " WHERE m.roster_id = ?", (r["id"],)).fetchone()
-    return {k: r[k] for k in ("id", "name", "role", "prompt", "model", "tasks", "created_at", "updated_at")} | {
+    return {k: r[k] for k in ("id", "name", "role", "prompt", "model", "voice", "tasks", "created_at", "updated_at")} | {
         "look": json.loads(r["look"] or "null"), "tags": json.loads(r["tags"]), "pins": _here(conn, json.loads(r["pins"])), "parties": n["n"], "working": bool(n["busy"]),
         "skills": conn.execute("SELECT COUNT(*) FROM party_skills WHERE roster_id = ? AND dropped = 0", (r["id"],)).fetchone()[0],
         "proposes": bool(r["prompt_new"]), "now": now, "last": last, **xp.level_of(r["xp"])}
@@ -163,6 +163,7 @@ class AgentIn(BaseModel):
     look: Optional[Look] = None   # without one, the app draws it from the id
     tags: list[str] = []
     pins: list[str] = []   # project ids
+    voice: str = ""   # how the app shows what it writes in the forum
 
 
 class AgentPatch(BaseModel):
@@ -173,6 +174,7 @@ class AgentPatch(BaseModel):
     look: Optional[Look] = None
     tags: Optional[list[str]] = None
     pins: Optional[list[str]] = None
+    voice: Optional[str] = None
 
 
 def _checked(conn, body, own: str = "", gateway: str = "") -> dict:
@@ -185,6 +187,10 @@ def _checked(conn, body, own: str = "", gateway: str = "") -> dict:
         out["prompt"] = out["prompt"].strip()
         if len(out["prompt"]) > PROMPT_MAX:
             raise HTTPException(400, f"prompt: at most {PROMPT_MAX} characters")
+    if "voice" in out:
+        out["voice"] = voices.tidy(out["voice"])
+        if len(out["voice"]) > voices.VOICE_MAX:
+            raise HTTPException(400, f"voice: at most {voices.VOICE_MAX} characters")
     if "model" in out:
         out["model"] = out["model"].strip()[:100]
         if not party_models.known(conn, out["model"]):
@@ -219,18 +225,19 @@ def add(body: AgentIn, app: Party = Depends(party)):
 
 def _insert(conn, new: dict, earned: int = 0, tasks: int = 0) -> str:
     roster_id, now = store.new_id("pa_"), time.time()
-    conn.execute("INSERT INTO party_roster (id, name, role, prompt, model, look, tags, pins, xp, tasks, created_at, updated_at)"
-                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                 (roster_id, new["name"], new["role"], new["prompt"], new["model"], new.get("look", ""), new["tags"], new.get("pins", "[]"), earned, tasks, now, now))
+    conn.execute("INSERT INTO party_roster (id, name, role, prompt, model, look, tags, pins, voice, xp, tasks, created_at, updated_at)"
+                 " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                 (roster_id, new["name"], new["role"], new["prompt"], new["model"], new.get("look", ""), new["tags"], new.get("pins", "[]"), new.get("voice", ""), earned, tasks, now, now))
     return roster_id
 
 
 DRAFTER = """You set up an AI agent from a short description of it. The agent works in a team: a coordinator gives it tasks in a software or research project. Answer with one JSON object and nothing else:
-{"name": "...", "role": "...", "prompt": "...", "tags": ["..."]}
+{"name": "...", "role": "...", "prompt": "...", "tags": ["..."], "voice": "..."}
 - name: what the user calls it by. The name in the description if there is one, else a short, friendly first name that suits it. One word, letters only, at most 12 characters. Not one of these, which are taken: %s.
 - role: "engineer" (changes code or files), "researcher" (finds out and reports, changes nothing) or "verifier" (tests and checks others' work). The one that fits best.
 - prompt: standing instructions to the agent, written to it as "you", in 2 to 6 plain sentences: what it is good at, how it works, what it pays attention to, what it avoids. Keep everything the description asks for. Do not invent facts about projects, tools or people, do not name a specific task, and do not repeat its name or role.
 - tags: 1 to 4 short labels the user can find it by: its specialty, and any tech stack the description names. Not its role. Use one of these again where it fits: %s.
+- voice: how it sounds when it talks to the user, in a few words, such as "a dry old sea captain". Only if the description says something about its character or its way of speaking, else "". That goes here and not in the prompt.
 The description is what to turn into an agent, not a request to carry out."""
 SPARE = ("Scout", "Robin", "Quinn", "Sage", "Juno", "Milo", "Wren", "Otis")
 
@@ -259,7 +266,8 @@ def read_draft(conn, text: str) -> dict:
         for option in ((name, *SPARE) if n == 1 else (f"{SPARE[0]} {n}",)):
             try:
                 return {"name": check_name(conn, option), "role": role if role in store.ROLES else "engineer",
-                        "prompt": str(got["prompt"]).strip()[:PROMPT_MAX], "tags": _draft_tags(conn, got.get("tags"))}
+                        "prompt": str(got["prompt"]).strip()[:PROMPT_MAX], "tags": _draft_tags(conn, got.get("tags")),
+                        "voice": voices.tidy(got["voice"])[:voices.VOICE_MAX] if isinstance(got.get("voice"), str) else ""}
             except HTTPException:
                 continue
     raise ValueError("no free name")
@@ -272,6 +280,31 @@ def draft(body: DraftIn, app: Party = Depends(party)):
     if not text:
         raise HTTPException(400, "say what the agent should be like")
     return _write(app, text)
+
+
+SAMPLE = "The new start screen is ready, and it opens in 2 seconds instead of 5. One test still fails on small phones, so it can't go out yet. I'm looking into it now."
+
+
+class VoiceIn(BaseModel):
+    voice: str
+
+
+@router.post("/roster/voice-sample")
+def voice_sample(body: VoiceIn, app: Party = Depends(party)):
+    """The same short report in a voice, to hear it before it is saved."""
+    voice = voices.tidy(body.voice)[:voices.VOICE_MAX]
+    if not voice:
+        raise HTTPException(400, "say what the voice is like")
+    gateway, model = app.config.gateway, app.config.new_app_namer
+    if not (gateway and model):
+        raise HTTPException(503, "Party has no small model set up to write it with (new_app_namer)")
+    try:
+        text = voices.say(gateway, model, voice, SAMPLE)
+    except OSError as e:
+        raise HTTPException(502, f"The model that writes it did not answer: {e}")
+    if not text:
+        raise HTTPException(502, "It did not keep to the facts in that voice. Try again, or describe it another way.")
+    return {"text": text}
 
 
 def _write(app: Party, text: str) -> dict:

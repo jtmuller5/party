@@ -138,10 +138,11 @@ export function mockRoster(method: string, parts: string[], body: any, now: numb
       last: {party_id: 'pt_demo', party_title: 'Make the app start faster', title: 'Tap through the first screen', status: 'done', chat_id: 'c_res1', updated_at: now - 7200}, now: []},
     {...mine('pa_ada', 'Ada', 'researcher', 'You quote your sources and say how sure you are.', 2, now), look: {body: {shape: 'cone', color: '#8a5bb8'}, arms: {shape: 'ball', color: '#e3bf45'}, head: {shape: 'ball', color: '#f0ead8'}, face: 'happy'}},
   ]);
+  if (parts[1] === 'voice-sample') return {text: `Arr, the start screen be ready. (${body.voice})`};
   if (parts[1] === 'draft') return {name: 'Rae', role: 'engineer', prompt: `You work the way you were described: ${body.text}`, tags: ['React Native']};
   if (parts.length === 1) {
     if (method === 'GET') return [...all];
-    const made = {...mine(`pa_${all.length}`, body.name, body.role, body.prompt, 1, now), model: body.model, look: body.look, tags: body.tags ?? [], pins: body.pins ?? [], xp: 0, tasks: 0, parties: 0};
+    const made = {...mine(`pa_${all.length}`, body.name, body.role, body.prompt, 1, now), model: body.model, look: body.look, tags: body.tags ?? [], pins: body.pins ?? [], voice: body.voice ?? '', xp: 0, tasks: 0, parties: 0};
     all.push(made);
     return made;
   }

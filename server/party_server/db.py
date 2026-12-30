@@ -281,6 +281,7 @@ COLUMNS: list[tuple[str, str]] = [
     ("party_updates", "kind TEXT NOT NULL DEFAULT ''"),
     # 2026-12-26: the projects an agent is picked for by itself.
     ("party_roster", "pins TEXT NOT NULL DEFAULT '[]'"),
+    ("party_roster", "voice TEXT NOT NULL DEFAULT ''"),
 ]
 
 
@@ -313,6 +314,8 @@ def init(path: str) -> None:
         conn.executescript(party_memory.SCHEMA)
         from .parties import overviews as party_overviews
         conn.executescript(party_overviews.SCHEMA)
+        from .parties import voices as party_voices
+        conn.executescript(party_voices.SCHEMA)
         from .parties import learn as party_learn
         conn.executescript(party_learn.SCHEMA)
         from .parties import changes as party_changes

@@ -216,7 +216,7 @@ engineers share the folder and work one at a time.
 | `GET /parties/defaults` | `{models, max_agents, crew, pools}`: as they were last set, to start a form with. `POST /parties` uses them for what it is not given, except the crew |
 | `POST /parties` | `{goal, project_id, title?, models?, max_agents?, crew?, pools?}`. An empty `project_id` makes a new project. `crew` lists agents of your own (below) |
 | `POST /parties/{id}/crew` | `{agent}`: one of your own agents joins. 409 when it is in already |
-| `GET /parties/{id}` | `{party, agents, threads, updates, questions}`. A thread's `overview` is its post in the app's feed, which shows no titles: a tweet of whole sentences on where it stands, from `by` (`by_role`), the agent that has it or did it. The user's own threads have none. It is written by the small model (`new_app_namer`) while somebody has the party open, and `""` until then |
+| `GET /parties/{id}` | `{party, agents, threads, updates, questions}`. A thread's `overview` is its post in the app's feed, which shows no titles: a tweet of whole sentences on where it stands, from `by` (`by_role`), the agent that has it or did it, in that agent's `voice` if it has one. The user's own threads have none. It is written by the small model (`new_app_namer`) while somebody has the party open, and `""` until then |
 | `PATCH /parties/{id}` | `{title?, models?, max_agents?, notify?, ask?, pools?}` |
 | `POST /parties/{id}/crash` | `{text?}`: stops everybody at once, has three critics go over the work, then starts again with their notes. 409 before anybody had a task |
 | `GET /parties/{id}/models` | Which model every agent's turns ran on, newest first: `[{id, who, role, member_id, roster_id, reason, from_model, to_model, from_name, to_name, own_model, why, turns, party_turn, created_at}]`. One row for an agent's first turn (`start`, or `fired` for a coordinator that took over) and one for each change: `picked` (the setting changed), `off` (its own model is off, and `why`) or `back`. `turns` is how many it answered before the next change. Checkers have rows too. Kept from 2026-12-26 on, until the party is deleted |
@@ -227,7 +227,7 @@ engineers share the folder and work one at a time.
 | `POST /parties/{id}/resume` | `{text?}`. 409 while it is running |
 | `DELETE /parties/{id}` | `{kept}`: worktrees left in place because their work is not merged |
 | `POST /parties/{id}/agents/{agent}/stop` | Stops one agent |
-| `GET /parties/{id}/threads/{thread}` | `{thread, comments}` |
+| `GET /parties/{id}/threads/{thread}` | `{thread, comments}`. Each has its `body`, and `voiced`: the same in its agent's voice, for the app alone, or `""`. It is written while somebody looks, never for a question for the user or a flag |
 | `GET /parties/{id}/images/{image}?w=` | A picture an agent showed. With `w`, a JPEG at most about that wide |
 | `POST /parties/{id}/threads` | `{title?, body}`: a thread from you |
 | `POST /parties/{id}/threads/{thread}/comments` | `{body}`: a comment from you |
@@ -321,8 +321,9 @@ work, and tagging it in the forum while it is `idle` makes your words its task.
 | Call | Does |
 |---|---|
 | `GET /roster` | Your agents, the highest level first. `now` is what each has to do in the parties that go on, the working first, and `last` the last thing it did: `{party_id, party_title, title, status, chat_id, updated_at}` |
-| `POST /roster/draft` | `{text}` → `{name, role, prompt, tags}`: an agent from a description of it, written by a model. Saves nothing. Needs the gateway |
-| `POST /roster` | `{name, role, prompt?, model?, look?, tags?, pins?}` |
+| `POST /roster/draft` | `{text}` → `{name, role, prompt, tags, voice}`: an agent from a description of it, written by a model. Saves nothing. Needs the gateway |
+| `POST /roster` | `{name, role, prompt?, model?, look?, tags?, pins?, voice?}`. `voice` is how the app shows what it writes in a forum, in words, at most 500 characters. No agent is told of it: they read `body` |
+| `POST /roster/voice-sample` | `{voice}` → `{text}`: a short report in that voice, to hear it. Needs the gateway and `new_app_namer` |
 | `PATCH /roster/{id}` | Any of the same. A new prompt holds from the agent's next turn, in every party |
 | `POST /roster/{id}/duplicate` | `{look?}`: another agent like it, with its skills and notes, under the next free name ("Max 2"). It starts at level 1 |
 | `DELETE /roster/{id}` | Retires it. It stays in the parties it is in |

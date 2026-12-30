@@ -555,7 +555,7 @@ def duplicate(roster_id: str, body: CopyIn, app: Party = Depends(party)):
     with app.conn() as conn:
         r = roster._one(conn, roster_id)
         look = json.dumps(body.look.model_dump()) if body.look else r["look"]
-        new_id = roster._insert(conn, {k: r[k] for k in ("role", "prompt", "model", "tags")} | {"name": roster.next_name(conn, r["name"]), "look": look})
+        new_id = roster._insert(conn, {k: r[k] for k in ("role", "prompt", "model", "tags", "voice")} | {"name": roster.next_name(conn, r["name"]), "look": look})
         for s in skills(conn, roster_id):
             v = conn.execute("SELECT * FROM party_skill_versions WHERE skill_id = ? AND version = ?", (s["id"], s["version"])).fetchone()
             save(conn, new_id, s["name"], s["description"], s["body"], v["by"], v["why"], v["party_id"])
