@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS parties (
     crash            TEXT NOT NULL DEFAULT '',         -- JSON while critics go over the work (crash.py), '' otherwise
     review           TEXT NOT NULL DEFAULT '',         -- what they said, for every agent since
     spare_told       INTEGER NOT NULL DEFAULT 0,       -- the coordinator was asked to use its free places since it last heard news
+    ship_checks      TEXT NOT NULL DEFAULT '{}',       -- JSON: what may ship -> how many checks decided on it (limits.py)
+    fresh_goal_at    REAL,                             -- when the user last added to the goal, or started the party again
     created_at       REAL NOT NULL,
     updated_at       REAL NOT NULL,
     ended_at         REAL
@@ -85,6 +87,8 @@ CREATE TABLE IF NOT EXISTS party_members (
     wake_pid     INTEGER,                      -- or when this process ends
     wake_born    TEXT NOT NULL DEFAULT '',     -- when that started: a number is given out again
     wake_for     TEXT NOT NULL DEFAULT '',     -- what it waits for, in words
+    held_since   REAL,                         -- since when it waits for something others hold, over all its calls
+    held_told    INTEGER NOT NULL DEFAULT 0,   -- the coordinator knows
     created_at   REAL NOT NULL,
     updated_at   REAL NOT NULL
 );

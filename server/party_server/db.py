@@ -272,6 +272,11 @@ COLUMNS: list[tuple[str, str]] = [
     ("messages", "images TEXT"),
     # 2026-12-26: the chats of coordinators the user fired (parties/fire.py).
     ("parties", "former TEXT NOT NULL DEFAULT '[]'"),
+    # 2026-12-30: how long a party may go on about one thing (parties/limits.py).
+    ("parties", "ship_checks TEXT NOT NULL DEFAULT '{}'"),
+    ("parties", "fresh_goal_at REAL"),
+    ("party_members", "held_since REAL"),
+    ("party_members", "held_told INTEGER NOT NULL DEFAULT 0"),
     # 2026-12-26: wording an agent proposes for its own prompt, until the user answers (parties/learn.py).
     ("party_roster", "prompt_new TEXT NOT NULL DEFAULT ''"),
     ("party_roster", "prompt_why TEXT NOT NULL DEFAULT ''"),

@@ -9,7 +9,7 @@ import time
 from typing import Optional
 
 from .. import models as party_models
-from . import memory, monitor, pictures, pools, questions, store, waits, workspace
+from . import limits, memory, monitor, pictures, pools, questions, store, waits, workspace
 from .engine import AGENTS_MAX, Engine, Refused
 from .store import COORDINATOR
 
@@ -94,7 +94,7 @@ def forum_close(eng: Engine, tx, p, me, args) -> str:
 
 
 def wait_for(eng: Engine, tx, p, me, args) -> str:
-    return waits.ask(tx.conn, me, _str(args, "what"), args.get("pid"), args.get("minutes"))
+    return waits.ask(tx.conn, me, _str(args, "what"), args.get("pid"), args.get("minutes"), args.get("in_use"))
 
 
 # --- the team -----------------------------------------------------------------------------
@@ -133,6 +133,7 @@ def create_agent(eng: Engine, tx, p, me, args) -> str:
                 raise Refused(f"{m['name']} keeps the model it has: leave `model` out")
         else:
             store.update(tx.conn, "party_members", m["id"], model=_model(eng, tx.conn, p, m["role"], said))
+        task += limits.ships(tx, p, args, m["role"])
         thread = store.post(tx.conn, p["id"], COORDINATOR, "coordinator", "task", title, task, to=m["name"])
         eng.assign(tx, m, title, task, thread)
         return f"{m['name']} has the task (thread {thread}). It starts now, or as soon as there is room. You are woken when it is done."
@@ -144,6 +145,7 @@ def create_agent(eng: Engine, tx, p, me, args) -> str:
     if len(team) >= AGENTS_MAX:
         raise Refused(f"this party already had {AGENTS_MAX} agents, the most it may have: use message_agent on one of them, or finish")
     name = f"{role.capitalize()} {sum(m['role'] == role and not m['critic'] and (not m['roster_id'] or bool(m['was'])) for m in team) + 1}"
+    task += limits.ships(tx, p, args, role)
     now, member_id = time.time(), store.new_id("pm_")
     thread = store.post(tx.conn, p["id"], COORDINATOR, "coordinator", "task", title, task, to=name)
     tx.conn.execute("INSERT INTO party_members (id, party_id, role, name, title, task, agent_key, thread_id, seen_post, model, created_at, updated_at)"
@@ -170,12 +172,13 @@ def message_agent(eng: Engine, tx, p, me, args) -> str:
         raise Refused(f"{m['name']} has no task yet: give it one with create_agent and agent \"{m['name']}\"")
     if m["chat_id"] and m["workdir"] and not os.path.isdir(m["workdir"]):
         raise Refused(f"{m['name']}'s worktree was removed after its branch was merged: create a new engineer")
-    tx.conn.execute("UPDATE party_members SET rounds = 0 WHERE id = ?", (m["id"],))
+    store.update(tx.conn, "party_members", m["id"], rounds=0, **waits.FREE)
     if monitor.gave_up(tx.conn, m["chat_id"]):
         raise Refused(f"{m['name']} filled {monitor.FRESH_MAX} new sessions in a row without progress: "
                       "split the task and give it to a new agent")
+    message = _str(args, "message") + limits.ships(tx, p, args, m["role"])
     working = m["status"] == "working"
-    eng._tell(tx, m, f"The Coordinator writes:\n\n{_str(args, 'message')}", interrupt=bool(args.get("interrupt")))
+    eng._tell(tx, m, f"The Coordinator writes:\n\n{message}", interrupt=bool(args.get("interrupt")))
     return f"Told {m['name']}." + (" It reads it when its current turn ends." if working and not args.get("interrupt") else "")
 
 

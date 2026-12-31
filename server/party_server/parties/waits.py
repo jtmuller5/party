@@ -20,6 +20,7 @@ LONGEST = 24 * 60      # minutes
 FOR_JOB = 4 * 60       # a process with no limit given
 SPARE_AFTER = 1200.0   # the coordinator is asked once its places stood empty this long
 NONE = {"wake_at": None, "wake_pid": None, "wake_born": "", "wake_for": ""}
+FREE = {"held_since": None, "held_told": 0}      # it waits for nothing that others hold
 
 
 def born(pid: int) -> str:
@@ -41,13 +42,13 @@ def born(pid: int) -> str:
         return "alive"
 
 
-def ask(conn, m, what: str, pid, minutes) -> str:
+def ask(conn, m, what: str, pid, minutes, in_use=False) -> str:
     from .engine import Refused
     for name, v in (("pid", pid), ("minutes", minutes)):
         if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v != v):
             raise Refused(f"{name}: give a number")
     if minutes == 0:
-        store.update(conn, "party_members", m["id"], **NONE)
+        store.update(conn, "party_members", m["id"], **NONE, **FREE)
         return "You wait for nothing any more."
     if pid is None and minutes is None:
         raise Refused("say how long with `minutes`, or give the `pid` of the process you wait for")
@@ -60,7 +61,7 @@ def ask(conn, m, what: str, pid, minutes) -> str:
         if not start:
             raise Refused(f"no process {pid} is running: it has ended already, so look at what it left and go on")
     store.update(conn, "party_members", m["id"], wake_at=time.time() + 60 * (minutes or FOR_JOB), wake_pid=pid, wake_born=start,
-                 wake_for=store.one_line(what, 80))
+                 wake_for=store.one_line(what, 80), **({"held_since": m["held_since"] or time.time()} if in_use is True else FREE))
     from . import monitor
     monitor.reset(conn, m["chat_id"])
     return "Noted. End your turn now, with a line on where you are: you are woken then. Do not sleep or poll."
@@ -89,7 +90,7 @@ def wake(eng: "Engine", now: float) -> None:
 # --- places that stand empty --------------------------------------------------------------
 
 USE = ("Hand out now whatever can run without waiting for the others: the next step, a part of a big task that stands on its own, a check of "
-       "finished work, a question somebody can already look into. Do not make up work: if nothing can run beside them, end your turn.")
+       "finished work, a question somebody can already look into. Do not make up work, and add nothing the goal does not ask for: if nothing can run beside them, end your turn.")
 
 
 def _at_work(team) -> list:

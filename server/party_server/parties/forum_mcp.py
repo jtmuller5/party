@@ -56,19 +56,25 @@ MEMBER = [
          "(setsid nohup <command> > <log> 2>&1 & echo $!) and give its number. A new call takes the place of the last one.", ["what"],
          what=text("What you wait for, in a few plain words: \"the renders to finish\"."),
          pid={"type": "integer", "description": "The process to wait for."},
-         minutes={"type": "number", "description": "To wait for a time: how long, from now. With a pid: the longest you wait for it (left out, 4 hours). 0 drops the wait."}),
+         minutes={"type": "number", "description": "To wait for a time: how long, from now. With a pid: the longest you wait for it (left out, 4 hours). 0 drops the wait."},
+         in_use={"type": "boolean", "description": "True when what you wait for is held by somebody else and may not come free: memory on a graphics card, the emulator, a lock, a place in a queue. Also when it is your own job that waits for it. The Coordinator hears of it when it takes long."}),
 ]
+SHIPS = {
+    "ships": text("Only for a verifier whose check decides whether something ships, the whole or one feature: what, in the same few words each time "
+                  "(\"the quick voice\"). Each thing gets two such checks."),
+    "user_wants_more": {"type": "boolean", "description": "True for a third check, only because the user asked for another round."},
+}
 TEAM = [
     tool("create_agent", "Give a task to a new agent, or with `agent` to one the party has that is idle or done. It starts at once, or when "
          "there is room.", ["title", "task"],
          agent=text("One of the party's agents by name, instead of a new one."),
          role=text("For a new agent: engineer builds, researcher finds out, verifier tests.", enum=["engineer", "researcher", "verifier"]),
          model=text("For an agent that has not worked yet: which of the models listed for its kind it runs on, by name. Left out, one is drawn."),
-         title=text("The task in a few words."), task=text("The whole task, so that it stands on its own.")),
+         title=text("The task in a few words."), task=text("The whole task, so that it stands on its own."), **SHIPS),
     tool("list_agents", "Your agents: status, task, their checker's word, and whether their branch is merged."),
     tool("message_agent", "Write to an agent. It reads it when its current turn ends; one that has finished starts again.",
          ["agent", "message"], agent=AGENT, message=text("What to tell it."),
-         interrupt={"type": "boolean", "description": "Stop what it is doing now and have it read this first."}),
+         interrupt={"type": "boolean", "description": "Stop what it is doing now and have it read this first."}, **SHIPS),
     tool("stop_agent", "Stop an agent for good. What it changed stays.", ["agent"], agent=AGENT),
     tool("merge_agent", "Merge an engineer's branch into the project's folder. On a conflict nothing is merged and you are "
          "told the files. Only checked work can be merged.", ["agent"], agent=AGENT,

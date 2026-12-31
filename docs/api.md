@@ -286,6 +286,11 @@ engineers share the folder and work one at a time.
 - **Keeping busy.** Whatever wakes the coordinator ends with how many places are free. When half of them or more stay
   empty for 20 minutes with nothing new, it is asked once what else can run. When nobody works and a question to you is
   open, it is asked once what does not depend on the answer.
+- **Knowing when to stop** (`parties/limits.py`). A check that decides whether something ships carries its name (`ships` of `create_agent` and
+  `message_agent`), and each thing gets two; a third is refused unless you asked for it. Three hours after the party began, whatever wakes the
+  coordinator also says to start nothing new without your yes. An agent that waits for something others hold (`in_use` of `wait_for`: graphics
+  card memory, the emulator, a lock) is reported to the coordinator after 15 minutes, counted over all its calls in a row. Adding to the
+  goal starts the counts and the hours afresh.
 - **Watching for stuck work** (`parties/monitor.py`, one row per chat in `party_watch`, the only new table). The rule behind all of it: missing a loop costs time, stopping healthy work costs trust, so when in doubt Party does nothing or only tells. The limits are the server settings `repeat_at` (5) and `silence_after` (2700 s).
   - Party acts only on a turn it started itself, of an agent that is `working` (or of the coordinator), in a `running` party. The user's own turns are never touched.
   - A *step* is every tool call of one model message with its results (parallel calls are one step). `repeat_at` identical steps in a row in one turn, input and answer to the letter, interrupt the agent once and tell the coordinator. A subagent's calls are counted apart.

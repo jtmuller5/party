@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Optional, Sequence
 from fastapi import HTTPException
 
 from .. import models as party_models
-from . import changes, checks, crash, fire, learn, memory, monitor, pictures, pools, prompts, questions, roster, store, waits, workspace
+from . import changes, checks, crash, fire, learn, limits, memory, monitor, pictures, pools, prompts, questions, roster, store, waits, workspace
 from .store import COORDINATOR, USER
 
 if TYPE_CHECKING:
@@ -255,7 +255,7 @@ class Engine:
         if m["branch"]:
             task += ("\n\n(You worked in this party before. The project may have moved on: first merge its current branch into yours.)")
         store.update(tx.conn, "party_members", m["id"], title=store.one_line(title), task=task, thread_id=thread, status="queued",
-                     rounds=0, check_state="", check_note="", report="", merged_at=None)
+                     rounds=0, check_state="", check_note="", report="", merged_at=None, **waits.FREE)
         if m["chat_id"]:
             monitor.reset(tx.conn, m["chat_id"])
         tx.fill.add(m["party_id"])
@@ -358,7 +358,8 @@ class Engine:
             if len(goal) > goal_max:
                 raise HTTPException(400, f"With this the goal would be over {goal_max} characters. Throw a new party for it.")
             # More to do needs more turns, also while it runs.
-            store.update(tx.conn, "parties", party_id, goal=goal, turn_limit=max(p["turn_limit"], p["turns"]) + store.MORE_TURNS)
+            store.update(tx.conn, "parties", party_id, goal=goal, turn_limit=max(p["turn_limit"], p["turns"]) + store.MORE_TURNS,
+                         ship_checks="{}", fresh_goal_at=time.time())
             text = ("The user added this to the goal; the goal you are given has it now:\n\n" + words +
                     "\n\nPlan it in beside what is under way, post the new plan, and hand out the work. Everything asked before still counts.")
             if p["status"] == "running":
@@ -444,7 +445,8 @@ class Engine:
     def _resume(self, tx, party_id: str, words: str = "", quiet: bool = False) -> None:
         p = store.get_party(tx.conn, party_id)
         limit = max(p["turn_limit"], p["turns"] + store.MORE_TURNS)
-        store.update(tx.conn, "parties", party_id, status="running", note="", ended_at=None, nudges=0, turn_limit=limit)
+        store.update(tx.conn, "parties", party_id, status="running", note="", ended_at=None, nudges=0, turn_limit=limit,
+                     fresh_goal_at=time.time(), ship_checks="{}" if p["status"] == "done" else p["ship_checks"])
         stopped = [m["name"] for m in store.members(tx.conn, party_id) if m["status"] == "stopped"]
         text = {"done": "The user reopened the party after you finished it.",
                 "stalled": "The user asks you to carry on."}.get(p["status"], "The party had reached its turn limit, and the user started it again." if store.at_limit(p)
@@ -660,7 +662,7 @@ class Engine:
         store.update(tx.conn, "parties", party_id, nudges=0, spare_told=0)
         text = "\n\n---\n\n".join(e["text"] for e in events)
         news = self._news(tx, party_id, COORDINATOR, p["seen_post"], "parties", party_id, text)
-        self._say(tx, p["coordinator_chat"], text + news + questions.old_ones(tx.conn, party_id) + waits.places(p, store.members(tx.conn, party_id)))
+        self._say(tx, p["coordinator_chat"], text + news + questions.old_ones(tx.conn, party_id) + waits.places(p, store.members(tx.conn, party_id)) + limits.late(p))
         return True
 
     def _news(self, tx, party_id: str, name: str, seen: int, table: str, row_id: str, told: str) -> str:
@@ -875,6 +877,7 @@ class Engine:
             store.update(tx.conn, "party_members", m["id"], status="waiting")
             tx.fill.add(m["party_id"])
             return
+        store.update(tx.conn, "party_members", m["id"], **waits.FREE)
         if asked:
             store.update(tx.conn, "party_members", m["id"], status="waiting")
             tx.fill.add(m["party_id"])
@@ -1035,6 +1038,7 @@ class Engine:
                 checks.tick(self, time.time())
                 waits.wake(self, time.time())
                 waits.spare(self, time.time())
+                limits.held(self, time.time())
                 learn.tick(self)
                 questions.remind(self, time.time(), time.localtime().tm_hour)
             except Exception as e:  # noqa: BLE001 -- the next tick tries again
