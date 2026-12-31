@@ -99,7 +99,7 @@ export function ConnectionForm({initial, onConnected, cta = 'Connect'}: {initial
  * project, the chat model and the user's own models), projects (add one, the archived ones), and forgetting the
  * server, set apart at the bottom.
  */
-export default function SettingsScreen() {
+export default function SettingsScreen({bottom}: {/** The safe area to keep clear, where no tab bar does. */ bottom?: number} = {}) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const conn = useConnection();
@@ -138,7 +138,7 @@ export default function SettingsScreen() {
   return (
     <View style={{flex: 1, backgroundColor: t.bg}}>
       <Header title="Settings" subtitle={conn?.demo ? 'Demo mode' : conn?.url} />
-      <ScrollView contentContainerStyle={{paddingBottom: 32 + insets.bottom}} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={{paddingBottom: 32 + (bottom ?? insets.bottom)}} keyboardShouldPersistTaps="handled">
         <SheetHeading text="Server" />
         {/* No demo switch here (2026-12-03). The demo is reached from the first screen
             only; in it, this form connects to a real server. */}

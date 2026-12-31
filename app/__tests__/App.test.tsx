@@ -25,8 +25,8 @@ test('first run asks for a server, and Try the demo opens the party', async () =
   await settle();
   // It opens on the parties, the first tab.
   const tabs = r.root.findAll(n => n.props.accessibilityRole === 'tab' && typeof n.type === 'string');
-  expect(tabs.map(n => n.props.accessibilityLabel)).toEqual(['Parties', 'Projects', 'Agents', 'Competitions']);
-  expect(tabs.map(n => n.props.accessibilityState?.selected)).toEqual([true, false, false, false]);
+  expect(tabs.map(n => n.props.accessibilityLabel)).toEqual(['Parties', 'Projects', 'Agents', 'Competitions', 'Settings']);
+  expect(tabs.map(n => n.props.accessibilityState?.selected)).toEqual([true, false, false, false, false]);
   await press(r, 'Projects');
   const s = texts(r);
   expect(s).toContain('Party');

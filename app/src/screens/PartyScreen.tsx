@@ -33,14 +33,14 @@ import AgentsScreen from '../parties/AgentsScreen';
 import {Parties, partiesLine} from '../parties/PartiesScreen';
 import SettingsScreen from './SettingsScreen';
 
-type HomeTab = 'grid' | 'parties' | 'agents' | 'competitions';
+type HomeTab = 'grid' | 'parties' | 'agents' | 'competitions' | 'settings';
 
 /**
- * THE PHONE'S HOME, four tabs in a bottom bar (2026-12-06): every project's parties
+ * THE PHONE'S HOME, five tabs in a bottom bar (2026-12-06): every project's parties
  * (2026-12-23), first and where the app opens, the projects as a grid, your agents and what they
  * are doing (2026-12-30, in place of every project's chats: a project's are on its page, and a long
- * press on its icon starts one), and the competitions still going across projects. The bell on
- * the parties opens For you: open todos and what the loops reported.
+ * press on its icon starts one), the competitions still going across projects, and Settings. The
+ * bell on the parties opens For you: open todos and what the loops reported.
  * The grid's filter is remembered on the device.
  */
 export default function PartyScreen() {
@@ -60,7 +60,7 @@ export default function PartyScreen() {
 
   const shown = useMemo(() => applyFilter(filter, d.projects), [filter, d.projects]);
   // Which tabs have been shown: each mounts on first sight and then stays.
-  const [shownTabs, setShownTabs] = useState<Record<HomeTab, boolean>>({grid: false, parties: false, agents: false, competitions: false});
+  const [shownTabs, setShownTabs] = useState<Record<HomeTab, boolean>>({grid: false, parties: false, agents: false, competitions: false, settings: false});
   useEffect(() => {
     setShownTabs(v => (v[tab] ? v : {...v, [tab]: true}));
   }, [tab]);
@@ -115,7 +115,6 @@ export default function PartyScreen() {
       toast(`Could not open it: ${errorText(e)}`);
     }
   });
-  const gear = <IconAction icon={Gear} label="Settings" onPress={() => nav.push('settings', () => <SettingsScreen />)} />;
   const subtitle = d.loaded
     ? [`${d.projects.length} ${d.projects.length === 1 ? 'project' : 'projects'}`, needsYou ? `${needsYou} ${needsYou === 1 ? 'request' : 'requests'} for you` : null, waiting ? `${waiting} waiting` : null]
         .filter(Boolean)
@@ -127,10 +126,15 @@ export default function PartyScreen() {
       {/* The agents have a header of their own, and no need of the projects. */}
       {(tab === 'agents' || shownTabs.agents) && (
         <View style={{flex: 1, display: tab === 'agents' ? 'flex' : 'none'}}>
-          <AgentsScreen actions={gear} />
+          <AgentsScreen />
         </View>
       )}
-      <View style={{flex: 1, display: tab === 'agents' ? 'none' : 'flex'}}>
+      {(tab === 'settings' || shownTabs.settings) && (
+        <View style={{flex: 1, display: tab === 'settings' ? 'flex' : 'none'}}>
+          <SettingsScreen bottom={0} />
+        </View>
+      )}
+      <View style={{flex: 1, display: tab === 'agents' || tab === 'settings' ? 'none' : 'flex'}}>
         <Header
           title={tab === 'parties' ? 'Parties' : tab === 'competitions' ? 'Competitions' : 'Party'}
           subtitle={tab === 'parties' ? partiesLine(parties.parties) : tab === 'competitions' ? activeLine(competitions.list) : tab === 'grid' && filterActive(filter) ? `${subtitle} · ${shown.length} shown` : subtitle}
@@ -140,7 +144,6 @@ export default function PartyScreen() {
               {tab === 'grid' && (
                 <IconAction icon={SlidersHorizontal} label="Filter and sort" badge={filterActive(filter)} onPress={() => setFiltering(true)} />
               )}
-              {gear}
             </>
           }
         />
@@ -213,6 +216,7 @@ export default function PartyScreen() {
           {key: 'grid', label: 'Projects', icon: LayoutGrid, badge: needsYou},
           {key: 'agents', label: 'Agents', icon: Users},
           {key: 'competitions', label: 'Competitions', icon: Trophy, badge: competitions.list?.length ?? 0},
+          {key: 'settings', label: 'Settings', icon: Gear},
         ]}
       />
       <NewProjectSheet open={creating} onClose={() => setCreating(false)} projects={d.projects} onCreated={openProject} />
