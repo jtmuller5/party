@@ -803,6 +803,9 @@ export function evidenceUri(base: string, projectId: string, slug: string, path:
   return `${base}/projects/${enc(projectId)}/competitions/${enc(slug)}/evidence?path=${enc(path)}${w}`;
 }
 
+/** Its agents or its judge are at work now; one that waits for your scores is not. */
+export const competitionWorking = (c: Pick<CompetitionSummary, 'status' | 'awaiting'>) => (c.status === 'running' || c.status === 'judging') && !c.awaiting;
+
 /** Still moving: the board changes under you, so the page polls quickly. */
 export const isLive = (s: CompetitionStatus) => s === 'running' || s === 'judging' || s === 'awaiting_judge';
 

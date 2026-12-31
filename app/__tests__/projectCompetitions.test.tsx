@@ -8,7 +8,7 @@ import React from 'react';
 import {Dimensions, PixelRatio, StyleSheet} from 'react-native';
 import ReactTestRenderer from 'react-test-renderer';
 import {saveConnection} from '../src/api/client';
-import {appliesText, resultLine, eventSentence, eventsByRound, fmtDelta, pulse, stateText, statusLine} from '../src/api/competitions';
+import {appliesText, competitionWorking, resultLine, eventSentence, eventsByRound, fmtDelta, pulse, stateText, statusLine} from '../src/api/competitions';
 import {clampPan, doubleTapScale, fitted, zoomAbout, ImageViewerScreen} from '../src/competitions/ZoomImage';
 import {Navigator} from '../src/nav';
 import ProjectScreen from '../src/screens/ProjectScreen';
@@ -207,6 +207,17 @@ test('the status line and the change since last round', () => {
   expect(statusLine({status: 'done', round: 6, max_rounds: 6, winner: 'P1', rolling: true, judged: {P1: 6, P2: 6}}))
     .toBe('rolling · 6 judged so far · P1 won');
   expect([fmtDelta(0.7), fmtDelta(-0.3), fmtDelta(0), fmtDelta(null)]).toEqual(['+0.7', '−0.3', '±0', null]);
+});
+
+test('a competition at work has a spinner; one being set up, over, or waiting for your scores has none', async () => {
+  const r = await mount(<ProjectScreen projectId="p1" />);
+  const spins = (label: RegExp) =>
+    r.root.findAll(n => typeof n.type === 'string' && label.test(n.props.accessibilityLabel ?? ''))[0]
+      .findAll(n => n.props.accessibilityLabel === 'Working').length > 0;
+  expect([spins(/^Competition Stick figure/), spins(/^Competition Fresh one/)]).toEqual([true, false]);
+  expect((['judging', 'awaiting_judge', 'done', 'stopped', 'failed'] as const).map(status => competitionWorking({status}))).toEqual([true, false, false, false, false]);
+  expect(competitionWorking({status: 'running', awaiting: {round: 1, since: null, entries: 2}})).toBe(false);
+  await ReactTestRenderer.act(async () => r.unmount());
 });
 
 test('the project page lists its competitions and opens one', async () => {

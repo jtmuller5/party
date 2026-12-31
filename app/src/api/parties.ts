@@ -257,6 +257,9 @@ export function partyState(p: Party): string {
   return p.agents_working ? `${p.agents_working} working` : p.coordinator_busy ? 'Coordinating' : 'Running';
 }
 
+/** Somebody in it is at work now, whatever else its state says (it may ask you something meanwhile). */
+export const partyWorking = (p: Party) => p.agents_working > 0 || p.coordinator_busy || (p.status === 'running' && !!p.crashing);
+
 /** A finished party's old questions wait for nobody. */
 export const asksYou = (p: Party, th: PartyThread) => th.open && th.to === 'user' && (p.status === 'running' || p.status === 'stalled');
 

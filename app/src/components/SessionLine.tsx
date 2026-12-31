@@ -1,9 +1,10 @@
 import React from 'react';
-import {ActivityIndicator, Pressable, Text, View} from 'react-native';
+import {Pressable, Text, View} from 'react-native';
 import {ExternalLink, MessageSquare, Terminal} from 'lucide-react-native';
 
 import {useTheme} from '../theme';
 import {ago} from '../units/stats';
+import {Working} from './Working';
 
 /** Where a tap on a session takes you: a chat in Party, its Remote Control page, or nowhere. */
 export type Opens = 'here' | 'link' | 'none';
@@ -59,7 +60,7 @@ export function SessionLine({
         backgroundColor: pressed || selected ? t.surfaceHigh : 'transparent',
       })}>
       {state === 'working' ? (
-        <ActivityIndicator accessibilityLabel="Working" size={12} color={t.accent} style={{width: 12}} />
+        <Working />
       ) : (
         <View
           accessibilityLabel={state === 'needs_you' ? 'Waiting on you' : state}

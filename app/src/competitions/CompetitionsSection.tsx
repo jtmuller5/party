@@ -6,9 +6,11 @@ import {
   CompetitionStatus,
   CompetitionSummary,
   competitionsApi,
+  competitionWorking,
   fmtScore,
   statusLine,
 } from '../api/competitions';
+import {Working} from '../components/Working';
 import {useNav} from '../nav';
 import {Theme, useTheme} from '../theme';
 import CompetitionScreen from './CompetitionScreen';
@@ -161,7 +163,8 @@ export function CompetitionRow({
           <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 15, fontWeight: '500'}}>
             {c.title}
           </Text>
-          <Text numberOfLines={1} style={{flexShrink: 0, maxWidth: '45%', marginLeft: 8, fontSize: 12, fontWeight: '600', color: statusColor(t, c.status)}}>
+          {competitionWorking(c) && <Working gap={8} />}
+          <Text numberOfLines={1} style={{flexShrink: 0, maxWidth: '45%', marginLeft: competitionWorking(c) ? 6 : 8, fontSize: 12, fontWeight: '600', color: statusColor(t, c.status)}}>
             {status}
           </Text>
         </View>

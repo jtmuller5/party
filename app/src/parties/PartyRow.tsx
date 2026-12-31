@@ -2,7 +2,8 @@ import React from 'react';
 import {Pressable, Text, View} from 'react-native';
 import {PartyPopper} from 'lucide-react-native';
 
-import {Party, partyState} from '../api/parties';
+import {Party, partyState, partyWorking} from '../api/parties';
+import {Working} from '../components/Working';
 import {useTheme} from '../theme';
 import {ago} from '../units/stats';
 import {partyColor} from './pieces';
@@ -33,7 +34,8 @@ export function PartyRow({party: p, onPress, avatar}: {party: Party; onPress: ()
           <Text numberOfLines={1} style={{flex: 1, color: t.text, fontSize: 15, fontWeight: '500'}}>
             {p.title}
           </Text>
-          <Text numberOfLines={1} style={{flexShrink: 0, maxWidth: '45%', marginLeft: 8, fontSize: 12, fontWeight: '600', color: partyColor(t, p)}}>
+          {partyWorking(p) && <Working gap={8} />}
+          <Text numberOfLines={1} style={{flexShrink: 0, maxWidth: '45%', marginLeft: partyWorking(p) ? 6 : 8, fontSize: 12, fontWeight: '600', color: partyColor(t, p)}}>
             {state}
           </Text>
         </View>

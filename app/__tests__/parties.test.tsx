@@ -7,7 +7,7 @@ import ReactTestRenderer from 'react-test-renderer';
 import {modelMaker} from 'chatkit';
 import {AccessibilityInfo, Alert, Animated, Dimensions, Linking, PixelRatio, Text} from 'react-native';
 
-import {canCheck, feedOf, newsOf, overview, partiesApi, PartyAgent, partyOfNote, tooSmall, tweet, updatePreview} from '../src/api/parties';
+import {canCheck, feedOf, newsOf, overview, partiesApi, PartyAgent, partyOfNote, Party, partyWorking, tooSmall, tweet, updatePreview} from '../src/api/parties';
 import {crewFor, findAgents, groupsApi, findSkills, learnedApi, shareSkills, memoryApi, movedCrew, RosterAgent, rosterApi, withTags} from '../src/api/roster';
 import {modelOptions} from '../src/loops/loop/store';
 import {facesOf} from '../src/parties/AgentRow';
@@ -412,7 +412,14 @@ test('a project page lists its parties, and what opens one from a notification',
   await press(r, /^Level \d+ Party$/);
   expect(texts(r)).toContain('Parties · 1');
   expect(texts(r)).toContain('May the splash screen change?');
+  // Its agents are at work, so its row spins, though it also asks something.
+  const row = r.root.findAll(n => typeof n.type === 'string' && /^Party .+, 1 question$/.test(n.props.accessibilityLabel ?? ''))[0];
+  expect(row.findAll(n => n.props.accessibilityLabel === 'Working').length).toBeGreaterThan(0);
+  await narrow(r, 'project page');
   await done(r);
+  const idle = {status: 'running', agents_working: 0, coordinator_busy: false, crashing: false} as Party;
+  expect([partyWorking(idle), partyWorking({...idle, coordinator_busy: true}), partyWorking({...idle, status: 'running', crashing: true}), partyWorking({...idle, status: 'done', crashing: true})])
+    .toEqual([false, true, true, false]);
   expect(partyOfNote('party:p_1:pt_2')).toBe('pt_2');
   expect(partyOfNote('competition:p_1:x:1')).toBeNull();
   expect([canCheck('swarm:agents'), canCheck('codex:x'), canCheck('gemini:y')]).toEqual([true, false, false]);
