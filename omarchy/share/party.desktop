@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Party
-Comment=Your agents, their parties and the projects they work on
-Exec=party
-Icon=party
-Terminal=false
-Categories=Development;
-StartupWMClass=party
