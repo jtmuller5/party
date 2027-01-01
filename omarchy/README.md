@@ -10,7 +10,7 @@ Crashing a party, firing a coordinator, competitions, and making or editing agen
 
 ## Connect
 
-The first start asks for the server's address and its token. They are kept in `~/.config/party/client.toml`, which only you can read and which Party's command line client uses too. `PARTY_CLIENT_CONFIG` names another file.
+The first start asks for the server's address and its token. They are kept in `~/.config/party/client.toml`, which only you can read and which Party's command line client uses too. `PARTY_CLIENT_CONFIG` names another file. Projects' app icons are kept in `~/.cache/party/icons/`.
 
 ## Shortcuts
 

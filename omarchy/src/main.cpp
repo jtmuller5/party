@@ -34,7 +34,7 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
-    Hub hub(Hub::defaultConfig());
+    Hub hub(Hub::defaultConfig(), Hub::defaultIcons());
 
     // Links in a post are drawn in the palette's link colour.
     const auto linkColour = [&theme] {

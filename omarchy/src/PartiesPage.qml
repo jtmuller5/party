@@ -81,6 +81,9 @@ Item {
             anchors { left: parent.left; right: parent.right; top: start.bottom; bottom: parent.bottom; topMargin: 4 }
             model: hub.parties
             current: hub.partyId
+            swatch: true
+            marked: true
+            project: row => row.project
             waiting: row => row.state === "asks" || row.state === "stalled"
             toned: row => row.state === "asks" || row.state === "stalled"
             note: row => say.state(row)

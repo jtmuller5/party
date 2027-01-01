@@ -49,7 +49,7 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 12
-                Swatch { implicitWidth: 40; implicitHeight: 40; name: root.project.title ?? ""; tint: root.project.color ?? "" }
+                Swatch { implicitWidth: 40; implicitHeight: 40; name: root.project.title ?? ""; tint: root.project.color ?? ""; icon: root.project.icon ?? "" }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2

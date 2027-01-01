@@ -15,6 +15,8 @@
 #include <QTcpSocket>
 #include <QAbstractItemModelTester>
 #include <QSignalSpy>
+#include <QBuffer>
+#include <QImage>
 #include <QtTest>
 
 #include "hub.h"
@@ -171,6 +173,7 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
 class FakeServer : public QTcpServer {
 public:
     QJsonObject routes;              // "VERB path" answers with this
+    QMap<QString, QByteArray> files;  // "VERB path" answers with these bytes
     QMap<QString, int> refuses;      // "VERB path" answers with this status
     QStringList calls;               // "VERB path body", without the reads
     int strangers = 0;               // requests without the token
@@ -199,8 +202,8 @@ public:
                 if (!route.startsWith("GET"))
                     calls << (route + " " + QString::fromUtf8(body)).trimmed();
                 const QJsonValue answer = routes.value(route);
-                const int status = !known ? 401 : refuses.value(route, route.startsWith("GET") && answer.isUndefined() ? 404 : 200);
-                const QByteArray out = (answer.isArray() ? QJsonDocument(answer.toArray()) : QJsonDocument(answer.toObject())).toJson();
+                const int status = !known ? 401 : refuses.value(route, route.startsWith("GET") && answer.isUndefined() && !files.contains(route) ? 404 : 200);
+                const QByteArray out = files.contains(route) ? files[route] : (answer.isArray() ? QJsonDocument(answer.toArray()) : QJsonDocument(answer.toObject())).toJson();
                 socket->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: application/json\r\nContent-Length: "
                               + QByteArray::number(out.size()) + "\r\n\r\n" + out);
             });
@@ -554,6 +557,56 @@ private slots:
             }
         }
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void projectsShowTheirIcons() {
+        QTemporaryDir dir;
+        FakeServer server;
+        const auto picture = [](const QColor &colour) {
+            QImage image(64, 64, QImage::Format_RGB32);
+            image.fill(colour);
+            QByteArray out;
+            QBuffer buffer(&out);
+            image.save(&buffer, "PNG");
+            return out;
+        };
+        const auto version = [&](int at, const QString &value) {
+            QJsonArray all = server.routes["GET /projects"].toArray();
+            QJsonObject p = all[at].toObject();
+            p["icon"] = value;
+            all[at] = p;
+            server.routes["GET /projects"] = all;
+        };
+        version(0, "v1");
+        version(1, "broken");
+        server.files["GET /projects/p1/icon?size=128"] = picture(Qt::red);
+        server.files["GET /projects/p2/icon?size=128"] = "not a picture";
+        const QString folder = dir.filePath("icons");
+        const auto iconOf = [](RowsModel *rows, const QString &key) {
+            for (const QVariant &row : rows->rows())
+                if (row.toMap()["key"] == key)
+                    return QUrl(row.toMap()["icon"].toString()).toLocalFile();
+            return QString("no row");
+        };
+        {
+            Hub hub(server.config(dir), folder);
+            QTRY_VERIFY(iconOf(hub.projects(), "p1").startsWith(folder));
+            QCOMPARE(QImage(iconOf(hub.projects(), "p1")).pixelColor(5, 5), QColor(Qt::red));
+            QTRY_COMPARE(iconOf(hub.parties(), "pt1"), iconOf(hub.projects(), "p1")); // a party has its project's
+            QCOMPARE(iconOf(hub.projects(), "p2"), QString());
+        }
+        // Kept for the next start, and fetched again once it has changed.
+        server.files["GET /projects/p1/icon?size=128"] = picture(Qt::blue);
+        {
+            Hub hub(server.config(dir), folder);
+            QTRY_VERIFY(!iconOf(hub.projects(), "p1").isEmpty() && iconOf(hub.projects(), "p1") != "no row");
+            QCOMPARE(QImage(iconOf(hub.projects(), "p1")).pixelColor(5, 5), QColor(Qt::red));
+        }
+        version(0, "v2");
+        Hub hub(server.config(dir), folder);
+        QTRY_COMPARE(QImage(iconOf(hub.projects(), "p1")).pixelColor(5, 5), QColor(Qt::blue));
+        QCOMPARE(QDir(folder).entryList(QDir::Files).size(), 1);
+        QCOMPARE(server.strangers, 0);
     }
 
     void windowLoadsAndAnswersTheKeyboard() {

@@ -46,8 +46,10 @@ class Hub : public QObject {
 
 public:
     // `config` is Party's own client.toml, which its command line tools read too.
-    explicit Hub(const QString &config, QObject *parent = nullptr);
+    // Projects' icons are kept in the folder `icons`, and there are none without one.
+    explicit Hub(const QString &config, const QString &icons = {}, QObject *parent = nullptr);
     static QString defaultConfig();
+    static QString defaultIcons();
 
     bool connected() const { return !m_connecting && m_url.isValid() && !m_token.isEmpty(); }
     QString server() const { return m_url.toString(); }
@@ -132,11 +134,17 @@ private:
     void readProject();
     void readLearned();
     void drawProjects();
+    void drawParties();
+    void readIcons();
+    QString iconFile(const QJsonObject &project) const; // "" for a project without one
+    QString icon(const QJsonObject &project) const;     // its address, once it is here
     void drawAgents();
     void schedule();
     bool keep() const;
 
     QString m_config;
+    QString m_icons;
+    QSet<QString> m_iconsAsked; // on their way, or not to be had
     QUrl m_url;
     QString m_token;
     bool m_refused = false;

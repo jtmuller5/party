@@ -1,8 +1,10 @@
 #include "hub.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QRegularExpression>
@@ -39,7 +41,11 @@ QString Hub::defaultConfig() {
     return !other.isEmpty() ? other : QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/party/client.toml";
 }
 
-Hub::Hub(const QString &config, QObject *parent) : QObject(parent), m_config(config) {
+QString Hub::defaultIcons() {
+    return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/party/icons";
+}
+
+Hub::Hub(const QString &config, const QString &icons, QObject *parent) : QObject(parent), m_config(config), m_icons(icons) {
     if (QFile file(m_config); file.open(QIODevice::ReadOnly)) {
         const QString text = QString::fromUtf8(file.readAll());
         m_url = QUrl(setting("url").match(text).captured(1));
@@ -185,6 +191,8 @@ void Hub::refresh() {
         read("/projects", [this](const QJsonDocument &answer) {
             m_projects = answer.array();
             drawProjects();
+            drawParties();
+            readIcons();
         });
         read("/roster", [this](const QJsonDocument &answer) {
             m_roster = answer.array();
@@ -204,11 +212,79 @@ void Hub::refresh() {
 void Hub::readParties() {
     read("/parties", [this](const QJsonDocument &answer) {
         m_parties = answer.array();
-        m_partyRows.setRows(PartyText::partyRows(m_parties));
+        drawParties();
         m_loaded = true;
         emit loadedChanged();
         emit projectChanged(); // it lists its parties
     });
+}
+
+void Hub::drawParties() {
+    QVariantList rows = PartyText::partyRows(m_parties);
+    for (QVariant &row : rows) {
+        QVariantMap r = row.toMap();
+        const QJsonObject p = withId(m_projects, r["projectId"].toString());
+        r["color"] = p["color"].toString();
+        r["icon"] = icon(p);
+        row = r;
+    }
+    m_partyRows.setRows(rows);
+}
+
+// ---- icons
+
+// The name changes with the icon, so one that was replaced is fetched again.
+QString Hub::iconFile(const QJsonObject &project) const {
+    const QString version = project["icon"].toString();
+    if (m_icons.isEmpty() || version.isEmpty())
+        return {};
+    const auto name = [](const QString &text) { return QString::fromLatin1(QCryptographicHash::hash(text.toUtf8(), QCryptographicHash::Sha1).toHex().left(16)); };
+    return m_icons + '/' + name(m_url.toString() + ' ' + project["id"].toString()) + '-' + name(version);
+}
+
+QString Hub::icon(const QJsonObject &project) const {
+    const QString file = iconFile(project);
+    return !file.isEmpty() && QFile::exists(file) ? QUrl::fromLocalFile(file).toString() : QString();
+}
+
+void Hub::readIcons() {
+    for (const auto &value : std::as_const(m_projects)) {
+        const QString file = iconFile(value.toObject());
+        if (file.isEmpty() || m_iconsAsked.contains(file) || QFile::exists(file))
+            continue;
+        m_iconsAsked << file;
+        QNetworkRequest request(QUrl(m_url.toString(QUrl::StripTrailingSlash) + "/projects/" + segment(value.toObject()["id"].toString()) + "/icon?size=128"));
+        request.setTransferTimeout(30000);
+        request.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+        QNetworkReply *reply = m_network.get(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, file] {
+            reply->deleteLater();
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            if (reply->error() != QNetworkReply::NoError || status != 200) {
+                // Refused, it is refused again; unanswered, it may be there next time.
+                if (!status || status >= 500)
+                    m_iconsAsked.remove(file);
+                return;
+            }
+            const QByteArray picture = reply->readAll();
+            if (QImage::fromData(picture).isNull())
+                return;
+            QDir().mkpath(m_icons);
+            // The one it takes the place of goes.
+            QDir folder(m_icons);
+            for (const QString &old : folder.entryList({QFileInfo(file).fileName().section('-', 0, 0) + "-*"}, QDir::Files))
+                folder.remove(old);
+            QSaveFile kept(file);
+            if (!kept.open(QIODevice::WriteOnly))
+                return;
+            kept.write(picture);
+            if (!kept.commit())
+                return;
+            drawProjects();
+            drawParties();
+        });
+    }
 }
 
 int Hub::waiting() const {
@@ -225,7 +301,7 @@ void Hub::drawProjects() {
         rows << QVariantMap{{"key", p["id"].toString()}, {"title", p["name"].toString()}, {"color", p["color"].toString()},
                             {"level", p["level"].toInt()}, {"busy", p["busy"].toBool() || p["working"].toInt() > 0},
                             {"waiting", p["needs_you"].toBool()}, {"missing", p["missing"].toBool()}, {"path", p["path"].toString()},
-                            {"at", p["last_active"].toDouble()}};
+                            {"at", p["last_active"].toDouble()}, {"icon", icon(p)}};
     }
     m_projectRows.setRows(rows);
     emit projectChanged();
@@ -493,7 +569,7 @@ QVariantMap Hub::project() const {
     }
     const double from = p["xp_level"].toDouble(), to = p["xp_next"].toDouble();
     return {{"id", p["id"].toString()}, {"title", p["name"].toString()}, {"path", p["path"].toString()}, {"machine", p["machine"].toString()},
-            {"color", p["color"].toString()}, {"level", p["level"].toInt()}, {"progress", to > from ? (p["xp"].toDouble() - from) / (to - from) : 0},
+            {"color", p["color"].toString()}, {"icon", icon(withId(m_projects, p["id"].toString()))}, {"level", p["level"].toInt()}, {"progress", to > from ? (p["xp"].toDouble() - from) / (to - from) : 0},
             {"missing", p["missing"].toBool()}, {"parties", parties}, {"requests", requests}, {"chats", chats}};
 }
 

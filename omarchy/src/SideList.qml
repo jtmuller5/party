@@ -10,7 +10,9 @@ ListView {
     property var more: row => ""     // the line beneath
     property var toned: row => false // whether the note stands out
     property var waiting: row => row.waiting === true
-    property bool swatch: false      // a project's colour and letter in place of the mark
+    property bool swatch: false      // a project's icon in place of the mark
+    property bool marked: false      // with the mark on its corner
+    property var project: row => row.title
     signal picked(string key)
     Say { id: say }
 
@@ -65,7 +67,21 @@ ListView {
                 busy: line.row.busy === true
                 waiting: root.waiting(line.row)
             }
-            Swatch { visible: root.swatch; name: line.row.title ?? ""; tint: line.row.color ?? "" }
+            Swatch {
+                visible: root.swatch
+                name: line.heading ? "" : root.project(line.row) ?? ""
+                tint: line.row.color ?? ""
+                icon: line.row.icon ?? ""
+                Rectangle {
+                    anchors { right: parent.right; bottom: parent.bottom; margins: -4 }
+                    visible: root.marked && (corner.busy || corner.waiting)
+                    width: 12
+                    height: 12
+                    radius: 6
+                    color: theme.background
+                    Mark { id: corner; anchors.centerIn: parent; busy: line.row.busy === true; waiting: !line.heading && root.waiting(line.row) }
+                }
+            }
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 2
