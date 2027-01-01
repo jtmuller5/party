@@ -10,6 +10,7 @@ with Claude Code in any project from your phone.
 | `server/` | `party-server`: a small FastAPI + SQLite server that runs on the machine with your projects. Projects, chats (Claude Code sessions), agents and their question cards |
 | `cli/` | `party-hook` (a Claude Code hook that registers every session) and `party-ask` (lets a session ask you questions, and ask you for a secret or a file with a drop), and `party-status` (every party and how it is going, in one text short enough for an SMS) |
 | `app/` | The React Native app |
+| `omarchy/` | The native desktop app for Omarchy (C++ and Qt Quick) |
 | `connector/` | An MCP server that lets Claude, voice chat included, send work to your projects ([docs/connector.md](docs/connector.md)) |
 | `skills/` | Claude Code skills: `party` (`party-ask`), `todo` (leave a todo on a project), `loops` (a project's loops) and `compete` (a project's competitions, with the runner Party starts) |
 
